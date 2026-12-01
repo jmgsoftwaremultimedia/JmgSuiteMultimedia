@@ -73,12 +73,12 @@ def main():
     pngs = iconos_png()
 
     lanzador = ('#!/bin/sh\n'
-                '# Jmg AudioProcesador 5.1 (Jmg Software)\n'
+                '# Jmg AudioProcesador Multicanal (Jmg Software)\n'
                 'exec python3 %s/main.pyw "$@"\n' % APP).encode()
     escritorio = ("[Desktop Entry]\n"
                   "Type=Application\n"
                   "Version=1.0\n"
-                  "Name=Jmg AudioProcesador 5.1\n"
+                  "Name=Jmg AudioProcesador Multicanal\n"
                   "GenericName=Audio processor\n"
                   "GenericName[es]=Procesador de audio\n"
                   "Comment=Process, convert and adjust multichannel (5.1) audio tracks with FFmpeg\n"
@@ -93,7 +93,7 @@ def main():
                   % (PKG, PKG)).encode()
     anio = time.strftime("%Y")
     derechos = ("Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\n"
-                "Upstream-Name: Jmg AudioProcesador 5.1\n"
+                "Upstream-Name: Jmg AudioProcesador Multicanal\n"
                 "Upstream-Contact: JMG <%s>\n\n"
                 "Files: *\n"
                 "Copyright: %s JMG (Jmg Software)\n"
@@ -108,7 +108,7 @@ def main():
     # historial de cambios (formato Debian, comprimido) y pagina de manual: Debian los pide en todo paquete
     fecha = time.strftime("%a, %d %b %Y %H:%M:%S +0000", time.gmtime())
     cambios = ("%s (%s) unstable; urgency=medium\n\n"
-               "  * Version %s de Jmg AudioProcesador 5.1. Novedades en el LEEME.txt.\n\n"
+               "  * Version %s de Jmg AudioProcesador Multicanal. Novedades en el LEEME.txt.\n\n"
                " -- JMG <%s>  %s\n" % (PKG, ver, ver, MAIL, fecha)).encode()
     manual = (".TH JMG-AUDIOPROCESADOR 1 \"%s\" \"%s\" \"Jmg AudioProcesador\"\n"
               ".SH NAME\n%s \\- multichannel (5.1) audio processor with FFmpeg\n"

@@ -143,7 +143,7 @@ def main():
         tarjetas.append(ir)
     o_ap, v_ap = buscar("Jmg AudioProcesador", "Jmg AudioProcesador 5.1", "jmg-audioprocesador")
     o_ve, v_ve = buscar("Jmg VideoEncoder", "Jmg VideoEncoder", "jmg-videoencoder")
-    tarjeta(0, imgs["ap"], "Jmg AudioProcesador 5.1", d_ap, o_ap, v_ap)
+    tarjeta(0, imgs["ap"], "Jmg AudioProcesador Multicanal", d_ap, o_ap, v_ap)
     tarjeta(1, imgs["ve"], "Jmg VideoEncoder", d_ve, o_ve, v_ve)
     vs = version_suite()
     tk.Label(marco, text=("Jmg SuiteMultimedia " + vs).strip() + "  ·  Jmg Software", font=(fam, 8), fg=GRIS, bg=F_).pack(pady=(14, 14))

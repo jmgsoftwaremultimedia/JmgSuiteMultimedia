@@ -2,7 +2,7 @@
 ; Lo compila construir_suite.py (construir_suite.bat). Antes hay que construir los programas (lo hace ese mismo script).
 
 #define MyAppName "Jmg SuiteMultimedia"
-#define MyAppVersion "1.2.1"
+#define MyAppVersion "1.2.3"
 #define AP "Jmg AudioProcesador"
 #define VE "Jmg VideoEncoder"
 #define MyAppId "4E7B1C2D-9A3F-4B6E-8D1C-5F2A7E9B3C61"
@@ -45,8 +45,8 @@ spanish.TipoTodo=Los dos programas (recomendado)
 english.TipoTodo=Both programs (recommended)
 spanish.TipoElegir=Elegir qué programas instalar
 english.TipoElegir=Choose which programs to install
-spanish.CompAP=Jmg AudioProcesador 5.1: audio multicanal, normalizar, upmix y Combinar doblajes
-english.CompAP=Jmg AudioProcesador 5.1: multichannel audio, normalization, upmix and Combine dubs
+spanish.CompAP=Jmg AudioProcesador Multicanal: audio multicanal, normalizar, upmix y Combinar doblajes
+english.CompAP=Jmg AudioProcesador Multicanal: multichannel audio, normalization, upmix and Combine dubs
 spanish.CompVE=Jmg VideoEncoder: comprimir y convertir vídeo (H.264, H.265, AV1...), con su audio y subtítulos
 english.CompVE=Jmg VideoEncoder: compress and convert video (H.264, H.265, AV1...), with its audio and subtitles
 spanish.Ninguno=Elige al menos uno de los dos programas.
@@ -111,7 +111,7 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppName}\{#MyAppName}.e
 
 [Registry]
 ; «Abrir con»: cada programa aparece en el menú «Abrir con» de sus tipos de archivo (no cambia el programa predeterminado)
-Root: HKA; Subkey: "Software\Classes\Applications\Jmg AudioProcesador.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "Jmg AudioProcesador 5.1"; Flags: uninsdeletekey; Components: ap
+Root: HKA; Subkey: "Software\Classes\Applications\Jmg AudioProcesador.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "Jmg AudioProcesador Multicanal"; Flags: uninsdeletekey; Components: ap
 Root: HKA; Subkey: "Software\Classes\Applications\Jmg AudioProcesador.exe\DefaultIcon"; ValueType: string; ValueData: "{app}\Jmg AudioProcesador\Jmg AudioProcesador.exe,0"; Components: ap
 Root: HKA; Subkey: "Software\Classes\Applications\Jmg AudioProcesador.exe\shell\open\command"; ValueType: string; ValueData: """{app}\Jmg AudioProcesador\Jmg AudioProcesador.exe"" ""%1"""; Components: ap
 Root: HKA; Subkey: "Software\Classes\Applications\Jmg AudioProcesador.exe\SupportedTypes"; ValueType: string; ValueName: ".mkv"; ValueData: ""; Components: ap
