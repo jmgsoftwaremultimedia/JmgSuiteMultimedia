@@ -31,7 +31,7 @@ En Windows, FFmpeg va incluido (una sola vez para los dos programas): no hace fa
 
 > Algunos antivirus desconfían de los programas nuevos sin firma digital. Si te avisa, es un falso positivo: el código fuente está aquí.
 
-**¿Tenías Jmg AudioProcesador 7.0?** Ahora va dentro de esta suite, con una numeración nueva (1.6). El instalador ofrece quitar la versión anterior y tus ajustes se conservan.
+**¿Tenías Jmg AudioProcesador?** Ahora va dentro de esta suite, con una numeración nueva (1.6). El instalador ofrece quitar la versión anterior y tus ajustes se conservan.
 
 ## Qué hace
 
