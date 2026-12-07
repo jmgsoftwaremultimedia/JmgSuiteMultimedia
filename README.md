@@ -6,7 +6,7 @@
 
 Los dos programas de Jmg Software en una sola instalación, gratis y de código abierto, para mejorar el audio y el vídeo de tus películas y series. Usan FFmpeg y nunca tocan tus archivos originales.
 
-- **Jmg VideoEncoder 1.5.4**: comprime y convierte vídeos (H.264, H.265, H.266 / VVC, AV1, VP9, ProRes y DNxHR, con el procesador o la tarjeta gráfica NVIDIA / AMD/INTEL), con su audio, subtítulos, recorte por tramos, ajustes de imagen y sincronización. MKV, MP4, MOV, AVI y WebM.
+- **Jmg VideoEncoder 1.5.4**: comprime y convierte vídeos (H.264, H.265, H.266 / VVC, AV1, VP9, ProRes y DNxHR, con el procesador o la tarjeta gráfica NVIDIA/AMD/INTEL), con su audio, subtítulos, recorte por tramos, ajustes de imagen y sincronización. MKV, MP4, MOV, AVI y WebM.
 - **Jmg AudioProcesador Multicanal (1.6.4)**: procesa, convierte y ajusta pistas de audio multicanal (5.1 / 7.1): volumen y normalización, presencia y ecualización, dinámica y graves, upmix de estéreo a 5.1 y «Combinar», que une canales de varias pistas para montar doblajes con su delay calculado solo.
 
 ## Vídeo tutorial
