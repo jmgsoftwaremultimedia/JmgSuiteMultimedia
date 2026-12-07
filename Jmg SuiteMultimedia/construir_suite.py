@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """Construye Jmg SuiteMultimedia: Jmg AudioProcesador y Jmg VideoEncoder con un solo FFmpeg.
 Resultado en «salida»: JmgSuiteMultimedia_<ver>_setup.exe, JmgSuiteMultimedia_<ver>_portable.zip y los .deb de Linux de los dos.
-Los programas están en las carpetas de al lado («Jmg AudioProcesador 5.1» y «Jmg VideoEncoder»); FFmpeg se coge del «bin» del AudioProcesador."""
+Los programas están en las carpetas de al lado («Jmg AudioProcesador Multicanal» y «Jmg VideoEncoder»); FFmpeg se coge del «bin» del AudioProcesador."""
 import os, sys, re, glob, shutil, zipfile, subprocess
 AQUI = os.path.dirname(os.path.abspath(__file__)); RAIZ = os.path.dirname(AQUI)
-AP = os.path.join(RAIZ, "Jmg AudioProcesador 5.1"); VE = os.path.join(RAIZ, "Jmg VideoEncoder")
+AP = os.path.join(RAIZ, "Jmg AudioProcesador Multicanal"); VE = os.path.join(RAIZ, "Jmg VideoEncoder")
 VER = re.search(r'#define MyAppVersion "([^"]+)"', open(os.path.join(AQUI, "suite.iss"), encoding="utf-8").read()).group(1)
 DIST = os.path.join(AQUI, "dist"); BUILD = os.path.join(AQUI, "build"); SAL = os.path.join(AQUI, "salida"); JS = os.path.join(DIST, "Jmg Software")
 PROGS = [("Jmg AudioProcesador", AP, "AudioProcesador.ico"), ("Jmg VideoEncoder", VE, "VideoEncoder.ico")]

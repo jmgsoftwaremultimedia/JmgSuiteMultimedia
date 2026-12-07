@@ -218,6 +218,44 @@ def _data_dir_calc():
     try:os.makedirs(d,exist_ok=True)
     except OSError:pass
     return d
+def _dur_suave(dist):
+    """(JMG, 3-12) «superrr suave, que casi no se note»: de 0,6 a 1,2 s según cuánto cambie"""
+    return min(1.2,max(0.6,abs(dist)/350.0))
+def _ease_suave(t):
+    """(JMG, 3-12) curva de seno: arranca y frena sin tirones"""
+    return 0.5-0.5*math.cos(math.pi*max(0.0,min(1.0,t)))
+def _geo_suave(win,w1,h1,x1,y1,fin=None):
+    """(JMG, 3-12) la ventana cambia de tamaño (y de sitio) poco a poco; si aún no se ve, de una vez"""
+    def acabar():
+        win._gs_id=None
+        if fin:
+            try:fin()
+            except Exception:pass
+    if getattr(win,"_gs_id",None) and getattr(win,"_gs_dest",None)==(w1,h1,x1,y1):return   # ya va hacia ahí
+    try:
+        if getattr(win,"_gs_id",None):win.after_cancel(win._gs_id)
+    except Exception:pass
+    win._gs_id=None;win._gs_dest=(w1,h1,x1,y1)
+    try:
+        g=re.match(r"(\d+)x(\d+)\+(-?\d+)\+(-?\d+)",win.geometry());w0,h0,x0,y0=map(int,g.groups())
+        if not win.winfo_ismapped() or w0<50 or h0<50 or str(win.state())=="zoomed":raise ValueError
+    except Exception:
+        try:win.geometry("%dx%d+%d+%d"%(w1,h1,x1,y1))
+        except Exception:pass
+        acabar();return
+    dist=max(abs(w1-w0),abs(h1-h0),abs(x1-x0),abs(y1-y0))
+    if dist<=2:
+        try:win.geometry("%dx%d+%d+%d"%(w1,h1,x1,y1))
+        except Exception:pass
+        acabar();return
+    dur=_dur_suave(dist);t0=time.perf_counter()
+    def paso():
+        t=(time.perf_counter()-t0)/dur;e=_ease_suave(t)
+        try:win.geometry("%dx%d+%d+%d"%(round(w0+(w1-w0)*e),round(h0+(h1-h0)*e),round(x0+(x1-x0)*e),round(y0+(y1-y0)*e)))
+        except Exception:win._gs_id=None;return
+        if t<1.0:win._gs_id=win.after(10,paso)
+        else:acabar()
+    paso()
 def _area_trabajo(root):
     """zona util de la pantalla SIN la barra de tareas: (x, y, ancho, alto)"""
     if sys.platform=="win32":
@@ -294,7 +332,7 @@ def _pan_est(ch):
     """la mezcla a estéreo para ESCUCHAR, con el subwoofer dentro: la de FFmpeg («aformat» / «-ac 2») lo deja fuera y su lfe_mix_level
     no hace nada en esta versión, así que subir o bajar el subwoofer no se oía. ch = nombres de los canales en orden, o cuántos son
     (6 = 5.1, 8 = 7.1). None si no hace falta (sin subwoofer, o disposición que no se conoce): entonces, la de FFmpeg"""
-    if isinstance(ch,int):ch={6:["FL","FR","FC","LFE","BL","BR"],8:["FL","FR","FC","LFE","BL","BR","SL","SR"]}.get(ch)
+    if isinstance(ch,int):ch={6:["FL","FR","FC","LFE","BL","BR"],7:["FL","FR","FC","LFE","BC","SL","SR"],8:["FL","FR","FC","LFE","BL","BR","SL","SR"]}.get(ch)
     if not ch or len(ch)<=2 or "LFE" not in ch:return None
     k="0.7071";L=[];R=[]
     for i,c in enumerate(ch):
@@ -318,7 +356,7 @@ def _estereo_cmd(c,ch):
         i=len(c)-1-c[::-1].index("-af");c[i+1]=c[i+1]+","+f;return c
     return c+["-af",f]
 # ---------- (JMG, 18-11) los ajustes de audio de cada pista, de un programa al otro ----------
-_TR_EF=("fl","fr","fc","lfe","bl","br","voz","amb","efc","sub","separ","eq_bass","eq_mids","eq_treble","suav","db")
+_TR_EF=("fl","fr","fc","lfe","bl","br","sl","sr","voz","amb","efc","sub","separ","eq_bass","eq_mids","eq_treble","suav","db")
 def _presets_suite(viejo=None):
     """(JMG, 26-11) los presets, comunes a Jmg AudioProcesador y Jmg VideoEncoder: «Jmg SuiteMultimedia\\presets» al lado de la carpeta
     de ajustes de cada uno (portable: junto a los programas; instalado: en %APPDATA%). La primera vez se copian los de antes"""
@@ -407,51 +445,51 @@ TXT = {
 "cerrar":"Cerrar", "edit_guardar":"Guardar cambios", "edit_reset":"Resetear", "edit_refrescar":"Refrescar valores",
 "sel":"📂 Seleccionar...", "add":"➕ Añadir...", "quit":"➖ Quitar", "limp":"🗑 Limpiar",
 "guardar_p":"💾 Guardar preset", "cargar_p":"📁 Cargar preset", "lbl_archivos":"Archivos (clic para ver pistas)",
-"lbl_pistas":"Pistas del archivo", "lbl_layout":"Canales:", "sin_archivo":"(sin archivo)", "analizando":"Analizando...",
+"lbl_pistas":"Pistas del archivo", "lbl_layout":"Canales", "sin_archivo":"(sin archivo)", "analizando":"Analizando...",
 "sin_pistas":"Sin pistas", "n_archivos":"{n} archivo{s}", "n_pistas_info":"{n} pista(s) en «{f}» — asignada #{i}",
 "procesar":"▶ PROCESAR", "cancelar":"⏹ Cancelar", "resetear":"🔄 Resetear", "salir":"🚪 Salir", "apagar":"Apagar PC al terminar",
-"al_terminar":"Al terminar:", "al_nada":"No hacer nada", "al_reset":"Resetear", "al_salir":"Salir del programa", "al_apagar":"Apagar el PC", "al_suspender":"Suspender el PC",
+"al_terminar":"Al terminar", "al_nada":"No hacer nada", "al_reset":"Resetear", "al_salir":"Salir del programa", "al_apagar":"Apagar el PC", "al_suspender":"Suspender el PC",
 "conf_sobrescribir_t":"Archivos existentes", "conf_sobrescribir_x":"Algunos archivos ya existen y se van a sobrescribir.\n\n¿Continuar?",
-"filtro_todos":"Todos los archivos", "paralelo":"Procesos paralelos:", "procesando_btn":"⏳ Procesando...", "cancelando_btn":"Cancelando...",
-"cancelar_apagado":"Cancelar apagado", "apagado_tit":"Apagado programado", "apagado_x":"El PC se apagará en:", "apagado_seg":"segundos",
+"filtro_todos":"Todos los archivos", "paralelo":"Procesos paralelos", "procesando_btn":"⏳ Procesando...", "cancelando_btn":"Cancelando...",
+"cancelar_apagado":"Cancelar apagado", "apagado_tit":"Apagado programado", "apagado_x":"El PC se apagará en", "apagado_seg":"segundos",
 "vol":"Volumen", "peq":"Presencia / EQ", "din":"Dinámica / Bass", "sal":"Salida", "log":"Edit/Log", "vis":"Visualización",
 "ayuda_slider":"💡 Doble clic en un deslizador = valor inicial · También puedes escribir el valor a su derecha · Clic y flechas ← → = de uno en uno",
-"master":"Master (dB)", "norm_auto":"Normalizar el volumen (Loudnorm)", "objetivo":"Objetivo:", "tema":"🎨 Tema",
-"tema_auto":"Auto", "tema_claro":"Claro", "tema_oscuro":"Oscuro", "pasadas":"Pasadas:", "pasadas_info":"2 = exacta · 1 = más lenta, comprime algo", "ln_p2":"2 (precisa, recomendada)", "ln_p1":"1 (sin análisis, más lenta)",
+"master":"Master (dB)", "norm_auto":"Normalizar el volumen (Loudnorm)", "objetivo":"Objetivo", "tema":"🎨 Tema",
+"tema_auto":"Auto", "tema_claro":"Claro", "tema_oscuro":"Oscuro", "pasadas":"Pasadas", "pasadas_info":"2 = exacta · 1 = más lenta, comprime algo", "ln_p2":"2 (precisa, recomendada)", "ln_p1":"1 (sin análisis, más lenta)",
 "escanear":"📏 Ajustar Master", "auto_vol":"⚖ Ajustar canales", "auto_ton":"🎚 Ajustar tono", "norm_ya":"▶ Normalizar", "anticlip":"Anticlipping", "norm_hint":"Con la casilla marcada, «Normalizar» mide ahora el volumen; si no lo pulsas, se mide al PROCESAR. El cambio se aplica siempre al procesar.", "escaneando":"Analizando...", "escaneo_t":"Escaneo completado", "escaneo_x":"Volumen actual: {v} LUFS\nObjetivo: {t} LUFS\nAjuste aplicado al Master: {d} dB",
 "norm_alt":"Otras normalizaciones", "dyn_norm":"DynAudNorm (flojo y fuerte)", "speech_norm":"SpeechNorm (diálogos)", "norm_int":"0 = apagado · 1-10 = de suave a fuerte. Cualquier normalización apaga el Master, la Gama y el Procesado (la Presencia no).",
-"sync_tit":"Sincronización", "fps_tit":"Framerate (cambia la velocidad del audio)", "fps_from":"De:", "fps_to":"A:", "fps_metodo":"Método:", "fps_tono":"Con cambio de tono (el más limpio)", "fps_sintono":"Sin cambio de tono",
+"sync_tit":"Sincronización", "fps_tit":"Framerate (cambia la velocidad del audio)", "fps_from":"De", "fps_to":"A", "fps_metodo":"Método", "fps_tono":"Con cambio de tono (el más limpio)", "fps_sintono":"Sin cambio de tono",
 "tiempo_tit":"Tiempo de la pista (al milisegundo)", "tiempo_info":"Al procesar, la pista conserva su inicio respecto al vídeo. Para igualar dos pistas, compara su inicio y su fin y corrige con el Delay inicial.", "delay_init_tit":"Delay inicial", "delay_init_info":"Adelanta (-) o retrasa (+) toda la pista respecto al vídeo, de -6000 a +6000 ms. Se puede usar junto con el cambio de framerate. Para retrasar un solo canal, usa el Delay por canal de Presencia / EQ.", "fps_no":"No convertir",
-"modo_sal":"Modo de salida:", "modo_audio":"Solo audio", "modo_mkv":"MKV con vídeo (remux)",
-"rmx_info_titulo":"El título de cada pista procesada se edita arriba, en el panel de pistas.", "rmx_titulo":"Título pista procesada:",
-"rmx_copiar":"Copiar también:", "rmx_subs":"Subtítulos", "rmx_caps":"Capítulos", "rmx_adj":"Adjuntos (portadas)", "rmx_meta":"Metadatos globales", "rmx_nucleo":"Núcleo aparte",
+"modo_sal":"Modo de salida", "modo_audio":"Solo audio", "modo_mkv":"MKV con vídeo (remux)",
+"rmx_info_titulo":"El título de cada pista procesada se edita arriba, en el panel de pistas.", "rmx_titulo":"Título pista procesada",
+"rmx_copiar":"Copiar también", "rmx_subs":"Subtítulos", "rmx_caps":"Capítulos", "rmx_adj":"Adjuntos (portadas)", "rmx_meta":"Metadatos globales", "rmx_nucleo":"Núcleo aparte",
 "rmx_info":"El vídeo se copia sin recodificar.", "rmx_warn_split":"WAV Split no es compatible con remux.", "analizando_ln":"Midiendo el volumen para Loudnorm...",
 "ln_fallo":"[!] No se pudo medir el volumen (pista en silencio?): se aplica Loudnorm sin medida.", "cancelar_titulo":"Confirmar cancelación", "cancelar_pregunta":"Quiere cancelar el proceso en curso?",
-"fl":"Frontal Izq (FL)", "fr":"Frontal Der (FR)", "fc":"Central (FC)", "lfe":"Subwoofer (LFE)", "bl":"Surround Izq (BL)", "br":"Surround Der (BR)",
+"fl":"Frontal Izq (FL)", "fr":"Frontal Der (FR)", "fc":"Central (FC)", "lfe":"Subwoofer (LFE)", "bl":"Surround Izq (BL)", "br":"Surround Der (BR)", "sl":"Lateral Izq (SL)", "sr":"Lateral Der (SR)",
 "presencia":"Presencia", "voz":"Voz", "amb":"Música/Ambiente", "efc":"Efectos", "sub":"Subwoofer", "karaoke":"Karaoke", "karaoke_info":"",
 "eq3":"EQ 3 bandas", "eq_g":"Graves (100 Hz)", "eq_m":"Medios (1000 Hz)", "eq_a":"Agudos (5000 Hz)",
-"eq_adv":"EQ Avanzado por grupo", "eq_g_front":"Frontales", "eq_g_tras":"Traseros", "eq_g_cent":"Central", "eq_adv_info":"Elige la frecuencia de cada banda. Actúa sobre el grupo elegido; el subwoofer no se toca.",
+"eq_adv":"EQ Avanzado por grupo", "eq_g_front":"Frontales", "eq_g_tras":"Traseros", "eq_g_lat":"Laterales", "eq_g_cent":"Central", "eq_adv_info":"Elige la frecuencia de cada banda. Actúa sobre el grupo elegido; el subwoofer no se toca.",
 "delay_tit":"Delay por canal", "delay_info":"Retrasa un canal para compensar un altavoz más cercano: de 0 a 100 ms en pasos de 5 ms (5 ms ≈ 1,7 m).",
-"bm":"Bass Management", "int_0_10":"Intensidad:", "corte_hz":"Corte de graves (Hz):", "bm_info":"Pasa al subwoofer los graves de los demás altavoces: 1 = suave · 5 = completo · 6 = completo y más fuerte en el subwoofer. Corte = frecuencia por debajo de la cual pasan.",
+"bm":"Bass Management", "int_0_10":"Intensidad", "corte_hz":"Corte de graves (Hz)", "bm_info":"Pasa al subwoofer los graves de los demás altavoces: 1 = suave · 5 = completo · 6 = completo y más fuerte en el subwoofer. Corte = frecuencia por debajo de la cual pasan.",
 "db":"Double Bass", "db_info":"Copia los graves del subwoofer a los altavoces, y los de los altavoces al subwoofer, sin quitarlos de donde están.",
-"gama":"Gama dinámica", "modo":"Modo:", "valor":"Valor (-10 a +10):", "gama_info":"Aumenta el contraste: los sonidos flojos bajan y los fuertes se quedan igual. Sirve para esconder ruidos y ecos. 0 = apagado. El subwoofer no se toca.",
-"gd_front":"Frontales (FL/FR):", "gd_tras":"Traseros (BL/BR):", "gd_cent":"Central (FC):",
-"pd":"Procesado dinámico", "limp_tit":"Limpieza de audio", "limp_nr":"Reducir ruido:", "limp_clic":"Quitar clics y crujidos", "limp_clip":"Reparar saturación (clipping)", "limp_info":"Para grabaciones antiguas o con ruido de fondo (soplido, siseo). 0 = apagado. Quitar clics y reparar saturación alargan mucho el proceso: una película de 2 h tarda unos 30 min.", "pd_ft":"Front./traseros:", "pd_fc":"Central:", "pd_lfe":"Subwoofer:", "pd_grp_info":"Cada grupo con su intensidad (0 = sin efecto) y su modo. El subwoofer no se toca.", "int_1_10":"Intensidad (1-10):", "pd_info":"Modo: 1 Elevación: sube lo flojo · 2 Impacto: lo fuerte destaca · 3 las dos cosas",
-"destino":"Carpeta de destino:", "junto":"Junto al original", "existe":"Si el archivo existe:",
-"downmix":"Downmix a estéreo:", "downmix_modo":"Modo:", "downmix_dolby":"Dolby", "downmix_simple":"Simple", "downmix_lfe":"Incluir subwoofer (-10 dB)",
+"gama":"Gama dinámica", "modo":"Modo", "valor":"Valor (-10 a +10)", "gama_info":"Aumenta el contraste: los sonidos flojos bajan y los fuertes se quedan igual. Sirve para esconder ruidos y ecos. 0 = apagado. El subwoofer no se toca.",
+"gd_front":"Frontales (FL/FR)", "gd_tras":"Traseros/laterales", "gd_cent":"Central (FC)",
+"pd":"Procesado dinámico", "limp_tit":"Limpieza de audio", "limp_nr":"Reducir ruido", "limp_clic":"Quitar clics y crujidos", "limp_clip":"Reparar saturación (clipping)", "limp_info":"Para grabaciones antiguas o con ruido de fondo (soplido, siseo). 0 = apagado. Quitar clics y reparar saturación alargan mucho el proceso: una película de 2 h tarda unos 30 min.", "pd_ft":"Front./tras./lat.", "pd_fc":"Central", "pd_lfe":"Subwoofer", "pd_grp_info":"Cada grupo con su intensidad (0 = sin efecto) y su modo. El subwoofer no se toca.", "int_1_10":"Intensidad (1-10)", "pd_info":"Modo: 1 Elevación: sube lo flojo · 2 Impacto: lo fuerte destaca · 3 las dos cosas",
+"destino":"Carpeta de destino", "junto":"Junto al original", "existe":"Si el archivo existe",
+"downmix":"Downmix a estéreo", "downmix_modo":"Modo", "downmix_dolby":"Dolby", "downmix_simple":"Simple", "downmix_lfe":"Incluir subwoofer (-10 dB)",
 "downmix_info":"Convierte una pista 5.1 o 7.1 en estéreo. Dolby: los traseros quedan codificados y un amplificador con Pro Logic puede recuperarlos. Simple: suma directa de los canales. Para mono, elige 1.0 en «Canales de salida».",
-"dup_over":"Sobrescribir", "dup_rename":"Renombrar (_1, _2...)", "sal_tit":"Guardar salida:", "sal_guardar":"Guardar cambios", "sal_defecto":"Por defecto",
+"dup_over":"Sobrescribir", "dup_rename":"Renombrar (_1, _2...)", "sal_tit":"Guardar salida", "sal_guardar":"Guardar cambios", "sal_defecto":"Por defecto",
 "sal_info":"Guardar = mantiene los ajustes actuales al cerrar\nPor defecto = vuelve a valores por defecto al abrir",
-"pista_sel":"Pistas con el mismo proceso:", "procesar_pista":"Procesar pista", "titulo_pista":"Título pista procesada:",
+"pista_sel":"Pistas con el mismo proceso", "procesar_pista":"Procesar pista", "titulo_pista":"Título pista procesada",
 "aplicar_todas":"Aplicar a todas las pistas", "pistas_marcadas":"{n} de {t} pistas marcadas para procesar",
-"personalizada":"Carpeta personalizada:", "elegir_carpeta":"📁 Elegir carpeta...", "upmix":"Upmix estéreo → 5.1:", "no":"No", "si":"Sí",
-"layout_sal":"Canales de salida:", "layout_info":"Los canales que no existan en la salida se suman a los que quedan: no se pierde nada. Una pista estéreo sale en 2.0, o en 5.1 con Upmix. Abajo solo aparecen los formatos compatibles.", "uc":"Presencia Central:", "uvoz":"Quitar voz F/T:", "uvoz_info":"F/T = frontales y traseros. 0 = la voz también suena en ellos · 10 = la voz queda casi solo en el central", "uc_info":"Cuánto sonido común va al canal central: 0 = nada · 5 = equilibrado · 10 = el máximo",
-"techo":"Techo limitador:", "techo_info":"", "formato":"Formato de salida:", "bitrate":"Bitrate / Modo:",
+"personalizada":"Carpeta personalizada", "elegir_carpeta":"📁 Elegir carpeta...", "upmix":"Upmix estéreo → 5.1", "no":"No", "si":"Sí",
+"layout_sal":"Canales de salida", "layout_info":"Los canales que no existan en la salida se suman a los que quedan: no se pierde nada. Una pista estéreo sale en 2.0, o en 5.1 con Upmix. Abajo solo aparecen los formatos compatibles.", "uc":"Presencia Central", "uvoz":"Quitar voz F/T", "uvoz_info":"F/T = frontales y traseros. 0 = la voz también suena en ellos · 10 = la voz queda casi solo en el central", "uc_info":"Cuánto sonido común va al canal central: 0 = nada · 5 = equilibrado · 10 = el máximo",
+"techo":"Techo limitador", "techo_info":"", "formato":"Formato de salida", "bitrate":"Bitrate / Modo",
 "confirmar_t":"Confirmar procesado", "confirmar_x":"Archivos: {n}\nParalelo: {p}\nDestino: {d}\n\nPistas:\n{ps}\n\nFormato: {f} — {b}\n\n{a}\nEfectos:\n{ef}\n\n¿Empezar?",
 "dest_junto":"junto al original", "sin_efectos":"(Sin efectos)", "passthrough_warn":"⚠ Passthrough: sin efectos.", "apagado_warn":"⚠ Apagado al terminar.",
 "error_tit":"Error", "warn_tit":"Aviso", "info_tit":"Información", "ok_tit":"Completado", "no_files":"Añade al menos un archivo.", "dest_inv":"La carpeta personalizada no existe.",
 "completado_x":"OK: {ok}\nErr: {er}", "cancelado_tit":"Cancelado", "cancelado_x":"Cancelado.\nOK: {ok} / Err: {er}",
-"apagado_cancelado_tit":"Apagado cancelado", "apagado_cancelado_x":"{n} error(es).", "guardar_p_tit":"Guardar preset", "guardar_p_x":"Nombre del preset:",
+"apagado_cancelado_tit":"Apagado cancelado", "apagado_cancelado_x":"{n} error(es).", "guardar_p_tit":"Guardar preset", "guardar_p_x":"Nombre del preset",
 "inv_tit":"Inválido", "inv_x":"Nombre no válido.", "guardado_x":"Guardado en:\n{r}", "log_g":"[P] Guardado: {n}.json", "log_c":"[P] Cargado: {n}", "reset_log":"[R] Reseteado",
 "aviso_71":"[!] Pista #{o}: {c} {l} ({ch}ch) → downmix automático a 5.1", "aviso_atmos":"[!] Pista #{o}: {c} {l} ({ch}ch) → se procesará a 5.1 (Atmos pierde objetos)",
 "desc_vol":"VOLUMEN: nivel general (Master), volumen de cada canal, normalización y Suavizado digital.\n A la derecha, framerate y Delay inicial para sincronizar con el vídeo.",
@@ -460,13 +498,13 @@ TXT = {
 "tareas":"📋 Ver Lista de Tareas",
 "add_cola":"📥 Añadir a la Lista",
 "del_cola":"❌ Eliminar Seleccionado",
-"desc_sal":"SALIDA: Elige el formato y el destino, y decide si quieres un Remux (MKV) o solo audio.\n Canales de salida: 5.1, 4.1, 4.0, 3.1, 2.1, 2.0 (estéreo) o 1.0 (mono), y Upmix de estéreo a 5.1.",
+"desc_sal":"SALIDA: Elige el formato y el destino, y decide si quieres un Remux (MKV) o solo audio.\n Canales de salida: 7.1, 7.0, 6.1, 6.0 con una pista 7.1, 5.1, 5.0, 4.1, 4.0, 3.1, 2.1, 2.0 (estéreo) o 1.0 (mono), y Upmix de estéreo a 5.1.",
 "btn_del_orig":"🚫 Eliminar Original",
 "btn_del_track":"❌ Eliminar Pista",
 "btn_add_file":"➕ Añadir",
 "btn_loaded":"✅ Cargado",
-"attenuation_ln":"Atenuación (Loudnorm):",
-"attenuation_dyn":"Atenuación (Dyn/Speech):",
+"attenuation_ln":"Atenuación (Loudnorm)",
+"attenuation_dyn":"Atenuación (Dyn/Speech)",
 "btn_apply_all":"Aplicar a todas",
 "ayuda_titulo":"Ayuda — Jmg AudioProcesador Multicanal",
 },
@@ -477,51 +515,51 @@ TXT = {
 "cerrar":"Close", "edit_guardar":"Save changes", "edit_reset":"Reset", "edit_refrescar":"Refresh values",
 "sel":"📂 Select...", "add":"➕ Add...", "quit":"➖ Remove", "limp":"🗑 Clear",
 "guardar_p":"💾 Save preset", "cargar_p":"📁 Load preset", "lbl_archivos":"Files (click to see tracks)",
-"lbl_pistas":"Tracks of the file", "lbl_layout":"Channels:", "sin_archivo":"(no file)", "analizando":"Analyzing...",
+"lbl_pistas":"Tracks of the file", "lbl_layout":"Channels", "sin_archivo":"(no file)", "analizando":"Analyzing...",
 "sin_pistas":"No tracks", "n_archivos":"{n} file{s}", "n_pistas_info":"{n} track(s) in «{f}» — assigned #{i}",
 "procesar":"▶ PROCESS", "cancelar":"⏹ Cancel", "resetear":"🔄 Reset", "salir":"🚪 Exit", "apagar":"Shut down PC when done",
-"al_terminar":"When done:", "al_nada":"Do nothing", "al_reset":"Reset", "al_salir":"Exit program", "al_apagar":"Shut down PC", "al_suspender":"Put the PC to sleep",
+"al_terminar":"When done", "al_nada":"Do nothing", "al_reset":"Reset", "al_salir":"Exit program", "al_apagar":"Shut down PC", "al_suspender":"Put the PC to sleep",
 "conf_sobrescribir_t":"Existing files", "conf_sobrescribir_x":"Some files already exist and will be overwritten.\n\nContinue?",
-"filtro_todos":"All files", "paralelo":"Parallel jobs:", "procesando_btn":"⏳ Processing...", "cancelando_btn":"Cancelling...",
-"cancelar_apagado":"Cancel shutdown", "apagado_tit":"Shutdown scheduled", "apagado_x":"PC will shut down in:", "apagado_seg":"seconds",
+"filtro_todos":"All files", "paralelo":"Parallel jobs", "procesando_btn":"⏳ Processing...", "cancelando_btn":"Cancelling...",
+"cancelar_apagado":"Cancel shutdown", "apagado_tit":"Shutdown scheduled", "apagado_x":"PC will shut down in", "apagado_seg":"seconds",
 "vol":"Volume", "peq":"Presence / EQ", "din":"Dynamics / Bass", "sal":"Output", "log":"Edit/Log", "vis":"Visualization",
 "ayuda_slider":"💡 Double-click a slider = initial value · You can also type the value on its right · Click and ← → arrows = one step at a time",
-"master":"Master (dB)", "norm_auto":"Normalize the volume (Loudnorm)", "objetivo":"Target:", "tema":"🎨 Theme",
-"tema_auto":"Auto", "tema_claro":"Light", "tema_oscuro":"Dark", "pasadas":"Passes:", "pasadas_info":"2 = exact · 1 = slower, compresses a little", "ln_p2":"2 (precise, recommended)", "ln_p1":"1 (no analysis, slower)",
+"master":"Master (dB)", "norm_auto":"Normalize the volume (Loudnorm)", "objetivo":"Target", "tema":"🎨 Theme",
+"tema_auto":"Auto", "tema_claro":"Light", "tema_oscuro":"Dark", "pasadas":"Passes", "pasadas_info":"2 = exact · 1 = slower, compresses a little", "ln_p2":"2 (precise, recommended)", "ln_p1":"1 (no analysis, slower)",
 "escanear":"📏 Set Master", "auto_vol":"⚖ Balance channels", "auto_ton":"🎚 Balance tone", "norm_ya":"▶ Normalize", "anticlip":"Anti-clipping", "norm_hint":"With the box ticked, «Normalize» measures the volume now; if you do not press it, it is measured when you PROCESS. The change is always applied when processing.", "escaneando":"Analyzing...", "escaneo_t":"Scan complete", "escaneo_x":"Current loudness: {v} LUFS\nTarget: {t} LUFS\nMaster adjustment: {d} dB",
 "norm_alt":"Other normalizations", "dyn_norm":"DynAudNorm (quiet and loud)", "speech_norm":"SpeechNorm (dialogue)", "norm_int":"0 = off · 1-10 = soft to strong. Any normalization switches off Master, Range and Processing (not Presence).",
-"sync_tit":"Synchronization", "fps_tit":"Framerate (changes the audio speed)", "fps_from":"From:", "fps_to":"To:", "fps_metodo":"Method:", "fps_tono":"With pitch change (the cleanest)", "fps_sintono":"Without pitch change",
+"sync_tit":"Synchronization", "fps_tit":"Framerate (changes the audio speed)", "fps_from":"From", "fps_to":"To", "fps_metodo":"Method", "fps_tono":"With pitch change (the cleanest)", "fps_sintono":"Without pitch change",
 "tiempo_tit":"Track timing (to the millisecond)", "tiempo_info":"When processing, the track keeps its start against the video. To match two tracks, compare their start and end and correct with the Initial delay.", "delay_init_tit":"Initial delay", "delay_init_info":"Moves the whole track earlier (-) or later (+) against the video, from -6000 to +6000 ms. It can be used together with the framerate change. To delay a single channel, use the Channel delay in Presence / EQ.", "fps_no":"No convert",
-"modo_sal":"Output mode:", "modo_audio":"Audio only", "modo_mkv":"MKV with video (remux)",
-"rmx_info_titulo":"Each processed track title is edited above, in the tracks panel.", "rmx_titulo":"Processed track title:",
-"rmx_copiar":"Also copy:", "rmx_subs":"Subtitles", "rmx_caps":"Chapters", "rmx_adj":"Attachments (covers)", "rmx_meta":"Global metadata", "rmx_nucleo":"Core as a separate track",
+"modo_sal":"Output mode", "modo_audio":"Audio only", "modo_mkv":"MKV with video (remux)",
+"rmx_info_titulo":"Each processed track title is edited above, in the tracks panel.", "rmx_titulo":"Processed track title",
+"rmx_copiar":"Also copy", "rmx_subs":"Subtitles", "rmx_caps":"Chapters", "rmx_adj":"Attachments (covers)", "rmx_meta":"Global metadata", "rmx_nucleo":"Core as a separate track",
 "rmx_info":"Video is copied without re-encoding.", "rmx_warn_split":"WAV Split is not compatible with remux.", "analizando_ln":"Measuring loudness for Loudnorm...",
 "ln_fallo":"[!] Could not measure the loudness (silent track?): Loudnorm applied without measurement.", "cancelar_titulo":"Confirm cancellation", "cancelar_pregunta":"Do you want to cancel the current process?",
-"fl":"Front Left (FL)", "fr":"Front Right (FR)", "fc":"Center (FC)", "lfe":"Subwoofer (LFE)", "bl":"Surround Left (BL)", "br":"Surround Right (BR)",
+"fl":"Front Left (FL)", "fr":"Front Right (FR)", "fc":"Center (FC)", "lfe":"Subwoofer (LFE)", "bl":"Surround Left (BL)", "br":"Surround Right (BR)", "sl":"Side Left (SL)", "sr":"Side Right (SR)",
 "presencia":"Presence", "voz":"Voice", "amb":"Music/Ambience", "efc":"Effects", "sub":"Subwoofer", "karaoke":"Karaoke", "karaoke_info":"",
 "eq3":"EQ 3 bands", "eq_g":"Bass (100 Hz)", "eq_m":"Mids (1000 Hz)", "eq_a":"Treble (5000 Hz)",
-"eq_adv":"Advanced EQ per group", "eq_g_front":"Front", "eq_g_tras":"Surround", "eq_g_cent":"Center", "eq_adv_info":"Choose the frequency of each band. It acts on the chosen group; the subwoofer is not touched.",
+"eq_adv":"Advanced EQ per group", "eq_g_front":"Front", "eq_g_tras":"Surround", "eq_g_lat":"Side", "eq_g_cent":"Center", "eq_adv_info":"Choose the frequency of each band. It acts on the chosen group; the subwoofer is not touched.",
 "delay_tit":"Delay per channel", "delay_info":"Delays a channel to make up for a closer speaker: from 0 to 100 ms in 5 ms steps (5 ms ≈ 1.7 m).",
-"bm":"Bass Management", "int_0_10":"Strength:", "corte_hz":"Crossover (Hz):", "bm_info":"Sends the bass of the other speakers to the subwoofer: 1 = soft · 5 = complete · 6 = complete and stronger in the subwoofer. Cutoff = frequency below which they are sent.",
+"bm":"Bass Management", "int_0_10":"Strength", "corte_hz":"Crossover (Hz)", "bm_info":"Sends the bass of the other speakers to the subwoofer: 1 = soft · 5 = complete · 6 = complete and stronger in the subwoofer. Cutoff = frequency below which they are sent.",
 "db":"Double Bass", "db_info":"Copies the subwoofer bass to the speakers, and the speaker bass to the subwoofer, without removing it from where it is.",
-"gama":"Dynamic range", "modo":"Mode:", "valor":"Value (-10 to +10):", "gama_info":"Increases the contrast: quiet sounds go down and loud ones stay. Useful to hide noise and echoes. 0 = off. The subwoofer is not touched.",
-"gd_front":"Front (FL/FR):", "gd_tras":"Surround (BL/BR):", "gd_cent":"Center (FC):",
-"pd":"Dynamic processing", "limp_tit":"Audio cleanup", "limp_nr":"Noise reduction:", "limp_clic":"Remove clicks and crackles", "limp_clip":"Repair clipping", "limp_info":"For old recordings or those with background noise (hiss). 0 = off. Removing clicks and repairing clipping make processing much longer: a 2-hour movie takes about 30 min.", "pd_ft":"Front/rear:", "pd_fc":"Center:", "pd_lfe":"Subwoofer:", "pd_grp_info":"Each group with its strength (0 = no effect) and its mode. The subwoofer is not touched.", "int_1_10":"Strength (1-10):", "pd_info":"Mode: 1 Lift: raises quiet sounds · 2 Impact: loud sounds stand out · 3 both",
-"destino":"Output folder:", "junto":"Next to original", "existe":"If file exists:",
-"downmix":"Downmix to stereo:", "downmix_modo":"Mode:", "downmix_dolby":"Dolby", "downmix_simple":"Simple", "downmix_lfe":"Include subwoofer (-10 dB)",
+"gama":"Dynamic range", "modo":"Mode", "valor":"Value (-10 to +10)", "gama_info":"Increases the contrast: quiet sounds go down and loud ones stay. Useful to hide noise and echoes. 0 = off. The subwoofer is not touched.",
+"gd_front":"Front (FL/FR)", "gd_tras":"Surround/side", "gd_cent":"Center (FC)",
+"pd":"Dynamic processing", "limp_tit":"Audio cleanup", "limp_nr":"Noise reduction", "limp_clic":"Remove clicks and crackles", "limp_clip":"Repair clipping", "limp_info":"For old recordings or those with background noise (hiss). 0 = off. Removing clicks and repairing clipping make processing much longer: a 2-hour movie takes about 30 min.", "pd_ft":"Front/rear/side", "pd_fc":"Center", "pd_lfe":"Subwoofer", "pd_grp_info":"Each group with its strength (0 = no effect) and its mode. The subwoofer is not touched.", "int_1_10":"Strength (1-10)", "pd_info":"Mode: 1 Lift: raises quiet sounds · 2 Impact: loud sounds stand out · 3 both",
+"destino":"Output folder", "junto":"Next to original", "existe":"If file exists",
+"downmix":"Downmix to stereo", "downmix_modo":"Mode", "downmix_dolby":"Dolby", "downmix_simple":"Simple", "downmix_lfe":"Include subwoofer (-10 dB)",
 "downmix_info":"Converts a 5.1 or 7.1 track to stereo. Dolby: the surrounds stay encoded and an amplifier with Pro Logic can recover them. Simple: direct sum of the channels. For mono, choose 1.0 in «Output channels».",
-"dup_over":"Overwrite", "dup_rename":"Rename (_1, _2...)", "sal_tit":"Save output:", "sal_guardar":"Save changes", "sal_defecto":"Default",
+"dup_over":"Overwrite", "dup_rename":"Rename (_1, _2...)", "sal_tit":"Save output", "sal_guardar":"Save changes", "sal_defecto":"Default",
 "sal_info":"Save = keep current settings on close\nDefault = restore default values on open",
-"pista_sel":"Tracks with same process:", "procesar_pista":"Process track", "titulo_pista":"Processed track title:",
+"pista_sel":"Tracks with same process", "procesar_pista":"Process track", "titulo_pista":"Processed track title",
 "aplicar_todas":"Apply to all tracks", "pistas_marcadas":"{n} of {t} tracks marked for processing",
-"personalizada":"Custom folder:", "elegir_carpeta":"📁 Choose folder...", "upmix":"Upmix stereo → 5.1:", "no":"No", "si":"Yes",
-"layout_sal":"Output channels:", "layout_info":"Channels that do not exist in the output are added to the remaining ones: nothing is lost. A stereo track comes out in 2.0, or in 5.1 with Upmix. Only compatible formats are listed.", "uc":"Center presence:", "uvoz":"Remove voice F/R:", "uvoz_info":"F/R = fronts and rears. 0 = the voice also sounds in them · 10 = the voice stays almost only in the center", "uc_info":"How much common sound goes to the center channel: 0 = none · 5 = balanced · 10 = the maximum",
-"techo":"Limiter ceiling:", "techo_info":"", "formato":"Output format:", "bitrate":"Bitrate / Mode:",
+"personalizada":"Custom folder", "elegir_carpeta":"📁 Choose folder...", "upmix":"Upmix stereo → 5.1", "no":"No", "si":"Yes",
+"layout_sal":"Output channels", "layout_info":"Channels that do not exist in the output are added to the remaining ones: nothing is lost. A stereo track comes out in 2.0, or in 5.1 with Upmix. Only compatible formats are listed.", "uc":"Center presence", "uvoz":"Remove voice F/R", "uvoz_info":"F/R = fronts and rears. 0 = the voice also sounds in them · 10 = the voice stays almost only in the center", "uc_info":"How much common sound goes to the center channel: 0 = none · 5 = balanced · 10 = the maximum",
+"techo":"Limiter ceiling", "techo_info":"", "formato":"Output format", "bitrate":"Bitrate / Mode",
 "confirmar_t":"Confirm processing", "confirmar_x":"Files: {n}\nParallel: {p}\nDestination: {d}\n\nTracks:\n{ps}\n\nFormat: {f} — {b}\n\n{a}\nEffects:\n{ef}\n\nStart?",
 "dest_junto":"next to original", "sin_efectos":"(No effects)", "passthrough_warn":"⚠ Passthrough: no effects.", "apagado_warn":"⚠ Shutdown when done.",
 "error_tit":"Error", "warn_tit":"Warning", "info_tit":"Information", "ok_tit":"Done", "no_files":"Add at least one file.", "dest_inv":"Custom folder does not exist.",
 "completado_x":"OK: {ok}\nErr: {er}", "cancelado_tit":"Cancelled", "cancelado_x":"Cancelled.\nOK: {ok} / Err: {er}",
-"apagado_cancelado_tit":"Shutdown cancelled", "apagado_cancelado_x":"{n} error(s).", "guardar_p_tit":"Save preset", "guardar_p_x":"Preset name:",
+"apagado_cancelado_tit":"Shutdown cancelled", "apagado_cancelado_x":"{n} error(s).", "guardar_p_tit":"Save preset", "guardar_p_x":"Preset name",
 "inv_tit":"Invalid", "inv_x":"Invalid name.", "guardado_x":"Saved to:\n{r}", "log_g":"[P] Saved: {n}.json", "log_c":"[P] Loaded: {n}", "reset_log":"[R] Reset",
 "aviso_71":"[!] Track #{o}: {c} {l} ({ch}ch) → automatic downmix to 5.1", "aviso_atmos":"[!] Track #{o}: {c} {l} ({ch}ch) → will process as 5.1 (Atmos loses objects)",
 "desc_vol":"VOLUME: overall level (Master), volume of each channel, normalization and Digital smoothing.\n On the right, framerate and Initial delay to sync with the video.",
@@ -530,13 +568,13 @@ TXT = {
 "tareas":"📋 View Task List",
 "add_cola":"📥 Add to List",
 "del_cola":"❌ Remove Selected",
-"desc_sal":"OUTPUT: Choose format and destination, and decide if you want a Remux (MKV) or audio only.\n Output channels: 5.1, 4.1, 4.0, 3.1, 2.1, 2.0 (stereo) or 1.0 (mono), and Upmix from stereo to 5.1.",
+"desc_sal":"OUTPUT: Choose format and destination, and decide if you want a Remux (MKV) or audio only.\n Output channels: 7.1, 7.0, 6.1, 6.0 (with a 7.1 track), 5.1, 5.0, 4.1, 4.0, 3.1, 2.1, 2.0 (stereo) or 1.0 (mono), and Upmix from stereo to 5.1.",
 "btn_del_orig":"🚫 Remove Original",
 "btn_del_track":"❌ Remove Track",
 "btn_add_file":"➕ Add",
 "btn_loaded":"✅ Loaded",
-"attenuation_ln":"Attenuation (Loudnorm):",
-"attenuation_dyn":"Attenuation (Dyn/Speech):",
+"attenuation_ln":"Attenuation (Loudnorm)",
+"attenuation_dyn":"Attenuation (Dyn/Speech)",
 "btn_apply_all":"Apply to all",
 "ayuda_titulo":"Help — Jmg AudioProcesador Multicanal",
 }
@@ -564,9 +602,12 @@ def T(k,**kw):
         try:t=t.format(**kw)
         except Exception:pass
     return t
-LAY_ACT={"5.1":("FL","FR","FC","LFE","BL","BR"),"3.1":("FL","FR","FC","LFE"),"2.1":("FL","FR","LFE"),"4.0":("FL","FR","BL","BR"),"4.1":("FL","FR","LFE","BL","BR")}
+LAY_ACT={"5.1":("FL","FR","FC","LFE","BL","BR"),"3.1":("FL","FR","FC","LFE"),"2.1":("FL","FR","LFE"),"4.0":("FL","FR","BL","BR"),"4.1":("FL","FR","LFE","BL","BR"),
+         "7.1":("FL","FR","FC","LFE","BL","BR","SL","SR"),"7.0":("FL","FR","FC","BL","BR","SL","SR"),"6.1":("FL","FR","FC","LFE","BC","SL","SR"),
+         "6.0":("FL","FR","FC","BC","SL","SR"),"5.0":("FL","FR","FC","BL","BR")}   # (JMG, 1-12) también 7.1, 7.0, 6.1, 6.0 y 5.0
 LAY_FMT={"5.1":None,"2.0":None,"1.0":None,"4.1":("FLAC","WAV","WAV Split","RF64","W64"),"4.0":("Aften Dolby Digital","AC3","EAC3","DTS","AAC","FLAC","WAV","WAV Split","RF64","W64"),
          "3.1":("Aften Dolby Digital","AC3","EAC3","FLAC","WAV","WAV Split","RF64","W64"),"2.1":("Aften Dolby Digital","AC3","EAC3","AAC","FLAC","WAV","WAV Split","RF64","W64")}
+LAY_FMT.update({"7.1":("FLAC","AAC","Opus","WAV","WAV Split","RF64","W64"),"7.0":("AAC","FLAC","WAV","WAV Split","RF64","W64"),"6.1":("FLAC","Opus","WAV","WAV Split","RF64","W64"),"6.0":("WAV","WAV Split","RF64","W64"),"5.0":("Aften Dolby Digital","AC3","EAC3","DTS","AAC","Opus","FLAC","WAV","WAV Split","RF64","W64")})   # (probado: FLAC no etiqueta bien el 6.0; AAC cambia los 6.x)   # (JMG, 1-12) 7 y 8 canales: solo los formatos que los admiten
 LOGO_B64="iVBORw0KGgoAAAANSUhEUgAAAEsAAAAaCAYAAAD/nKG4AAAP/0lEQVR42t2ZebRU1ZXGf/veqnrzAwTlMQmCBBVBJICKiqg0zqgMLmjFWWNwwlaj3a0Sh2gcIirRoBJjoghxCIgDimBQHKI4IIiM8gTCY3i8qV69qjuds/uPugUPYxJMunv16rvWXeuuc2+dc/Z39v72t3eJqh68CEYuZt5xNS1r++e2pqtsLixTAAVcwIIATkmypaJ7u80dk32Wn8yp7w+FNwXWICLx1/+vLzlz2fVatm/l9q6dD/14EKd8Oo6Sr4BvgAYgikFIAu2A/Wfj9VvB/MM31Cwfltve2Hbu4VMlhvTbgIkgBvnHQFRVR0Ssqg68jU/PyxEFCfzEPQy7RUQ8VAWR/9UDSnhi/Lmdb6vKO8ffvZYCL8XGcGrdddk8KmL+B/bmAPZ2ao5+v+a564L6LOpb+OGwu1E8hSSqVkARMag6mv+N7tqPIoo6hYP8jn2K6rfe756HXXMXwGppyThAQlVt3u78S1UF+HcgKyIPqyoigqomAANUZRJhM9DxMf10akSQDIkASJKUEsqbLqXvJBHxUeQf9TBLx8aGmnpsJgw1sknAICBI0MoNBRErYHeP5dcUWgGkMSyt38u3339rntaelTNeHDNiVZVG1Qfn8t7p03jNdZGejdl6qlV7TeUPk1R1tMA88qA52eKo7gWaL/64eeGElh1NSMLNbyaylOxTzqVt+z4PvKmos8emv8cV4DkaRhg/TMZwt6hqt6lwhIVoCNQOE3m/TvXQn7JuRE96b7gOmYegqsqvYNRK1vQ8iT6fjxJ5pzVQAHNUT1rE132OoddX40UWblc97GXomQY9AhqPFVm8GywvAEjE/HTnTBacOomRw4H0Z4TTB5Ym17zB5v6llLlb4ERE5hV+HHq+ZDFe87YGxMOPbOgCuI5rmsKGItrGrvZPXCF12MBgA6MqKkA0nhfOXbNs/j0aGma1Lf7sDtU7h/9xwhxEeLekiLOPeOq+P+hFNw348pK12pDrjYElKZdj9JY5S7hzNKAockTNpC+mvH9ePxtalhS7nKK/nDbW3NitednOszQyPOPKDqAjqiBCQn2b93bgcRaNn8TI00SkJt7reQCP68I1ARFP1M64WlVvEJEQcNSzrGcr5YlyepZ3THhR4IJQ5CZlRVjNV/8NxOUREgUGExgkTw2kaJcOarOYjG+cHS09nls5Zo7bJkVUm0VSHqvmzLt28OFLB5GLeocNPtYzFkdoXLzh7FuHc/pdIq8epTe/lKtO9/O3NoeO4yRNymHTwiVXm0yYVWzoFLnJsr7t/7wHiRovLEQrJRR7QFJVUVVHVdvO1A+X9WHAuqs5bfKR+57wyk74efxb17RE1JOmJfRoCXJkwhwZkyVjcuQijy3fK/0hqpoo3AV2CWnBegYbRNjAxADmxIYG4xtjjd1n37P6Pjn8+AcmKNbaXIT1bVHTx38+4YjBN02sGnXUgyRwTGSiKOuzlCcGqSo7Z68829uUBpUkRc7O6ae/9MPDRlz2Y2ttqc0axwaWsDly4zyQD0PrRa3I1JGYvwDsZtWfdaDbluHS4fSY9D+axdJfFswzmZA0AXVeIzYMsSY/l+MmaZLM9wMrT8ZRa64FaCHEhHmgNM7YETmsH6F+lIp8w7vccbmIMKh58uim+RvGYaB0SKeFT0jfZ1X12V7e4qsk1JT1DQmcLNAJVzC5KEwWu8lBp11743EinwGf9Vs28WJvVeNgkwsx3p4skoj8v04rRWBH0mVhnBkBUimKgl1g5XxKcNiRqaO6sRqHwkEopRXltN87j3IQ7E7VQ0bzwEUOTi5DphRuewDYJrwmNmf2ACvEx/jxWH5v5aqaOWzHVYH1I9RC0ODbwr41NKGGmpLA4GPNUqi0kcWGhigTcBjDNjwTfzuoafLq7Jd1gzXSvwDLMbndAwmc1smVVF4iVIpIwduK69nZsfA+yoa00IgTQKkppsSkKDEpim0KfKVp7+LPAZjEwkE1c967YePTb91a//tPrt8OpYhgKQmsMRjfiA3zYegTYoMIExhsqABWRFCjrgktNozAUSloRxsYsYHBeCGWTGIw1JtsmA9vqyzh+T4FG5s+3XqwyUbY0GK8YE+wbCuwMjS0jTMj5CV8OVDcSndtuIwTflOwMsqGhFgiLyIKQiIvfxs/xPjRXoKVj7gJjPjc39xMlPazYV2WEzdddst9qgM+fOmhn0RNPnkZqFZEsKSLbOxZ1g9b6YwgHjMQtKIXz+Y5z7c0UV8G1IbpAI1MImryWDb98QcmacOJQ/W+/wzW1g+KMmFkI4MN9pRbiSDjAbgo4RWcfCqwVlVFRLQHbADqC9+KyHrgLhS2gmMz0S7+sNkIClWAgO6mH/5mbSBiUORsWLF/ibteIz3QNOZs4/PrLnpYhl+EVTS06u5XIm0v7PPIpkmLyOAljRdi/Uhbi93QD4zJBaAQemaXpcaYCD9CHSHCKxERDqn50Yzm16ovNbVZxHMqX5k+dqF6BhJs19B0tChhS7inZ7U0Z3zAQ0BEVoiIL3lFJyJyt4hMj5/3sL4TbLIZP8iRw3hxSPiFO8J6ES3fh95F2HjZgiFUJr9CxNEwQoMIjQxqVIr6tf/9F4lp1wH4wfYKjZW7bYmcQjR4q5r2iysVgvWNVYW5bX2uElVUIFhd2wZgZafpl5UO3u9ZNQabC4nqPQ6YPObCilN6PquqmGyAfgusRHFOyvfZes4VU1Tf/ilsEJEozkytDn93waqqibvhwENWTxwbbEp3i/DU+BHWj3b7kOQ1e2bvoSqUWg1A3ymqQxZw+2CfbGUJXbZfzzXvjBb5WpgNwH+kpv56ztWffZQjiIScA/mlbjhz7k+W8GlXoUX3Z1jtfRcLAnrhHY+c3EDoFpFyL2DwmtP4XYGDJ6rqpDw9Uyci9Hz1zOdtS4haxXph1LpOlS6/Gj4ru2zHKDwtxVg05QS4sr3LkAPWpNqVtCBotjZXvu2T6r5ORBWRFVzBqUxmio/rPPWgMWO3rX/y+UdNs29c13VVFYs1TknKPf1HC0Y8JrIIVZe9Kbb/Vg35T9SX38WSPV884wWvuqFv2JDbr92Egx6e2O/Z5xbwi0Grr5/5W7XqOKXJZNvzf3DP2oNm/geqCUQiae0xF8KBa7mje7hlW7/9movvl0QCx3Xwm3LsqExfWdqz1/ojueWbX8C6grcdq1MnV0+bN5VcGNU21ieKk0WUl5YbUq475rrZIx6Rqr0Ha5fi2tUJ2BVJsfftlhuo5H0YETCI2FbjMbxiY+PcVvQpiITd553xhPfhtstMc5AfNXGvIVJIOSCyo/ahzztJfg4BNFEwJOak1cDqP6i23LxgLFFz6CtWEmVFqbUDXlwkIms+4FYezG8gARIFNDqaNdRt28nN465ixcbVzP9kEe336UDT3gcirVsqcatEFJzvbP9I3I6Me14xII626pr8RRL51rVx1CuX94+u+NPWmz66Kdqe/YHGkDhlbm3FsVW//2bsgmtbA5WXVrt6P/lmmqoy4JOLf1bUCCVhIoGIWgM/rLnmblUdE7dpnHyXBHzNis0EaM7QWNdAtqkZzUXYbEDj3oqHPVW8iQ1Uyeu83WGICkg+A8btFFUtA9qISI3slv75b/Pe9leeVZaLPAU89aVq+VyouBqCNlBXL5I3Lu+p+ekkFoSoOojoRP1g8lHfXLml2LPDyrtUalnPdm7ZAW0T5Z0rcavTo4dsv+aby3XdpXnEJUIhWp0javaocEujh2dPjxZ/tCSqkLIoL0k27bVHoaCqMl6fnnXsV5OiE+t/suU91VMLFIHEYZVvvSQReFf1rBO+vjYzmnufVNXO9arHxIG2OwS/6zkP9C7+O1Qkc4vI1jYidbvkj6qDYAtrouok8mjne1m9Fo85P9qc7Rw15IyquoVyQRxBEJOoLu2++NAp56jqDOIQyb1bVxRnjuL9KjtgVbFhlACHNJvcvcMqH3on6h2v13/w9clPDP3t8J/x+MXXfHTBa6raWUS2qqoAA4DlIhKqasWQDT9+UI3d+DY3XTi04d9eblm246jY08ri7LpDVSuAYkFqFa0A9hWRDapKGo6shFUi0hQX753jEz5YRFapKnUwpH1+TS9RcLMxwf1LRww8pltTmx2RaqziZQ+LXItq+/337Xt+9Z1hI81pVW2/GJ4496Oj+7TUZpvDTJhOljtOJLil3doUvc01i4Vr2XWyfzX64oph5abeYSbnDYaPX5Yr3lHVK4GW11WP7PvGuA8l4RoUN63adwIzR+c2Nh4QpYOw/9ZzV4RNXnu3IsVJPHR3BW0bV701fwogQxomv5H9eOtQTkYO//KSz4vale3YqXpp3wXjVhZ1rtwQ1GR63qM6Clhw8MtjNzpliQY35QSqOrDf2+PXJNqVNIU7Wzo8pXqGg4i+iR69/oMvBmVX1neokArKpTQql4qonNL4rojKpTSqlEoTfN3SObE9SmzdVrvPRN696niRnTU3fnBB472fXzXl0bklV937WPemn6+Yv+2qJdeI7Gr9/p2UL4rCZ31n9E8e0GZdnxfOyvaZO1rPYeG/iohe9/LoPxb1avvBlyNmJ0oGdFgwaNZpK2dz7l1uO/eT1IFtli4/bmZVxQld50a5cOubTJ58PRe+FDb6qGpF89I/d/N3ZlHV0swXO3od0vnc6e1h4wkj7xv/2aG/HmCgZubS8+4EfETpOmLYL5cPe66q/9KJr0Whbfn88N/0T/Xe5517Zo9akFBVqn5x9GvDBx6LpA3pxoaEOE7MobIr1AsyR63iisshqS4suv+Waar6rCCNQ+qvfjG3vnGMafaZVXvveFUtEySbT9V/B6xYFryvdFv2gxn9VZVzmH/5spemPf666p8mPfkvxT3PHP+ciDBelz691E4ZiQjhsvNCCSNHRDh865UJtdaPE9CKsNn3Bm6/cpp0KF9V1Lls+cD0tQ9FaY+nOOKZm+HoBW/deEe/Hu0usEFgrSbrAfzGLLcw6VkRodesUd3dfZK1/ddd9kxq3+KdbU7p8bvErdDbSSQ+fGvFkmanlWx3cLFxMio8tx6zqqa4orjNGF4bhLDwY512SS8zrjqsz3Q5aPyNM0Qku9dCMv5uwmMjVveYffqWzXBEHQ3poD5HH2hMdKt8b+VTT96mqjN7zDrtTkFrALxNzW3coqQH4NWmHW9LuqOqVopIul/dlTMb5qy7pOqS424azMVLX3584tuJqvIvRER7zDhpnlSmtq3p/eSp3Zec9E0y0gqAqCVkFnRCWZtYWLk0u2F7/zUjXzztTN4Yt52V7f5v/HuZF6G8rtqr66Mnbu7006O0011DdYBOvjPOhvt1nXZ8ddXtQ7XzI8dv/pNqV4ADXj1rUa+F414BuEHTR3e671jd/7lTPgY4X6uP7/rQcL1Btb+q0uX+YXaQTrkBhTP01dFVdx0Vdnn0hBXdnx75aa/5Z7+oqnS642i9S3VQvGZq/6dP+rzT7Udp1e1D9Th98NL/AmLuPg+RYvAwAAAAAElFTkSuQmCC"
 WEB_URL="https://github.com/jmgsoftwaremultimedia"   # (JMG, 22-11) su espacio en GitHub, «como mi página web»: el logo de la ventana principal
 DONAR_URL="https://github.com/jmgsoftwaremultimedia"  # el enlace de «Acerca de» y el del recordatorio (JMG, 13-11: su página de GitHub, donde pondrá el botón de contribuir; se cambia aquí)
@@ -695,6 +736,14 @@ class _PopenJmg(subprocess.Popen):
     _jmg=True
     def __init__(self,args,*a,**k):super().__init__(_sin_drc(args),*a,**k)
 if not getattr(subprocess.Popen,"_jmg",False):subprocess.Popen=_PopenJmg
+def _ref_pref(cands):
+    """(JMG, 5-12) la pista de referencia por defecto: la marcada como original en el MKV; si no, la inglesa; si no, la primera.
+    cands = [(clave, idioma, original)]"""
+    for k,l,o in cands:
+        if o:return k
+    for k,l,o in cands:
+        if str(l or "").lower() in ("eng","en","english"):return k
+    return cands[0][0] if cands else None
 VERDE_JMG="#3cb95a"   # (JMG, 21-11) nuestro verde (el de los «Auto» puestos): el título de un efecto puesto
 class _SBAuto(ttk.Scrollbar):
     """(JMG, 21-11) la barra de desplazamiento sale solo cuando hace falta (pestañas, listas y textos de los dos programas)"""
@@ -715,6 +764,13 @@ class _SBAuto(ttk.Scrollbar):
         except Exception:pass
         super().set(lo,hi)
 if not getattr(ttk.Scrollbar,"_jmg",False):_SBAuto._jmg=True;ttk.Scrollbar=_SBAuto
+def _eq_lat(cfg):
+    """(JMG, 3-12) ajustes de antes, sin el EQ de los laterales: llevaban el de los traseros"""
+    if not isinstance(cfg,dict) or "eqlat_b1_g" in cfg or "eqtras_b1_g" not in cfg:return cfg
+    cfg=dict(cfg)
+    for i in (1,2,3):
+        for x in ("f","g"):cfg[f"eqlat_b{i}_{x}"]=cfg.get(f"eqtras_b{i}_{x}",(100,1000,5000)[i-1] if x=="f" else 0)
+    return cfg
 def _json_seguro(ruta,obj,**kw):
     """(JMG, 20-11) guardar sin riesgo: se escribe a un temporal al lado y se cambia por el bueno de golpe (os.replace); si se va la
     luz o se cierra a mitad, queda el archivo de antes entero, nunca uno a medias"""
@@ -759,10 +815,10 @@ def _apoyo_toca():
     except Exception:d0=None
     if d0 is None or d0>hoy:j["desde"]=hoy.isoformat();_apoyo_guardar(j);return False   # el primer arranque (o el reloj cambiado): empieza a contar
     return (hoy-d0).days>=APOYO_DIAS
-_EXT_MM="*.mkv *.mp4 *.avi *.mov *.m2ts *.ts *.webm *.flac *.wav *.m4a *.ac3 *.eac3 *.dts *.mka"
+_EXT_MM="*.mkv *.mp4 *.avi *.mov *.m2ts *.ts *.webm *.flac *.wav *.m4a *.ac3 *.eac3 *.ec3 *.dts *.dtshd *.thd *.mlp *.mka *.w64 *.opus *.mp3 *.aac *.ogg"   # (JMG, 3-12) también los de audio sueltos
 if sys.platform!="win32":_EXT_MM+=" "+_EXT_MM.upper()   # en Linux el filtro distingue mayusculas
-VERSION_PROG="1.6.3"   # la de construir.bat; el aviso de versión nueva la compara con la última Release de GitHub
-SUITE_VER="1.2.3"   # Jmg SuiteMultimedia (los dos programas en una sola instalación): el aviso de versión nueva compara esta
+VERSION_PROG="1.6.4"   # la de construir.bat; el aviso de versión nueva la compara con la última Release de GitHub
+SUITE_VER="1.2.4"   # Jmg SuiteMultimedia (los dos programas en una sola instalación): el aviso de versión nueva compara esta
 REPO_GH="jmgsoftwaremultimedia/JmgSuiteMultimedia"
 CONTACTO_MAIL="jmgsoftwaremultimedia@gmail.com"   # el logotipo abre un correo nuevo a esta direccion
 PMAR="#d4edda";PNOM="#f0f0f0";TMAR="#1a5c2a";TNOM="#666666"
@@ -803,7 +859,7 @@ CÓMO SE USA
 VOLUMEN
 • Master: sube o baja todo. Debajo, el volumen de cada canal. Master y cada canal llegan hasta -30 dB; una posición más abajo es «Mute» (en rojo): en silencio. El volumen por canal se aplica el último (tras Bass Management, Double Bass y Separación de canales): lo que pones es exactamente lo que sube o baja ese canal.
 • «Ajustar Master»: mide la pista y sube el Master hasta el objetivo sin pasar el límite de picos (anticlipping automático). Nunca baja el volumen: si ya está alto, se queda en 0 dB.
-• «Auto» de «Volumen por canal»: mide el volumen de cada canal de las pistas seleccionadas y mueve sus deslizadores para dejarlos equilibrados entre todos: el central no se toca, y los frontales y los surrounds quedan a su mismo nivel (suben o bajan, como mucho 6 dB); el subwoofer queda siempre un poco por debajo de todos los demás (unos 2 dB por debajo del más flojo; de -6 a +3 dB). Después puedes retocarlos a mano.
+• «Auto» de «Volumen por canal»: mide el volumen de cada canal de las pistas seleccionadas y mueve sus deslizadores para dejarlos equilibrados entre todos: el central no se toca, y los frontales y los surrounds quedan a su mismo nivel (suben o bajan, como mucho 4 dB); el subwoofer queda siempre un poco por debajo de todos los demás (unos 2 dB por debajo del más flojo; de -4 a +2 dB). Después puedes retocarlos a mano.
 • «Auto» del EQ avanzado: mide graves, medios y agudos de frontales, traseros y central y los acerca entre sí (como mucho ±3 dB). Queda en el EQ Avanzado por grupo, donde puedes retocarlo. El subwoofer no se toca.
 • Normalización: Loudnorm mide el volumen y lo ajusta exacto al objetivo, sin comprimir (un limitador cuida los picos). «Normalizar» mide ya y el ajuste se aplica al PROCESAR, en una sola pasada; si no has medido antes, se mide al procesar. DynAudNorm iguala las partes flojas y fuertes. SpeechNorm iguala los diálogos (actúa solo sobre el canal central, donde está la voz).
 • Sincronización: cambio de framerate (con o sin cambio de tono) y delay inicial (de -6000 a +6000 ms).
@@ -840,10 +896,10 @@ VISUALIZACIÓN
 • La escucha suena más alta que el archivo para igualar a otros reproductores: es solo para oírla, el resultado no cambia. Si la comparas con la película procesada, ten en cuenta esa diferencia.
 
 SALIDA
-• Canales: por defecto, los mismos que la entrada. 5.1, 4.1, 4.0, 3.1, 2.1, 2.0 (estéreo Dolby o Simple) o 1.0 (mono). Los canales que sobran se suman a los que quedan.
-• Los originales 7.1 salen en 5.1: los laterales se suman a los traseros.
+• Canales: por defecto, los mismos que la entrada. 7.1, 7.0, 6.1, 6.0 (con una pista 7.1), 5.1, 5.0, 4.1, 4.0, 3.1, 2.1, 2.0 (estéreo Dolby o Simple) o 1.0 (mono). Los canales que sobran se suman a los que quedan.
+• Los originales 7.1 salen en 7.1 si eliges 7.1, 7.0, 6.1 o 6.0 en «Canales de salida» (7.1 con FLAC, AAC, Opus o WAV; 7.0 con FLAC, AAC o WAV; 6.1 con FLAC, Opus o WAV; 6.0 solo con WAV; un 7.1 sale por defecto en 7.1 con FLAC); con 5.1 o menos, los laterales se suman a los traseros.
 • Origen estéreo: 2.0 se queda en estéreo; 5.1 hace Upmix (con «Quitar voz» de frontales y traseros). Con Upmix solo se usan la Separación de canales, los volúmenes y los ecualizadores; lo demás (Presencia, normalizaciones, Gama, Procesado, Bass Management, Double Bass, Suavizado y Limpieza) se desactiva.
-• Formatos: AC3, EAC3, DTS, AAC, FLAC, WAV, WAV Split (un WAV por canal), RF64, W64 (Sound Forge), TrueHD y Passthrough (copia sin convertir). MP3 en 2.0 y 1.0. «Aften Dolby Digital» (por defecto) hace el AC3 con Aften, que da mejor gama dinámica en las películas que tienen mucha; «AC3», con FFmpeg. Sus ajustes, con «⚙ Aften...» como los de los demás formatos (por defecto, conmutación de bloques y ancho de banda fijo completo): CBR o VBR, ancho de banda, precisión, filtros, gama dinámica (DRC y nivel de diálogo) y la información del flujo para el amplificador (Dolby Surround EX, Dolby Headphone, conversor A/D Estándar o HDCD, downmix preferido y sus niveles). Un AC3 VBR no lo leen todos los aparatos. En Combinar, la salida 7.1 admite AAC, FLAC, WAV, W64 y RF64; AC3, E-AC3, DTS y TrueHD llegan como mucho a 5.1. El procesado normal sale como mucho en 5.1.
+• Formatos: AC3, EAC3, DTS, AAC, Opus, FLAC, WAV, WAV Split (un WAV por canal), RF64, W64 (Sound Forge), TrueHD y Passthrough (copia sin convertir). MP3 en 2.0 y 1.0. «Aften Dolby Digital» (por defecto) hace el AC3 con Aften, que da mejor gama dinámica en las películas que tienen mucha; «AC3», con FFmpeg. Sus ajustes, con «⚙ Aften...» como los de los demás formatos (por defecto, conmutación de bloques y ancho de banda fijo completo): CBR o VBR, ancho de banda, precisión, filtros, gama dinámica (DRC y nivel de diálogo) y la información del flujo para el amplificador (Dolby Surround EX, Dolby Headphone, conversor A/D Estándar o HDCD, downmix preferido y sus niveles). Un AC3 VBR no lo leen todos los aparatos. En Combinar, la salida 7.1 admite AAC, Opus, FLAC, WAV, W64 y RF64; AC3, E-AC3, DTS y TrueHD llegan como mucho a 5.1. El procesado normal sale como mucho en 5.1.
 • «🎬 VideoEncoder» (arriba, detrás de «Crear ISO»): pasa los archivos seleccionados de la lista (o todos) a Jmg VideoEncoder. Si está abierto, van a su lista; si no, se abre con ellos. Si no lo encuentra, te pide que lo busques una vez. Después, este programa se cierra (los dos no se quedan abiertos a la vez). Los ajustes de audio de cada pista que tienen los dos programas (volúmenes, Presencia, ecualizador, Separación, Gama, sincronía y formato) pasan también. Sin archivos, solo cambia al otro programa.
 • «MKV con vídeo»: copia el vídeo, los subtítulos, los capítulos y las portadas, y añade las pistas procesadas. «Solo audio»: un archivo por pista. Debajo, «Nombre del archivo»: el nombre de lo que sale de cada archivo (↺ vuelve al automático) y dónde se guardará. La pista procesada con efectos sale la primera y por defecto; si solo cambias el formato o el bitrate, se recomprime en su sitio, donde estaba la original (como en Jmg VideoEncoder). La que solo cambia el formato o el bitrate lleva su propio título y sale sin la original («💾 Conservar original» la deja detrás); la que lleva efectos se llama por defecto «Jmg procesada» y conserva la original detrás.
 • «⚙ Orden...» (junto a «Subtítulos», con «MKV con vídeo»): los subtítulos del archivo seleccionado; ⬆/⬇ cambian su orden en el MKV, doble clic los incluye o no, y se marca cuál va «Por defecto» (uno como mucho) y cuáles son «Forzados». «Como el original» lo deja como venía.
@@ -858,17 +914,16 @@ COMBINAR PISTAS (DOBLAJES Y SINCRONÍA)
 • De una pista estéreo (por ejemplo, un doblaje 2.0), en Origen salen también «C (voz extraída)», «L sin voz» y «R sin voz»: lo mismo que los delanteros del Upmix (con su «Presencia central» y «Quitar voz F/T»), sin tener que hacer el Upmix antes.
 • «🎯 Calcular delays»: compara la música y los efectos de las pistas (sin el central, que cambia con el idioma) y pone el delay de cada una, al milisegundo.
 • «🔍 Comprobar sincronía»: con los delays puestos, mide el desfase cada pocos minutos por toda la película y lo enseña minuto a minuto (✓ hasta ±4 ms). Dice si va sincronizada, desfasada siempre lo mismo, resbalando poco a poco (distinta velocidad), con un salto o por tramos.
-• «✂ Corregir por tramos»: para los doblajes montados por partes, que van bien en unas escenas y desfasados en otras. Mide cada 5 s, encuentra cada escena con su delay (si va resbalando, lo corrige con un cambio de velocidad mínimo, sin cambio de tono apreciable) y corta en los momentos más silenciosos. Se aplica al combinar con la casilla «Aplicar la corrección por tramos». Si cambias un delay o un origen, vuelve a calcularlo.
+• «✂ Corregir por tramos»: para los doblajes montados por partes, que van bien en unas escenas y desfasados en otras. Mide cada 5 s, encuentra cada escena con su delay (si va resbalando, lo corrige con un cambio de velocidad mínimo, sin cambio de tono apreciable) y corta en los momentos más silenciosos. En la ventana de los tramos encontrados, «✔ Aplicar» la deja puesta para combinar: queda «✔ Corrección por tramos aplicada» en verde; para quitarla, vuelve a pulsar «✂ Corregir por tramos». Si cambias un delay o un origen, vuelve a calcularlo.
 • Si una pista dura un 4 % menos que la otra, suele ser 25 fps (PAL) frente a 23,976 y el programa avisa: conviértela antes en Volumen → Sincronización y combina la pista convertida.
 • Sugerencia: prueba a coger los tres canales frontales del doblaje y el subwoofer y los traseros del idioma original. No queda mal y hay mucho menos que arreglar. Después, cada uno que haga lo que prefiera. Con un doblaje estéreo y el original multicanal, Combinar ya lo propone así al abrirse: el central con la voz extraída del doblaje, L y R sin voz del doblaje, y el subwoofer y los traseros del original.
-• Sugerencia: después de combinar con el delay por tramos, para perfeccionarlo aún más, vuelve a pasar la sincronización sobre la combinada, también por tramos (Volumen → Sincronización, contra la pista original). Se tarda más, pero la sincronización queda niquelada. Con «🎚 Igualar tono» igual: una segunda pasada da resultados excelentes. Claro que no todas las películas son iguales.
-• «Quitar el eco del idioma original»: dos deslizadores de gama dinámica, delanteros y traseros (0-10), con la misma curva que la pestaña Dinámica / Bass: los sonidos flojos bajan poco a poco, sin cortes, y los fuertes se quedan igual. Súbela en los canales que vienen del otro idioma: sobre 8, el eco de sus voces casi desaparece, pero también bajan los ambientes suaves (puedes compensarlo con el volumen de esos canales). El central y el LFE no se tocan. Las voces fuertes con música no se pueden quitar del todo.
-• «Central solo voz»: cuando el central viene del doblaje y los delanteros del original, deja en el central solo las voces y quita su música y sus efectos (un portazo baja unos 14 dB y la voz casi nada), para que no suenen dos veces. Usa un filtro de voz (rnnoise) y no mueve la sincronía.
-• «🎚 Igualar tono»: mide graves, medios y agudos de cada canal del doblaje y los iguala a los del mismo canal de la pista original (muchos doblajes de los 80 y 90 vienen pasados de agudos). Se aplica con la casilla «Aplicar la igualación de tono». Si la pista de referencia no tiene ese canal (por ejemplo, traseros ingleses con delanteros de un doblaje 2.0), usa la diferencia de tono entre las dos pistas en los canales que comparten.
-• «🎛 Ajustar gama»: mide el eco de las voces en los canales que vienen de otra pista, comparándolos con el central de su misma pista, y coloca los dos deslizadores de «Quitar el eco». Es un punto de partida: después puedes corregirlos. Esa pista debe tener su propio central.
-• La salida por defecto es FLAC de 24 bits: no pierde calidad y ocupa menos que WAV (también puedes elegir 16 bits o WAV). Al terminar, la ventana sigue abierta y los ajustes quedan guardados. Cuando la cierras, la combinada se abre en Visualización para retocarla y escucharla; «🔀 Volver a Combinar» te lleva de vuelta, y volverán orígenes, delays, tramos, tono, gama y formato, para cambiar algo sin medir otra vez.
-• «Resetear»: vacía la ventana (orígenes, delays, tono, tramos, gama y casillas) y, tras preguntarte, borra los ajustes guardados de esa combinada. El archivo combinado no se toca.
-• «Silenciar voces del original»: busca por toda la película las voces que se cuelan en delanteros y traseros y las baja con fundidos largos, que empiezan antes de la voz. Funciona igual que «Quitar el eco»: dos deslizadores de 0 a 10, delanteros y traseros, marcan cuánto baja cada grupo (0 = nada, 6 = -60 dB, 10 = -100 dB), y «🎛 Ajustar silencio» mide el eco de esas voces y los coloca; después puedes corregirlos. Actúa en los canales que vienen de otra pista que el central y solo mientras habla el doblaje, para respetar canciones, música y golpes fuertes. Encuentra los ecos con el central de esa pista original, y las voces que van por un solo canal con un filtro de voz. Tarda unos minutos. ⚠ No es infalible: una voz fuerte con música puede quedarse, así que escucha el resultado; lo que se escape se quita a mano con el editor de Visualización.
+• Sugerencia: después de combinar con el delay por tramos, para perfeccionarlo aún más, vuelve a pasar la sincronización sobre la combinada, también por tramos (Volumen → Sincronización, contra la pista original). Se tarda más, pero la sincronización queda niquelada. Con «🎚 Igualar EQ» igual: una segunda pasada da resultados excelentes. Claro que no todas las películas son iguales.
+• «🎚 Igualar EQ»: mide graves, medios y agudos de cada canal del doblaje y los iguala a los del mismo canal de la pista original (muchos doblajes de los 80 y 90 vienen pasados de agudos). Al medir sale una ventana con lo medido en cada canal: se aplica con «✔ Aplicar» y queda «✔ EQ igualada» en verde; para quitarla, vuelve a pulsar «🎚 Igualar EQ». Si la pista de referencia no tiene ese canal (por ejemplo, traseros ingleses con delanteros de un doblaje 2.0), usa la diferencia de tono entre las dos pistas en los canales que comparten.
+• «Voces»: con RNNoise, una red neuronal que reconoce la voz humana (el archivo voz.rnnn), quita o realza la voz de cada canal, poco a poco. Cuatro deslizadores de -10 a +10, con 0 = sin efecto: Frontales, Traseros y Laterales quitan la voz hacia + (3 dB por paso; en 10, toda) y la realzan hacia - (1 dB por paso, hasta +10 dB); el Central, al revés: + la realza y - la quita. Cada uno tiene su «🎛 Auto», que mide y propone: Frontales del doblaje, realzar de -2 a -4; Central, de +1 a +2; Traseros y Laterales del idioma original, quitar de +2 a +4 (si vienen del doblaje, nada). Luego lo corriges a mano. Recomendación con una pista 5.1 cuyos tres canales frontales son los doblados: Frontales -2 a -4, Central +1 a +2, Traseros +2 a +4; depende de la película, y con 7.1, Laterales como los Traseros. Los Laterales, solo con salida 7.1. ⚠ Es un proceso complejo: con Voces, el combinado tarda bastante más, más o menos el doble, porque cada canal con su deslizador distinto de 0 pasa por la red neuronal; los que están en 0 no gastan nada. Al abrir esta ventana, el Upmix de la pestaña Salida se pone en No; si quieres, puedes activarlo.
+• Orden recomendado: 1) «🎯 Calcular delays», 2) «✂ Corregir por tramos», 3) «🎚 Igualar EQ», 4) «Voces», al final y de oído; después, «🔀 Combinar». «Corregir por tramos» mide lo que queda sobre el delay ya puesto y solo busca unos ±3 segundos alrededor: con desfases grandes, antes «Calcular delays». Las medidas no dependen unas de otras y, al combinar, el orden es siempre el mismo. Estos botones y los «🎛 Auto» son interruptores: en verde, está aplicado; vuelve a pulsarlo y se quita (delays a 0, sin tramos, sin EQ o deslizador a 0).
+• «💾 Guardar preset» y «📂 Cargar preset» (arriba): guardan y cargan todo lo de esta ventana (orígenes, referencia, delays, tramos, EQ, voces, formato y salida) en la carpeta común de presets. Al guardar, el nombre lleva solo «combinada 5.1» o «combinada 7.1», según la salida. Con otra película, los orígenes se buscan por número de pista y canal. Si cierras la ventana sin combinar, los ajustes se recuerdan hasta que cierres el programa: al volver a abrirla con las mismas pistas, están como los dejaste.
+• La salida por defecto es FLAC de 24 bits: no pierde calidad y ocupa menos que WAV (también puedes elegir 16 bits o WAV). Al terminar, la ventana sigue abierta y los ajustes quedan guardados. Cuando la cierras, la combinada se abre en Visualización para retocarla y escucharla; «🔀 Volver a Combinar» te lleva de vuelta, y volverán orígenes, delays, tramos, EQ, voces y formato, para cambiar algo sin medir otra vez.
+• «Resetear»: vacía la ventana (orígenes, delays, EQ, tramos y voces) y, tras preguntarte, borra los ajustes guardados de esa combinada. El archivo combinado no se toca.
 
 A TENER EN CUENTA
 • Gama dinámica y Procesado dinámico: solo uno a la vez, y las normalizaciones los desactivan. Presencia funciona con todos los efectos, menos con Upmix. El programa lo hace solo.
@@ -900,17 +955,42 @@ A TENER EN CUENTA
 • «Abrir la carpeta de destino al terminar» (pestaña Salida): al acabar de procesar, abre la carpeta donde han quedado los archivos, con los de esa tanda ya seleccionados (en Windows).
 • Si algo falla, mira la pestaña Edit/Log. El texto del log se puede seleccionar con el ratón y copiar (Ctrl+C o clic derecho → Copiar / Copiar todo el log).
 • «Al terminar» se puede cambiar con el proceso en marcha: vale lo que esté puesto cuando acabe. También puede suspender el PC (con un minuto para cancelarlo).
-• Los «Auto» de Gama dinámica y Procesado dinámico no van juntos ni con la Limpieza o las normalizaciones: si la pista ya tiene puesto uno de ellos, el «Auto» del otro queda apagado y, con varias pistas, no lo aplica en las que lo tienen (el aviso te dice cuáles). El de Presencia va con todo.
+• Los «Auto» de Gama dinámica y Procesado dinámico no van con la Limpieza ni con las normalizaciones (entre ellos sí): si la pista ya tiene puesto uno de ellos, el «Auto» del otro queda apagado y, con varias pistas, no lo aplica en las que lo tienen (el aviso te dice cuáles). El de Presencia va con todo. NUEVO: la Gama dinámica y el Procesado dinámico ya sí van juntos. Con una pista 7.1, «Canales de salida» ofrece 7.1, 7.0, 6.1 y 6.0 (7.1 con FLAC, AAC, Opus o WAV; 7.0 con FLAC, AAC o WAV; 6.1 con FLAC, Opus o WAV; 6.0 solo con WAV; un 7.1 sale por defecto en 7.1 con FLAC) y el procesado usa los 8 canales: los laterales (SL, SR) tienen su volumen y su delay y van con los traseros en los efectos; con AC3, E-AC3, DTS o TrueHD sale en 5.1 y la lista de pistas lo dice («7.1 → 5.1»).
 • Al cerrar el programa se borran sus archivos temporales, también los que dejó un cierre inesperado: la escucha de Visualización puede ocupar varios GB.
 • Al arrancar, una vez al día, el programa mira en GitHub si hay una versión nueva; si la hay, te pregunta si quieres abrir la página de descarga. No descarga ni instala nada por su cuenta, y sin internet no pasa nada.
-• Cada 45 días, al abrir el programa, sale durante 5 segundos un mensaje que recuerda que se puede contribuir con el proyecto; se cierra solo y, si se pulsa el enlace de contribuir (ahí o en «Acerca de»), no vuelve a salir.
+• Este programa nos está costando un enorme esfuerzo. Lo actualizamos constantemente: le vamos añadiendo funciones nuevas y corrigiendo errores, para darte el máximo de herramientas de audio y vídeo disponibles hoy en día. Es como un programa comercial, pero gratuito. Nuestro compromiso es que tus vídeos y audios queden lo mejor posible. Si crees que este esfuerzo merece una recompensa, no dudes en hacer una donación. Muchas gracias.
 • «⏸ Pausa» (al lado de PROCESAR) para el procesado sin perder nada y «▶ Continuar» lo sigue donde estaba. Al procesar se abre la primera pestaña y no se puede cambiar de pestaña; abajo solo funcionan «⏸ Pausa», «Cancelar» y «Al terminar», y todo lo demás se ve atenuado hasta que termina. En el nombre del archivo, los «:» del título pasan a « - » (Windows no los admite).
 • Blu-ray: el idioma de cada pista de audio y de cada subtítulo se lee de la lista de reproducción del disco (los archivos .m2ts no lo traen).
 • Mientras trabaja (procesar, combinar, ripear, extraer, crear ISO...), el PC no entra en suspensión; la pantalla sí puede apagarse.
-• Todos los deslizadores, también los de Combinar, se mueven con las flechas del teclado: haz clic en el deslizador y pulsa ← → (de uno en uno).
+• Todos los deslizadores, también los de Combinar, se mueven con las flechas del teclado: haz clic en el deslizador y pulsa ← → (de uno en uno). ↑ y ↓ no cambian el valor: pasan al deslizador de arriba o al de abajo.
 • «Guardar preset» guarda todos los ajustes, también los avanzados de la pista (Aften, opciones del códec y filtros a mano), y «Cargar preset» los pone todos. «Cargar preset» y «Guardar preset» abren la carpeta común con sus presets: eliges uno (o escribes el nombre, al guardar) y «Aceptar». En cualquier casilla de texto (nombres, títulos, el nombre del preset...), el botón derecho del ratón da Cortar, Copiar, Pegar y Seleccionar todo.
 • Los presets son comunes a Jmg AudioProcesador y Jmg VideoEncoder (la misma carpeta): cada programa pone lo suyo; el audio pasa de uno a otro y, en Jmg AudioProcesador, el vídeo y los subtítulos no afectan.
 • Al pasar archivos de un programa al otro, los que estaban agregados llegan agregados (con sus ajustes de audio).
+• 7.1: todos los efectos (Presencia, EQ, Gama, Procesado, Bass Management, Double Bass, Separación, Suavizado, volumen y delay) actúan también en los laterales SL/SR; con una pista 5.1 sus controles se ven apagados. «Front./tras./lat.» del Procesado y «Traseros/laterales» de la Gama: con 5.1, solo los traseros; con 7.1, traseros y laterales. En «Combinar pistas», la gama dinámica (quitar el eco) y «Silenciar voces del original» tienen su deslizador «Laterales» (solo con salida 7.1). Opus: también en estéreo y mono, con «⚙ Opciones...» (bitrate variable o fijo; «Uso: Voz» para diálogos). Al pasar archivos de un programa al otro también pasan los canales de salida elegidos.
+• 3-12: el EQ Avanzado tiene el grupo «Laterales» (SL y SR, solo con salida 7.1); en los ajustes guardados antes, los laterales llevan el EQ de los traseros, como hasta ahora. «Combinar pistas»: al cerrar, la Visualización se pone en «Todo el archivo»; la explicación de la igualación de tono, de la corrección por tramos y de quitar el eco sale al pasar el ratón. Con «Remux», si el nombre de salida es el mismo que el del original, se le añade «_jmg», como en Jmg VideoEncoder.
+• 3-12: «Combinar pistas» ya no tiene «Central solo voz»: para que el central lleve solo la voz, elige en Origen «C (voz extraída)» de la pista del doblaje.
+• 3-12 (tarde): las ventanas crecen y encogen más despacio y con más suavidad. Al pasar archivos a Jmg VideoEncoder llegan todos agregados, con sus pistas, aunque aquí no tuvieran «✔». En «Combinar pistas», todo tiene su descripción al pasar el ratón.
+• 3-12 (noche): en «Presencia / EQ», el EQ por grupos queda alineado con las columnas de arriba, como los demás efectos. «Visualización» crece y vuelve poco a poco.
+• 4-12: los «Auto» son más prudentes: corrigen solo una parte de lo medido y con topes más bajos (mejor quedarse corto que pasarse); si quieres más, súbelo a mano. Bass Management corta por defecto a 120 Hz. El Procesado dinámico tiene tres intensidades: frontales, traseros/laterales y central. «Combinar pistas» monta un audio real de hasta 7.1 con pistas sueltas, y tiene «⚙ Opciones...» del formato de salida (FLAC y los demás). Las pestañas bajadas a mano se quedan donde las dejas hasta que cambias de pestaña, y abrir «Combinar pistas» ya no las mueve. Las ondas dejan sitio a la etiqueta «pico … dBFS».
+• 4-12 tarde: en «Combinar pistas», «igualación de tono» y «corrección por tramos» vienen marcadas; mientras combina, la ventana queda quieta; ya combinado, «Combinar» se apaga hasta que cambies algo; «Cerrar» solo cierra y «✏ Editar» lleva la combinada a Visualización. En «Procesado dinámico», traseros y laterales tienen su propio modo, por defecto el 2. Junto a «Título» está «Idioma»: se elige o se escribe (spa, eng, cat...) y va a la lista y al MKV. El orden puesto con ⬆/⬇ se mantiene, el MKV lo sigue y la información de antes de procesar lo enseña. Si mueves la barra del panel, se queda donde la dejas.
+• 4-12 noche: las ventanitas informativas se cierran al momento con «Cerrar», también cuando hay otra ventana abierta encima, como «Combinar pistas».
+• 4-12 noche: en «Combinar pistas», «🎛 Ajustar gama» pone la mitad que antes, que suele ser 3 y basta para quitar las voces. En «Procesado dinámico», «Traseros/laterales» ya no se queda apagado al pasar de una pista estéreo a una 5.1. Mientras combina, la lista tampoco se puede tocar.
+• 4-12 noche: en la pestaña «Visualización», «Procesar» y «Resetear» quedan inactivos; al volver a otra pestaña, se encienden otra vez.
+• 5-12: la pista de referencia de la Sincronización se elige entre todas, también las marcadas para quitar, y por defecto es la del idioma original. En «Combinar pistas», «Referencia:» elige la pista con la que se comparan las demás para los delays, los tramos y el tono. Ya no hay casillas: lo medido por «✂ Corregir por tramos» y «🎚 Igualar EQ» se ve en su ventana y solo se usa al pulsar «✔ Aplicar»; aplicado, sale en verde con «✖ Quitar». Fuera «Comprobar sincronía» y, en FLAC, «⚙ Opciones...». En la pestaña Salida, el título de lo que has cambiado se pone en verde.
+• 5-12 tarde: «🎚 Igualar tono» pasa a llamarse «🎚 Igualar EQ», que es lo que hace. El nombre de la pista que sale es su códec y sus kbps, también en las pistas de otros archivos añadidas al MKV, y en Passthrough, «Original». En la ventana de las portadas de internet, la rueda del ratón ya desplaza los pósters.
+• 6-12: en «Combinar pistas», «Quitar el eco del idioma original» y «Silenciar voces del original» se sustituyen por «Voces», con RNNoise: cuatro deslizadores de -10 a +10, Frontales, Central, Traseros y Laterales, para quitar o realzar la voz de cada canal, cada uno con su «🎛 Auto» que mide y propone. Mientras está abierta esa ventana, el Upmix de la pestaña Salida queda desconectado.
+• 6-12 tarde: en «Combinar pistas», «💾 Guardar preset» y «📂 Cargar preset»; los ajustes se recuerdan al cerrar sin combinar; «🎯 Calcular delays», «✂ Corregir por tramos», «🎚 Igualar EQ» y los «🎛 Auto» de Voces son interruptores (otra vez = quitar) y ya no hay «✖ Quitar»; los «🎛 Auto» de Voces proponen Frontales del doblaje -2 a -4, Central +1 a +2 y Traseros y Laterales +2 a +4; con un doblaje 5.1 y el original 7.1 se reparten solos los 6 canales del doblaje y los laterales del original; el Upmix se pone en No pero se puede activar. En todo el programa, ↑ ↓ pasan de un deslizador a otro y ← → cambian su valor.
+• 7-12: en «Combinar pistas», su propio «Al terminar» (nada, salir, apagar o suspender el PC), que se puede cambiar mientras combina; mientras la ventana está abierta, el de la ventana principal queda apagado. En los presets, botón derecho en la lista: copiar nombre, pegar nombre y eliminar preset; en las casillas de texto, también «Eliminar».
+• 6-12 noche: un archivo de solo audio añadido aparte que sale tal cual (Passthrough) lleva en su pista el códec y el bitrate («EAC3 640 kbps»; sin pérdida, solo el códec), no «Original».
+• 6-12 noche: pestaña Salida: cada título se pone en verde solo por sus opciones. «Upmix» se ponía verde al combinar (por los canales, el formato y el bitrate) aunque no se usara.
+• 7-12: el subwoofer sale exactamente a tiempo con los demás canales: su filtro de graves lo retrasaba unos 4 ms.
+• 7-12, revisión: el «Auto» de la Gama dice también el valor de los frontales; el «Al terminar» de «Combinar pistas» se puede cambiar mientras combina; los presets de «Combinar pistas» se pueden sobrescribir; con «Adjuntos» desmarcado ya no se quita la portada que llevaba.
+• 7-12: en las ventanas de combinar, «Al terminar» va a la derecha, como en la ventana principal, y los botones a la izquierda.
+• 7-12: en el «EQ Avanzado por grupo», las casillas de frecuencia van junto a su deslizador.
+• 7-12: todos los deslizadores son bastante más anchos: se ajustan con más precisión.
+• 7-12: en el «EQ Avanzado por grupo», cada casilla de Hz lleva al lado su nombre: Graves, Medios y Agudos.
+• 7-12: en Gama dinámica y Procesado dinámico, las etiquetas ya no llevan «:» detrás.
+• 7-12: todo AudioProcesador sin «:» detrás de las etiquetas (Intensidad, Acciones, Idioma, Al terminar...), igual que VideoEncoder.
 • Lo que está en marcha (generar, escuchar, reproducir, previsualizar) se pone en verde. En pausa, «Continuar» (en Jmg VideoEncoder, ⏸) se queda en verde.
 
 FFMPEG Y LICENCIA
@@ -933,7 +1013,7 @@ HOW TO USE IT
 VOLUME
 • Master: raises or lowers everything. Below it, the volume of each channel. Master and each channel go down to -30 dB; one more step down is «Mute» (in red): silent. Volume per channel is applied last (after Bass Management, Double Bass and Channel separation): what you set is exactly how much that channel goes up or down.
 • «Set Master»: measures the track and raises the Master up to the target without exceeding the peak limit (automatic anti-clipping). It never lowers the volume: if the track is already loud, it stays at 0 dB.
-• «Auto» of «Volume per channel»: measures the loudness of each channel of the selected tracks and moves their sliders to balance them all: the center is not touched, and the fronts and surrounds end up at its same level (up or down, 6 dB at most); the subwoofer always ends up a little below all the others (about 2 dB below the quietest; -6 to +3 dB). You can then adjust them by hand.
+• «Auto» of «Volume per channel»: measures the loudness of each channel of the selected tracks and moves their sliders to balance them all: the center is not touched, and the fronts and surrounds end up at its same level (up or down, 4 dB at most); the subwoofer always ends up a little below all the others (about 2 dB below the quietest; -4 to +2 dB). You can then adjust them by hand.
 • «Auto» of the advanced EQ: measures the bass, mids and treble of the fronts, surrounds and center and brings them closer together (at most ±3 dB). It stays in the Advanced EQ per group, where you can adjust it. The subwoofer is not touched.
 • Normalization: Loudnorm measures the loudness and sets it exactly to the target, without compressing (a limiter takes care of the peaks). «Normalize» measures now and the adjustment is applied when you PROCESS, in a single pass; if you haven't measured before, it is measured while processing. DynAudNorm evens out quiet and loud parts. SpeechNorm evens out the dialogue (it acts only on the center channel, where the voice is).
 • Synchronization: framerate conversion (with or without pitch change) and initial delay (-6000 to +6000 ms).
@@ -970,10 +1050,10 @@ VISUALIZATION
 • Playback here is louder than the file, to match other players: it is only for listening and the result does not change. Keep that difference in mind when comparing it with the processed movie.
 
 OUTPUT
-• Channels: by default, the same as the input. 5.1, 4.1, 4.0, 3.1, 2.1, 2.0 (Dolby or Simple stereo) or 1.0 (mono). Unused channels are added into the remaining ones.
-• 7.1 sources are output as 5.1: the side channels are mixed into the rear ones.
+• Channels: by default, the same as the input. 7.1, 7.0, 6.1, 6.0 (with a 7.1 track), 5.1, 5.0, 4.1, 4.0, 3.1, 2.1, 2.0 (Dolby or Simple stereo) or 1.0 (mono). Unused channels are added into the remaining ones.
+• 7.1 sources come out in 7.1 if you choose 7.1, 7.0, 6.1 or 6.0 in «Output channels» (7.1 with FLAC, AAC, Opus or WAV; 7.0 with FLAC, AAC or WAV; 6.1 with FLAC, Opus or WAV; 6.0 only with WAV; a 7.1 track comes out in 7.1 with FLAC by default); with 5.1 or fewer, the side channels are mixed into the rear ones.
 • Stereo source: 2.0 stays stereo; 5.1 performs an Upmix (with «Remove voice» from front and rear). With Upmix only Channel separation, the volumes and the equalizers are used; the rest (Presence, normalizations, Dynamic range, Dynamic processing, Bass Management, Double Bass, Smoothing and Cleanup) is disabled.
-• Formats: AC3, EAC3, DTS, AAC, FLAC, WAV, WAV Split (one WAV per channel), RF64, W64 (Sound Forge), TrueHD and Passthrough (copy without converting). MP3 for 2.0 and 1.0. «Aften Dolby Digital» (default) makes the AC3 with Aften, which gives better dynamic range in movies that have a lot; «AC3», with FFmpeg. Its settings, with «⚙ Aften...» like the other formats' ones (by default, block switching and fixed full bandwidth): CBR or VBR, bandwidth, accuracy, filters, dynamic range (DRC and dialogue level) and the bitstream information for the amplifier (Dolby Surround EX, Dolby Headphone, Standard or HDCD A/D converter, preferred downmix and its levels). Not every device reads a VBR AC3. In Combine, 7.1 output allows AAC, FLAC, WAV, W64 and RF64; AC3, E-AC3, DTS and TrueHD go up to 5.1 at most. Normal processing outputs up to 5.1.
+• Formats: AC3, EAC3, DTS, AAC, Opus, FLAC, WAV, WAV Split (one WAV per channel), RF64, W64 (Sound Forge), TrueHD and Passthrough (copy without converting). MP3 for 2.0 and 1.0. «Aften Dolby Digital» (default) makes the AC3 with Aften, which gives better dynamic range in movies that have a lot; «AC3», with FFmpeg. Its settings, with «⚙ Aften...» like the other formats' ones (by default, block switching and fixed full bandwidth): CBR or VBR, bandwidth, accuracy, filters, dynamic range (DRC and dialogue level) and the bitstream information for the amplifier (Dolby Surround EX, Dolby Headphone, Standard or HDCD A/D converter, preferred downmix and its levels). Not every device reads a VBR AC3. In Combine, 7.1 output allows AAC, Opus, FLAC, WAV, W64 and RF64; AC3, E-AC3, DTS and TrueHD go up to 5.1 at most. Normal processing outputs up to 5.1.
 • «🎬 VideoEncoder» (at the top, after «Create ISO»): sends the selected files in the list (or all of them) to Jmg VideoEncoder. If it is open, they go to its list; if not, it opens with them. If it is not found, it asks you to look for it once. Then this program closes (both do not stay open at the same time). The audio settings of each track that both programs share (volumes, Presence, EQ, separation, dynamic range, sync and format) go along too. With no files, it just switches to the other program.
 • «MKV with video»: copies the video, subtitles, chapters and covers, and adds the processed tracks. «Audio only»: one file per track. Below, «File name»: the name of what comes out of each file (↺ goes back to the automatic one) and where it will be saved. The processed track with effects comes first and by default; if you only change the format or the bitrate, it is re-encoded in its place, where the original was (as in Jmg VideoEncoder). The one that only changes the format or the bitrate keeps its own title and goes without the original («💾 Keep original» leaves it after it); the one with effects is called «Jmg procesada» by default and keeps the original after it.
 • «⚙ Order...» (next to «Subtitles», with «MKV with video»): the selected file's subtitles; ⬆/⬇ change their order in the MKV, double-click includes them or not, and you mark which one is «Default» (one at most) and which are «Forced». «As in the original» leaves them as they came.
@@ -988,17 +1068,16 @@ COMBINE TRACKS (DUBS AND SYNC)
 • From a stereo track (for example, a 2.0 dub), Source also offers «C (extracted voice)», «L without voice» and «R without voice»: the same as the Upmix front channels (with its «Center presence» and «Remove voice F/R»), without having to run the Upmix first.
 • «🎯 Calculate delays»: compares the music and effects of the tracks (without the center, which changes with the language) and sets each one's delay, to the millisecond.
 • «🔍 Check sync»: with the delays set, measures the offset every few minutes throughout the movie and shows it minute by minute (✓ up to ±4 ms). It tells you whether it is in sync, always off by the same amount, drifting little by little (different speed), with a jump, or out of sync in parts.
-• «✂ Fix by parts»: for dubs assembled in parts, which are fine in some scenes and out of sync in others. It measures every 5 s, finds each scene with its delay (if it drifts, it fixes it with a tiny speed change, with no noticeable pitch change) and cuts at the quietest moments. It is applied when combining with the «Apply the fix by parts» box. If you change a delay or a source, calculate it again.
+• «✂ Fix by parts»: for dubs assembled in parts, which are fine in some scenes and out of sync in others. It measures every 5 s, finds each scene with its delay (if it drifts, it fixes it with a tiny speed change, with no noticeable pitch change) and cuts at the quietest moments. In the window with the parts found, «✔ Apply» sets it for combining: «✔ Fix by parts applied» stays in green; to remove it, press «✂ Fix by parts» again. If you change a delay or a source, calculate it again.
 • If a track is 4 % shorter than the other, it is usually 25 fps (PAL) against 23.976 and the program warns you: convert it first in Volume → Synchronization and combine the converted track.
 • Tip: try taking the three front channels from the dub and the subwoofer and rears from the original language. It sounds fine and there is much less to fix. After that, everyone can do as they prefer. With a stereo dub and a multichannel original, Combine already proposes it like that when it opens: the center with the voice extracted from the dub, L and R without voice from the dub, and the subwoofer and rears from the original.
-• Tip: after combining with the delay by parts, to perfect it even further, run the synchronization again on the combined track, also by parts (Volume → Synchronization, against the original track). It takes longer, but the sync ends up spot on. The same goes for «🎚 Match tone»: a second pass gives excellent results. Of course, not all movies are the same.
-• «Remove the original-language echo»: two dynamic range sliders, front and surround (0-10), with the same curve as the Dynamics / Bass tab: quiet sounds go down little by little, without cuts, and loud ones stay as they are. Raise it on the channels that come from the other language: around 8 the echo of its voices almost disappears, but soft ambience also goes down (you can compensate with the volume of those channels). The center and LFE are not touched. Loud voices over music cannot be fully removed.
-• «Center voice only»: when the center comes from the dub and the fronts from the original, it keeps only the voices in the center and removes its music and effects (a door slam drops about 14 dB, the voice barely changes), so they do not sound twice. It uses a voice filter (rnnoise) and does not move the sync.
-• «🎚 Match tone»: measures the bass, mids and treble of each dubbed channel and matches them to the same channel of the original track (many 80s and 90s dubs are too bright). It is applied with the «Apply the tone matching» box. If the reference track does not have that channel (for example, English surrounds with the fronts of a 2.0 dub), it uses the tone difference between the two tracks on the channels they share.
-• «🎛 Auto range»: measures the echo of the voices in the channels that come from another track, comparing them with the center of that same track, and sets the two «Remove the original-language echo» sliders. It is a starting point: you can then correct them. That track must have its own center.
-• The default output is 24-bit FLAC: it loses no quality and takes less space than WAV (you can also choose 16 bits or WAV). When it finishes, the window stays open and the settings are saved. When you close it, the combined track opens in Visualization so you can touch it up and listen to it; «🔀 Back to Combine» takes you back, and the sources, delays, parts, tone, range and format come back, so you can change something without measuring again.
-• «Reset»: clears the window (sources, delays, tone, parts, range and boxes) and, after asking you, deletes the saved settings of that combined track. The combined file is not touched.
-• «Silence voices of the original»: searches the whole movie for voices leaking into fronts and surrounds and lowers them with long fades that start before the voice. It works like «Remove the original-language echo»: two 0-10 sliders, fronts and surrounds, set how much each group drops (0 = nothing, 6 = -60 dB, 10 = -100 dB), and «🎛 Auto silence» measures the echo of those voices and sets them; you can correct them afterwards. It works on channels that come from a track other than the center's and only while the dub is speaking, to respect songs, music and loud hits. It finds echoes with the center of that original track, and voices on a single channel with a voice filter. It takes a few minutes. ⚠ It is not infallible: a loud voice over music can stay, so listen to the result; remove anything that gets through by hand with the Visualization editor.
+• Tip: after combining with the delay by parts, to perfect it even further, run the synchronization again on the combined track, also by parts (Volume → Synchronization, against the original track). It takes longer, but the sync ends up spot on. The same goes for «🎚 Match EQ»: a second pass gives excellent results. Of course, not all movies are the same.
+• «🎚 Match EQ»: measures the bass, mids and treble of each dubbed channel and matches them to the same channel of the original track (many 80s and 90s dubs are too bright). After measuring, a window shows what was measured on each channel: «✔ Apply» applies it, and «✔ EQ matched» stays in green; to remove it, press «🎚 Match EQ» again. If the reference track does not have that channel (for example, English surrounds with the fronts of a 2.0 dub), it uses the tone difference between the two tracks on the channels they share.
+• «Voices»: with RNNoise, a neural network that recognizes the human voice (the voz.rnnn file), removes or enhances the voice of each channel, little by little. Four sliders from -10 to +10, with 0 = no effect: Front, Surround and Side remove the voice towards + (3 dB per step; at 10, all of it) and enhance it towards - (1 dB per step, up to +10 dB); the Center works the other way round: + enhances it and - removes it. Each one has its «🎛 Auto», which measures and proposes: dubbed fronts, enhance from -2 to -4; Center, from +1 to +2; Surround and Side from the original language, remove from +2 to +4 (if they come from the dub, nothing). Then you correct it by hand. Recommendation with a 5.1 track whose three front channels are the dubbed ones: Front -2 to -4, Center +1 to +2, Surround +2 to +4; it depends on the movie, and with 7.1, Side like Surround. Side only with 7.1 output. ⚠ It is a complex process: with Voices, combining takes quite a bit longer, about twice as long, because every channel whose slider is not 0 goes through the neural network; those at 0 cost nothing. When this window opens, the Upmix in the Output tab is set to No; you can turn it on if you want.
+• Recommended order: 1) «🎯 Calculate delays», 2) «✂ Fix by parts», 3) «🎚 Match EQ», 4) «Voices», last and by ear; then «🔀 Combine». «Fix by parts» measures what is left on top of the delay already set and only searches about ±3 seconds around it: with large offsets, «Calculate delays» first. The measurements do not depend on each other and, when combining, the order is always the same. These buttons and the «🎛 Auto» ones are switches: green means applied; press it again and it is removed (delays to 0, no parts, no EQ or slider to 0).
+• «💾 Save preset» and «📂 Load preset» (at the top): save and load everything in this window (sources, reference, delays, parts, EQ, voices, format and output) in the common presets folder. When saving, «combinada 5.1» or «combinada 7.1» is added to the name automatically, depending on the output. With another movie, the sources are matched by track number and channel. If you close the window without combining, the settings are remembered until you close the program: when you open it again with the same tracks, they are as you left them.
+• The default output is 24-bit FLAC: it loses no quality and takes less space than WAV (you can also choose 16 bits or WAV). When it finishes, the window stays open and the settings are saved. When you close it, the combined track opens in Visualization so you can touch it up and listen to it; «🔀 Back to Combine» takes you back, and the sources, delays, parts, EQ, voices and format come back, so you can change something without measuring again.
+• «Reset»: clears the window (sources, delays, EQ, parts and voices) and, after asking you, deletes the saved settings of that combined track. The combined file is not touched.
 
 GOOD TO KNOW
 • Dynamic range and Dynamic processing: only one at a time, and normalizations disable them. Presence works with all effects, except with Upmix. The program does this automatically.
@@ -1030,17 +1109,42 @@ GOOD TO KNOW
 • «Open the destination folder when finished» (Output tab): when processing ends, it opens the folder where the files were saved, with that batch's files already selected (on Windows).
 • If something goes wrong, check the Edit/Log tab. The log text can be selected with the mouse and copied (Ctrl+C or right-click → Copy / Copy the whole log).
 • «When done» can be changed while processing: whatever is set when it finishes applies. It can also put the PC to sleep (with one minute to cancel).
-• The «Auto» buttons of Dynamic range and Dynamic processing do not go together, nor with Audio cleanup or the normalizations: if the track already has one of them on, the other's «Auto» is switched off and, with several tracks, it is not applied to those that have it (the notice tells you which). The Presence one goes with everything.
+• The «Auto» buttons of Dynamic range and Dynamic processing do not go with Audio cleanup or the normalizations (with each other they do): if the track already has one of them on, the other's «Auto» is switched off and, with several tracks, it is not applied to those that have it (the notice tells you which). The Presence one goes with everything. NEW: Dynamic range and Dynamic processing now go together. With a 7.1 track, «Output channels» offers 7.1, 7.0, 6.1 and 6.0 (7.1 with FLAC, AAC, Opus or WAV; 7.0 with FLAC, AAC or WAV; 6.1 with FLAC, Opus or WAV; 6.0 only with WAV; a 7.1 track comes out in 7.1 with FLAC by default) and processing uses all 8 channels: the sides (SL, SR) have their own volume and delay and go with the surrounds in the effects; with AC3, E-AC3, DTS or TrueHD it comes out in 5.1 and the track list says so («7.1 → 5.1»).
 • When you close the program its temporary files are deleted, also those left by an unexpected exit: Visualization playback can take several GB.
 • On startup, once a day, the program checks GitHub for a new version; if there is one, it asks whether you want to open the download page. It does not download or install anything by itself, and without internet nothing happens.
-• Every 45 days, when the program opens, a message reminding you that you can support the project is shown for 5 seconds; it closes by itself and, if you click the support link (there or in «About»), it does not come back.
+• This program is costing us an enormous effort. We update it constantly, adding new features and fixing bugs, to give you as many of today's audio and video tools as possible. It is like a commercial program, but free. Our commitment is to make your videos and audio as good as possible. If you think this effort deserves a reward, do not hesitate to make a donation. Thank you very much.
 • «⏸ Pause» (next to PROCESS) stops the processing without losing anything and «▶ Resume» carries on where it was. When processing starts, the first tab opens and tabs cannot be changed; at the bottom only «⏸ Pause», «Cancel» and «When done» work, and everything else is dimmed until it finishes. In the file name, any «:» in the title becomes « - » (Windows does not allow it).
 • Blu-ray: the language of each audio track and subtitle is read from the disc's playlist (the .m2ts files do not carry it).
 • While it is working (processing, combining, ripping, extracting, creating an ISO...), the PC does not go to sleep; the screen can still turn off.
-• Every slider, including those in Combine, moves with the keyboard arrows: click the slider and press ← → (one step at a time).
+• Every slider, including those in Combine, moves with the keyboard arrows: click the slider and press ← → (one step at a time). ↑ and ↓ do not change the value: they move to the slider above or below.
 • «Save preset» saves all the settings, including the track's advanced ones (Aften, codec options and manual filters), and «Load preset» applies them all. «Load preset» and «Save preset» open the common folder with its presets: you choose one (or type the name, when saving) and «OK». In any text box (names, titles, the preset name...), the right mouse button gives Cut, Copy, Paste and Select all.
 • Presets are shared by Jmg AudioProcesador and Jmg VideoEncoder (the same folder): each program applies its own part; the audio goes from one to the other and, in Jmg AudioProcesador, the video and subtitles have no effect.
 • When passing files from one program to the other, the ones that were added arrive added (with their audio settings).
+• 7.1: every effect (Presence, EQ, Dynamic range, Dynamic processing, Bass Management, Double Bass, Separation, Smoothing, volume and delay) also works on the side channels SL/SR; with a 5.1 track their controls are shown greyed out. «Front/rear/side» in Dynamic processing and «Surround/side» in Dynamic range: with 5.1, only the surrounds; with 7.1, surrounds and sides. In «Combine», the dynamic range (echo removal) and «Silence voices of the original» have their own «Side» slider (only with 7.1 output). Opus: also in stereo and mono, with «⚙ Options...» (variable or constant bitrate; «Use: Speech» for dialogue). When passing files from one program to the other, the chosen output channels are passed too.
+• 3-12: the Advanced EQ has a «Side» group (SL and SR, only with 7.1 output); in settings saved before, the sides take the surround EQ, as until now. «Combine tracks»: when closed, the Visualization is set to «Whole file»; the explanation of tone matching, fix by parts and echo removal appears when hovering. With «Remux», if the output name is the same as the original's, «_jmg» is added, as in Jmg VideoEncoder.
+• 3-12: «Combine tracks» no longer has «Center voice only»: for a center with only the voice, choose «C (extracted voice)» of the dub track in Source.
+• 3-12 (afternoon): windows grow and shrink more slowly and smoothly. Files sent to Jmg VideoEncoder all arrive added, with their tracks, even without «✔» here. In «Combine tracks», everything has its description on mouse-over.
+• 3-12 (evening): in «Presence / EQ», the EQ by groups lines up with the columns above, like the other effects. «Visualization» grows and goes back smoothly.
+• 4-12: the «Auto» buttons are more cautious: they correct only part of what they measure, with lower limits (better to fall short than to overdo it); if you want more, raise it by hand. Bass Management crosses over at 120 Hz by default. Dynamic processing has three strengths: fronts, surrounds/sides and center. «Combine tracks» builds a real audio of up to 7.1 from separate tracks, and has «⚙ Options...» for the output format (FLAC and the others). Tabs lowered by hand stay where you leave them until you change tab, and opening «Combine tracks» no longer moves them. The waves leave room for the «peak … dBFS» label.
+• 4-12 afternoon: in «Combine tracks», «tone matching» and «correction by sections» come ticked; while combining, the window stays still; once combined, «Combine» turns off until you change something; «Close» just closes and «✏ Edit» takes the combined track to Visualization. In «Dynamic processing», surround and side channels have their own mode, 2 by default. Next to «Title» there is «Language»: pick it or type it (spa, eng, cat...) and it goes to the list and to the MKV. The order set with ⬆/⬇ is kept, the MKV follows it and the information before processing shows it. If you move the panel bar, it stays where you leave it.
+• 4-12 night: the small information windows close at once with «Close», also when another window is open on top, like «Combine tracks».
+• 4-12 night: in «Combine tracks», «🎛 Auto range» sets half of what it did, usually 3, which is enough to remove the voices. In «Dynamic processing», «Surround/side» no longer stays off when going from a stereo track to a 5.1 one. While combining, the list cannot be touched either.
+• 4-12 night: in the «Visualization» tab, «Process» and «Reset» are inactive; when going back to another tab, they turn on again.
+• 5-12: the Synchronization reference track can be any track, also those marked for removal, and by default it is the original-language one. In «Combine tracks», «Reference:» chooses the track the others are compared with for delays, parts and tone. There are no boxes any more: what «✂ Fix by parts» and «🎚 Match EQ» measure is shown in its window and is only used when you press «✔ Apply»; once applied, it shows in green with «✖ Remove». «Check sync» and, with FLAC, «⚙ Options...» are gone. In the Output tab, the title of what you have changed turns green.
+• 5-12 afternoon: «🎚 Match tone» is now called «🎚 Match EQ», which is what it does. The name of the output track is its codec and its kbps, also for tracks from other files added to the MKV, and with Passthrough, «Original». In the online covers window, the mouse wheel now scrolls the posters.
+• 6-12: in «Combine tracks», «Remove the original-language echo» and «Silence voices of the original» are replaced by «Voices», with RNNoise: four sliders from -10 to +10, Front, Center, Surround and Side, to remove or enhance the voice of each channel, each with its own «🎛 Auto» that measures and proposes. While that window is open, the Upmix in the Output tab is switched off.
+• 6-12 afternoon: in «Combine tracks», «💾 Save preset» and «📂 Load preset»; the settings are remembered when closing without combining; «🎯 Calculate delays», «✂ Fix by parts», «🎚 Match EQ» and the Voices «🎛 Auto» buttons are switches (again = remove) and there is no «✖ Remove» any more; the Voices «🎛 Auto» buttons propose dubbed Front -2 to -4, Center +1 to +2 and Surround and Side +2 to +4; with a 5.1 dub and a 7.1 original, the dub's 6 channels and the original's sides are assigned automatically; the Upmix is set to No but can be turned on. Throughout the program, ↑ ↓ move from one slider to another and ← → change its value.
+• 7-12: «Combine tracks» has its own «When done» (nothing, exit, shut down or sleep the PC), which can be changed while combining; while the window is open, the one in the main window is off. In presets, right-click on the list: copy name, paste name and delete preset; in text boxes, also «Delete».
+• 6-12 night: an audio-only file added separately that goes out as is (Passthrough) has its codec and bitrate as the track name («EAC3 640 kbps»; lossless, just the codec), not «Original».
+• 6-12 night: Output tab: each heading turns green only for its own options. «Upmix» turned green after combining (because of channels, format and bitrate) even when not in use.
+• 7-12: the subwoofer now comes out exactly in time with the other channels: its bass filter delayed it by about 4 ms.
+• 7-12, review: the Range «Auto» also reports the front value; the «Combine tracks» «When finished» can be changed while combining; «Combine tracks» presets can be overwritten; with «Attachments» unticked, the existing cover is no longer removed.
+• 7-12: in the combine windows, «When finished» is on the right, as in the main window, and the buttons on the left.
+• 7-12: in the «Advanced EQ per group», the frequency boxes sit next to their slider.
+• 7-12: all the sliders are quite a bit wider: they can be set more precisely.
+• 7-12: in the «Advanced EQ per group», each Hz box has its name beside it: Bass, Mids and Treble.
+• 7-12: in Dynamic range and Dynamic processing, labels no longer have «:» after them.
+• 7-12: all of AudioProcesador without «:» after labels (Strength, Actions, Language, When done...), same as VideoEncoder.
 • Whatever is running (generating, listening, playing, previewing) turns green. When paused, «Resume» (in Jmg VideoEncoder, ⏸) stays green.
 
 FFMPEG AND LICENSE
@@ -1065,7 +1169,7 @@ UTILISATION
 VOLUME
 • Master : monte ou baisse tout. En dessous, le volume de chaque canal. Le Master et chaque canal descendent jusqu'à -30 dB ; une position de plus vers le bas, c'est «Mute» (en rouge) : silence. Le volume par canal s'applique en dernier (après Bass Management, Double Bass et Channel separation) : ce que vous réglez est exactement ce que ce canal monte ou baisse.
 • «Set Master» : mesure la piste et monte le Master jusqu'à la cible sans dépasser la limite de crête (anti-écrêtage automatique). Il ne baisse jamais le volume : si la piste est déjà forte, il reste à 0 dB.
-• «Auto» de «Volume per channel» : mesure le volume de chaque canal des pistes sélectionnées et déplace leurs curseurs pour les équilibrer tous : le central n'est pas touché, et les avant et les surrounds se placent à son niveau (ils montent ou baissent, de 6 dB au plus) ; le subwoofer reste toujours un peu en dessous de tous les autres (environ 2 dB sous le plus faible ; de -6 à +3 dB). Vous pouvez ensuite les retoucher à la main.
+• «Auto» de «Volume per channel» : mesure le volume de chaque canal des pistes sélectionnées et déplace leurs curseurs pour les équilibrer tous : le central n'est pas touché, et les avant et les surrounds se placent à son niveau (ils montent ou baissent, de 4 dB au plus) ; le subwoofer reste toujours un peu en dessous de tous les autres (environ 2 dB sous le plus faible ; de -4 à +2 dB). Vous pouvez ensuite les retoucher à la main.
 • «Auto» de l'EQ avancé : mesure les graves, les médiums et les aigus des frontaux, des arrière et du central et les rapproche (±3 dB au maximum). Le résultat reste dans l'EQ avancé par groupe, où vous pouvez le retoucher. Le subwoofer n'est pas modifié.
 • Normalisation : Loudnorm mesure le volume et l'ajuste exactement à l'objectif, sans compresser (un limiteur protège les crêtes). «Normalize» mesure tout de suite et l'ajustement est appliqué au traitement, en une seule passe ; sans mesure préalable, la mesure se fait pendant le traitement. DynAudNorm égalise les passages faibles et forts. SpeechNorm égalise les dialogues (il n'agit que sur le canal central, celui de la voix).
 • Synchronisation : conversion de framerate (avec ou sans changement de hauteur) et délai initial (de -6000 à +6000 ms).
@@ -1102,10 +1206,10 @@ VISUALIZATION
 • L'écoute est plus forte que le fichier pour égaler les autres lecteurs : c'est seulement pour écouter, le résultat ne change pas. Tenez compte de cette différence si vous la comparez au film traité.
 
 OUTPUT
-• Canaux : par défaut, les mêmes que l'entrée. 5.1, 4.1, 4.0, 3.1, 2.1, 2.0 (stéréo Dolby ou Simple) ou 1.0 (mono). Les canaux en trop sont additionnés aux canaux restants.
-• Les sources 7.1 sortent en 5.1 : les canaux latéraux sont additionnés aux canaux arrière.
+• Canaux : par défaut, les mêmes que l'entrée. 7.1, 7.0, 6.1, 6.0 (avec une piste 7.1), 5.1, 5.0, 4.1, 4.0, 3.1, 2.1, 2.0 (stéréo Dolby ou Simple) ou 1.0 (mono). Les canaux en trop sont additionnés aux canaux restants.
+• Les sources 7.1 sortent en 7.1 si vous choisissez 7.1, 7.0, 6.1 ou 6.0 dans «Output channels» (7.1 en FLAC, AAC, Opus ou WAV ; 7.0 en FLAC, AAC ou WAV ; 6.1 en FLAC, Opus ou WAV ; 6.0 seulement en WAV ; une piste 7.1 sort par défaut en 7.1 en FLAC) ; en 5.1 ou moins, les canaux latéraux sont additionnés aux canaux arrière.
 • Source stéréo : 2.0 reste en stéréo ; 5.1 fait un Upmix (avec «Remove voice» des avants et arrières). Avec Upmix, seuls Channel separation, les volumes et les égaliseurs s'utilisent ; le reste (Presence, normalisations, Dynamic range, Dynamic processing, Bass Management, Double Bass, Smoothing et Audio cleanup) est désactivé.
-• Formats : AC3, EAC3, DTS, AAC, FLAC, WAV, WAV Split (un WAV par canal), RF64, W64 (Sound Forge), TrueHD et Passthrough (copie sans conversion). MP3 en 2.0 et 1.0. «Aften Dolby Digital» (par défaut) fait l'AC3 avec Aften, qui donne une meilleure dynamique dans les films qui en ont beaucoup ; «AC3», avec FFmpeg. Ses réglages, avec «⚙ Aften...» comme ceux des autres formats (par défaut, commutation de blocs et bande passante fixe complète) : CBR ou VBR, bande passante, précision, filtres, dynamique (DRC et niveau de dialogue) et les informations du flux pour l'amplificateur (Dolby Surround EX, Dolby Headphone, convertisseur A/D Standard ou HDCD, downmix préféré et ses niveaux). Tous les appareils ne lisent pas un AC3 VBR. Dans Combine, la sortie 7.1 accepte AAC, FLAC, WAV, W64 et RF64 ; AC3, E-AC3, DTS et TrueHD vont au maximum jusqu'au 5.1. Le traitement normal sort au maximum en 5.1.
+• Formats : AC3, EAC3, DTS, AAC, Opus, FLAC, WAV, WAV Split (un WAV par canal), RF64, W64 (Sound Forge), TrueHD et Passthrough (copie sans conversion). MP3 en 2.0 et 1.0. «Aften Dolby Digital» (par défaut) fait l'AC3 avec Aften, qui donne une meilleure dynamique dans les films qui en ont beaucoup ; «AC3», avec FFmpeg. Ses réglages, avec «⚙ Aften...» comme ceux des autres formats (par défaut, commutation de blocs et bande passante fixe complète) : CBR ou VBR, bande passante, précision, filtres, dynamique (DRC et niveau de dialogue) et les informations du flux pour l'amplificateur (Dolby Surround EX, Dolby Headphone, convertisseur A/D Standard ou HDCD, downmix préféré et ses niveaux). Tous les appareils ne lisent pas un AC3 VBR. Dans Combine, la sortie 7.1 accepte AAC, Opus, FLAC, WAV, W64 et RF64 ; AC3, E-AC3, DTS et TrueHD vont au maximum jusqu'au 5.1. Le traitement normal sort au maximum en 5.1.
 • «🎬 VideoEncoder» (en haut, après «Create ISO») : envoie les fichiers sélectionnés de la liste (ou tous) à Jmg VideoEncoder. S'il est ouvert, ils vont dans sa liste ; sinon, il s'ouvre avec eux. S'il est introuvable, il vous demande de le chercher une fois. Ensuite, ce programme se ferme (les deux ne restent pas ouverts en même temps). Les réglages audio de chaque piste communs aux deux programmes (volumes, Presence, égaliseur, séparation, plage dynamique, synchro et format) suivent aussi. Sans fichiers, il passe simplement à l'autre programme.
 • «MKV with video» : copie la vidéo, les sous-titres, les chapitres et les pochettes, et ajoute les pistes traitées. «Audio only» : un fichier par piste. En dessous, «File name» : le nom de ce qui sort de chaque fichier (↺ revient au nom automatique) et où il sera enregistré. La piste traitée avec des effets sort en premier et par défaut ; si vous ne changez que le format ou le débit, elle est réencodée à sa place, là où était l'originale (comme dans Jmg VideoEncoder). Celle qui ne change que le format ou le débit garde son propre titre et sort sans l'originale («💾 Conserver l'original» la laisse derrière) ; celle qui a des effets s'appelle par défaut «Jmg procesada» et garde l'originale derrière.
 • «⚙ Order...» (à côté de «Subtitles», avec «MKV with video») : les sous-titres du fichier sélectionné ; ⬆/⬇ changent leur ordre dans le MKV, un double clic les inclut ou non, et vous marquez celui qui est «Default» (un au plus) et ceux qui sont «Forced». «As in the original» les laisse comme ils étaient.
@@ -1120,17 +1224,16 @@ COMBINE (DOUBLAGES ET SYNCHRONISATION)
 • D'une piste stéréo (par exemple, un doublage 2.0), Source propose aussi «C (extracted voice)», «L without voice» et «R without voice» : comme les canaux avant de l'Upmix (avec son «Center presence» et «Remove voice F/R»), sans devoir faire l'Upmix avant.
 • «🎯 Calculate delays» : compare la musique et les effets des pistes (sans le centre, qui change avec la langue) et règle le délai de chacune, à la milliseconde.
 • «🔍 Check sync» : avec les délais réglés, mesure le décalage toutes les quelques minutes sur tout le film et l'affiche minute par minute (✓ jusqu'à ±4 ms). Indique si c'est synchronisé, toujours décalé de la même valeur, en dérive progressive (vitesse différente), avec un saut ou par parties.
-• «✂ Fix by parts» : pour les doublages montés par parties, synchronisés dans certaines scènes et décalés dans d'autres. Mesure toutes les 5 s, trouve chaque scène avec son délai (en cas de dérive, la corrige par un changement de vitesse minime, sans changement de hauteur audible) et coupe aux moments les plus silencieux. S'applique lors de la combinaison avec la case «Apply the fix by parts». Si vous changez un délai ou une source, recalculez-le.
+• «✂ Fix by parts» : pour les doublages montés par parties, synchronisés dans certaines scènes et décalés dans d'autres. Mesure toutes les 5 s, trouve chaque scène avec son délai (en cas de dérive, la corrige par un changement de vitesse minime, sans changement de hauteur audible) et coupe aux moments les plus silencieux. Dans la fenêtre des parties trouvées, «✔ Apply» la garde pour la combinaison : «✔ Fix by parts applied» reste en vert ; pour l'enlever, appuyez de nouveau sur «✂ Fix by parts». Si vous changez un délai ou une source, recalculez-le.
 • Si une piste dure 4 % de moins que l'autre, c'est souvent du 25 i/s (PAL) contre du 23,976 et le programme vous prévient : convertissez-la d'abord dans Volume → Synchronization et combinez la piste convertie.
 • Suggestion : essayez de prendre les trois canaux avant du doublage, et le caisson de basses et les arrière de la langue originale. Le résultat est bon et il y a beaucoup moins à corriger. Ensuite, chacun fait comme il préfère. Avec un doublage stéréo et un original multicanal, Combine le propose déjà ainsi à l'ouverture : le central avec la voix extraite du doublage, L et R sans voix du doublage, et le caisson de basses et les arrière de l'original.
-• Suggestion : après avoir combiné avec le délai par parties, pour le perfectionner encore, repassez la synchronisation sur la piste combinée, par parties également (Volume → Synchronization, contre la piste originale). C'est plus long, mais la synchronisation devient impeccable. De même pour «🎚 Match tone» : une deuxième passe donne d'excellents résultats. Bien sûr, tous les films ne se ressemblent pas.
-• «Remove the original-language echo» : deux curseurs de plage dynamique, avant et arrière (0-10), avec la même courbe que l'onglet Dynamics / Bass : les sons faibles baissent peu à peu, sans coupures, et les forts restent tels quels. Montez-la sur les canaux qui viennent de l'autre langue : vers 8, l'écho de ses voix disparaît presque, mais les ambiances douces baissent aussi (vous pouvez compenser avec le volume de ces canaux). Le centre et le LFE ne sont pas touchés. Les voix fortes sur de la musique ne peuvent pas être entièrement supprimées.
-• «Center voice only» : quand le centre vient du doublage et les avants de l'original, ne garde que les voix dans le centre et enlève sa musique et ses effets (une porte qui claque baisse d'environ 14 dB, la voix presque pas), pour qu'ils ne sonnent pas deux fois. Utilise un filtre de voix (rnnoise) et ne change pas la synchronisation.
-• «🎚 Match tone» : mesure les graves, médiums et aigus de chaque canal doublé et les aligne sur le même canal de la piste originale (beaucoup de doublages des années 80 et 90 ont trop d'aigus). S'applique avec la case «Apply the tone matching». Si la piste de référence n'a pas ce canal (par exemple, arrières anglais avec les avants d'un doublage 2.0), il utilise la différence de tonalité entre les deux pistes sur les canaux qu'elles partagent.
-• «🎛 Auto range» : mesure l'écho des voix dans les canaux qui viennent d'une autre piste, en les comparant au central de cette même piste, et place les deux curseurs de suppression de l'écho. C'est un point de départ : vous pouvez ensuite les corriger. Cette piste doit avoir son propre central.
-• La sortie par défaut est le FLAC 24 bits : aucune perte de qualité et moins de place que le WAV (vous pouvez aussi choisir 16 bits ou WAV). À la fin, la fenêtre reste ouverte et les réglages sont enregistrés. Quand vous la fermez, la piste combinée s'ouvre dans Visualization pour la retoucher et l'écouter ; «🔀 Back to Combine» vous ramène et vous retrouvez les sources, les délais, les tronçons, le ton, la gamme et le format, pour changer quelque chose sans tout remesurer.
-• «Reset» : vide la fenêtre (sources, délais, tonalité, segments, plage et cases) et, après confirmation, efface les réglages enregistrés de cette piste combinée. Le fichier combiné n'est pas touché.
-• «Silence voices of the original» : cherche dans tout le film les voix qui se glissent dans les canaux avant et arrière et les baisse avec de longs fondus qui commencent avant la voix. Fonctionne comme «Remove the original-language echo» : deux curseurs de 0 à 10, avant et arrière, indiquent de combien baisse chaque groupe (0 = rien, 6 = -60 dB, 10 = -100 dB), et «🎛 Auto silence» mesure l'écho de ces voix et les place ; vous pouvez ensuite les corriger. Agit sur les canaux venant d'une autre piste que le central et seulement pendant que le doublage parle, pour respecter chansons, musique et coups forts. Trouve les échos avec le central de la piste originale, et les voix présentes sur un seul canal avec un filtre de voix. Prend quelques minutes. ⚠ Ce n'est pas infaillible : une voix forte sur de la musique peut rester, écoutez donc le résultat ; ce qui échappe se retire à la main avec l'éditeur de Visualization.
+• Suggestion : après avoir combiné avec le délai par parties, pour le perfectionner encore, repassez la synchronisation sur la piste combinée, par parties également (Volume → Synchronization, contre la piste originale). C'est plus long, mais la synchronisation devient impeccable. De même pour «🎚 Match EQ» : une deuxième passe donne d'excellents résultats. Bien sûr, tous les films ne se ressemblent pas.
+• «🎚 Match EQ» : mesure les graves, médiums et aigus de chaque canal doublé et les aligne sur le même canal de la piste originale (beaucoup de doublages des années 80 et 90 ont trop d'aigus). Après la mesure, une fenêtre montre ce qui a été mesuré sur chaque canal : «✔ Apply» l'applique, et «✔ EQ matched» reste en vert ; pour l'enlever, appuyez de nouveau sur «🎚 Match EQ». Si la piste de référence n'a pas ce canal (par exemple, arrières anglais avec les avants d'un doublage 2.0), il utilise la différence de tonalité entre les deux pistes sur les canaux qu'elles partagent.
+• «Voices» : avec RNNoise, un réseau neuronal qui reconnaît la voix humaine (le fichier voz.rnnn), enlève ou renforce la voix de chaque canal, petit à petit. Quatre curseurs de -10 à +10, avec 0 = sans effet : Front, Surround et Side enlèvent la voix vers + (3 dB par pas ; à 10, toute) et la renforcent vers - (1 dB par pas, jusqu'à +10 dB) ; le Center fonctionne à l'inverse : + la renforce et - l'enlève. Chacun a son «🎛 Auto», qui mesure et propose : avants doublés, renforcer de -2 à -4 ; Center, de +1 à +2 ; Surround et Side de la langue originale, enlever de +2 à +4 (s'ils viennent du doublage, rien). Ensuite, vous corrigez à la main. Recommandation avec une piste 5.1 dont les trois canaux avant sont doublés : Front -2 à -4, Center +1 à +2, Surround +2 à +4 ; cela dépend du film, et en 7.1, Side comme Surround. Side seulement avec une sortie 7.1. ⚠ C'est un traitement complexe : avec Voices, la combinaison prend nettement plus de temps, environ le double, car chaque canal dont le curseur n'est pas à 0 passe par le réseau neuronal ; ceux à 0 ne coûtent rien. À l'ouverture de cette fenêtre, l'Upmix de l'onglet Output passe à No ; vous pouvez l'activer si vous voulez.
+• Ordre conseillé : 1) «🎯 Calculate delays», 2) «✂ Fix by parts», 3) «🎚 Match EQ», 4) «Voices», à la fin et à l'oreille ; puis «🔀 Combine». «Fix by parts» mesure ce qui reste par-dessus le délai déjà réglé et ne cherche qu'environ ±3 secondes autour : avec de grands décalages, d'abord «Calculate delays». Les mesures ne dépendent pas les unes des autres et, à la combinaison, l'ordre est toujours le même. Ces boutons et les «🎛 Auto» sont des interrupteurs : en vert, c'est appliqué ; appuyez de nouveau et c'est enlevé (délais à 0, sans tronçons, sans EQ ou curseur à 0).
+• «💾 Save preset» et «📂 Load preset» (en haut) : enregistrent et chargent tout ce qui est dans cette fenêtre (sources, référence, délais, tronçons, EQ, voix, format et sortie) dans le dossier commun des presets. À l'enregistrement, «combinada 5.1» ou «combinada 7.1» s'ajoute tout seul au nom, selon la sortie. Avec un autre film, les sources sont retrouvées par numéro de piste et canal. Si vous fermez la fenêtre sans combiner, les réglages sont gardés jusqu'à la fermeture du programme : en la rouvrant avec les mêmes pistes, ils sont comme vous les avez laissés.
+• La sortie par défaut est le FLAC 24 bits : aucune perte de qualité et moins de place que le WAV (vous pouvez aussi choisir 16 bits ou WAV). À la fin, la fenêtre reste ouverte et les réglages sont enregistrés. Quand vous la fermez, la piste combinée s'ouvre dans Visualization pour la retoucher et l'écouter ; «🔀 Back to Combine» vous ramène et vous retrouvez les sources, les délais, les tronçons, l'EQ, les voix et le format, pour changer quelque chose sans tout remesurer.
+• «Reset» : vide la fenêtre (sources, délais, EQ, segments et voix) et, après confirmation, efface les réglages enregistrés de cette piste combinée. Le fichier combiné n'est pas touché.
 
 À SAVOIR
 • Dynamic range et Dynamic processing : un seul à la fois, et les normalisations les désactivent. Presence fonctionne avec tous les effets, sauf avec Upmix. Le programme le fait tout seul.
@@ -1162,17 +1265,42 @@ COMBINE (DOUBLAGES ET SYNCHRONISATION)
 • «Open the destination folder when finished» (onglet Output) : à la fin du traitement, ouvre le dossier où se trouvent les fichiers, avec ceux de ce lot déjà sélectionnés (sous Windows).
 • En cas de problème, consultez l'onglet Edit/Log. Le texte du log peut être sélectionné à la souris et copié (Ctrl+C ou clic droit → Copy / Copy the whole log).
 • «When done» peut être modifié pendant le traitement : c'est la valeur en place à la fin qui compte. Il peut aussi mettre le PC en veille (avec une minute pour annuler).
-• Les «Auto» de Dynamic range et Dynamic processing ne vont pas ensemble, ni avec Audio cleanup ou les normalisations : si la piste a déjà l'un d'eux, l'«Auto» de l'autre est éteint et, avec plusieurs pistes, il ne s'applique pas à celles qui l'ont (le message vous indique lesquelles). Celui de Presence va avec tout.
+• Les «Auto» de Dynamic range et Dynamic processing ne vont pas avec Audio cleanup ni avec les normalisations (entre eux, si) : si la piste a déjà l'un d'eux, l'«Auto» de l'autre est éteint et, avec plusieurs pistes, il ne s'applique pas à celles qui l'ont (le message vous indique lesquelles). Celui de Presence va avec tout. NOUVEAU : Dynamic range et Dynamic processing vont désormais ensemble. Avec une piste 7.1, «Output channels» propose 7.1, 7.0, 6.1 et 6.0 (7.1 en FLAC, AAC, Opus ou WAV ; 7.0 en FLAC, AAC ou WAV ; 6.1 en FLAC, Opus ou WAV ; 6.0 seulement en WAV ; une piste 7.1 sort par défaut en 7.1 en FLAC) et le traitement utilise les 8 canaux : les latéraux (SL, SR) ont leur volume et leur delay et vont avec les arrière dans les effets ; en AC3, E-AC3, DTS ou TrueHD la sortie est en 5.1 et la liste des pistes l'indique («7.1 → 5.1»).
 • À la fermeture du programme, ses fichiers temporaires sont effacés, y compris ceux laissés par une fermeture inattendue : l'écoute de Visualization peut occuper plusieurs Go.
 • Au démarrage, une fois par jour, le programme vérifie sur GitHub s'il existe une nouvelle version ; si c'est le cas, il vous demande si vous voulez ouvrir la page de téléchargement. Il ne télécharge et n'installe rien de lui-même, et sans internet il ne se passe rien.
-• Tous les 45 jours, à l'ouverture du programme, un message rappelant que l'on peut soutenir le projet s'affiche pendant 5 secondes ; il se ferme tout seul et, si vous cliquez sur le lien de soutien (là ou dans «About»), il ne revient plus.
+• Ce programme nous coûte un énorme effort. Nous le mettons à jour en permanence : nous ajoutons de nouvelles fonctions et corrigeons les erreurs, pour vous offrir le plus d'outils audio et vidéo disponibles aujourd'hui. C'est comme un logiciel commercial, mais gratuit. Notre engagement : que vos vidéos et vos sons soient les meilleurs possible. Si vous pensez que cet effort mérite une récompense, n'hésitez pas à faire un don. Merci beaucoup.
 • «⏸ Pause» (à côté de PROCESS) arrête le traitement sans rien perdre et «▶ Resume» le reprend là où il en était. Au début du traitement, le premier onglet s'ouvre et on ne peut pas changer d'onglet ; en bas, seuls «⏸ Pause», «Cancel» et «When done» fonctionnent, et tout le reste est atténué jusqu'à la fin. Dans le nom du fichier, les «:» du titre deviennent « - » (Windows ne les accepte pas).
 • Blu-ray : la langue de chaque piste audio et de chaque sous-titre est lue dans la liste de lecture du disque (les fichiers .m2ts ne la contiennent pas).
 • Pendant qu'il travaille (traitement, combinaison, extraction, création d'ISO...), le PC ne se met pas en veille ; l'écran peut tout de même s'éteindre.
-• Tous les curseurs, y compris ceux de Combine, se déplacent avec les flèches du clavier : cliquez sur le curseur et appuyez sur ← → (pas à pas).
+• Tous les curseurs, y compris ceux de Combine, se déplacent avec les flèches du clavier : cliquez sur le curseur et appuyez sur ← → (pas à pas). ↑ et ↓ ne changent pas la valeur : ils passent au curseur du dessus ou du dessous.
 • «Save preset» enregistre tous les réglages, y compris les réglages avancés de la piste (Aften, options du codec et filtres manuels), et «Load preset» les applique tous. «Load preset» et «Save preset» ouvrent le dossier commun avec ses presets : on en choisit un (ou on écrit le nom, pour enregistrer) puis «OK». Dans n'importe quelle case de texte (noms, titres, le nom du preset...), le bouton droit de la souris donne Couper, Copier, Coller et Tout sélectionner.
 • Les presets sont communs à Jmg AudioProcesador et Jmg VideoEncoder (le même dossier) : chaque programme applique sa partie ; l'audio passe de l'un à l'autre et, dans Jmg AudioProcesador, la vidéo et les sous-titres n'ont aucun effet.
 • En passant des fichiers d'un programme à l'autre, ceux qui étaient ajoutés arrivent ajoutés (avec leurs réglages audio).
+• 7.1 : tous les effets (Presence, EQ, Dynamic range, Dynamic processing, Bass Management, Double Bass, séparation, lissage, volume et delay) agissent aussi sur les canaux latéraux SL/SR ; avec une piste 5.1, leurs réglages sont grisés. «Front/rear/side» de Dynamic processing et «Surround/side» de Dynamic range : en 5.1, seulement les arrière ; en 7.1, arrière et latéraux. Dans «Combine», la gamme dynamique (suppression de l’écho) et «Silence voices of the original» ont leur curseur «Side» (seulement avec une sortie 7.1). Opus : aussi en stéréo et mono, avec «⚙ Options...» (débit variable ou constant ; «Use: Speech» pour les dialogues). En passant des fichiers d’un programme à l’autre, les canaux de sortie choisis passent aussi.
+• 3-12 : l’EQ avancé a un groupe «Side» (SL et SR, seulement avec une sortie 7.1) ; dans les réglages enregistrés avant, les latérales prennent l’EQ des arrière, comme jusqu’ici. «Combine tracks» : à la fermeture, la Visualization passe à «Whole file» ; l’explication de l’égalisation de tonalité, de la correction par tronçons et de la suppression de l’écho s’affiche au survol de la souris. Avec «Remux», si le nom de sortie est le même que celui de l’original, «_jmg» est ajouté, comme dans Jmg VideoEncoder.
+• 3-12 : «Combine tracks» n’a plus «Center voice only» : pour un centre avec seulement la voix, choisissez dans Source «C (extracted voice)» de la piste doublée.
+• 3-12 (après-midi) : les fenêtres s’agrandissent et rétrécissent plus lentement et en douceur. Les fichiers envoyés à Jmg VideoEncoder arrivent tous ajoutés, avec leurs pistes, même sans «✔» ici. Dans «Combine tracks», tout a sa description au survol de la souris.
+• 3-12 (soir) : dans «Presence / EQ», l’EQ par groupes est aligné sur les colonnes du dessus, comme les autres effets. «Visualization» s’agrandit et revient en douceur.
+• 4-12 : les boutons «Auto» sont plus prudents : ils ne corrigent qu’une partie de ce qu’ils mesurent, avec des limites plus basses (mieux vaut rester en deçà qu’en faire trop) ; pour davantage, montez-le à la main. Bass Management coupe à 120 Hz par défaut. Le traitement dynamique a trois intensités : avant, arrière/latéraux et centre. «Combine tracks» monte un vrai audio jusqu’en 7.1 à partir de pistes séparées, et propose «⚙ Options...» pour le format de sortie (FLAC et les autres). Les onglets baissés à la main restent où vous les laissez jusqu’au changement d’onglet, et ouvrir «Combine tracks» ne les bouge plus. Les ondes laissent la place à l’étiquette «peak … dBFS».
+• 4-12 après-midi : dans «Combine tracks», «égalisation du ton» et «correction par segments» sont cochées ; pendant la combinaison, la fenêtre reste figée ; une fois combiné, «Combine» s'éteint jusqu'à ce que vous changiez quelque chose ; «Close» ferme seulement et «✏ Edit» envoie la piste combinée vers Visualisation. Dans «Traitement dynamique», les canaux arrière et latéraux ont leur propre mode, le 2 par défaut. À côté de «Titre» il y a «Langue» : choisissez-la ou tapez-la (spa, eng, cat...), elle va dans la liste et dans le MKV. L'ordre fixé avec ⬆/⬇ est conservé, le MKV le suit et l'information avant traitement l'affiche. Si vous déplacez la barre du panneau, elle reste où vous la laissez.
+• 4-12 soir : les petites fenêtres d'information se ferment tout de suite avec «Close», même quand une autre fenêtre est ouverte par-dessus, comme «Combine tracks».
+• 4-12 soir : dans «Combine tracks», «🎛 Auto range» met la moitié d'avant, souvent 3, ce qui suffit pour enlever les voix. Dans «Traitement dynamique», «Arrière/latéraux» ne reste plus éteint en passant d'une piste stéréo à une 5.1. Pendant la combinaison, la liste ne peut pas non plus être touchée.
+• 4-12 soir : dans l'onglet «Visualisation», «Traiter» et «Réinitialiser» sont inactifs ; en revenant à un autre onglet, ils se rallument.
+• 5-12 : la piste de référence de la Synchronisation se choisit parmi toutes, même celles marquées pour suppression, et par défaut c'est celle de la langue originale. Dans «Combine tracks», «Reference:» choisit la piste à laquelle les autres sont comparées pour les délais, les tronçons et le ton. Plus de cases : ce que mesurent «✂ Fix by parts» et «🎚 Match EQ» s'affiche dans sa fenêtre et ne sert que si l'on clique sur «✔ Apply» ; appliqué, il apparaît en vert avec «✖ Remove». «Check sync» et, en FLAC, «⚙ Options...» disparaissent. Dans l'onglet Sortie, le titre de ce que vous avez changé passe au vert.
+• 5-12 après-midi : «🎚 Match tone» s'appelle désormais «🎚 Match EQ», ce qu'il fait réellement. Le nom de la piste produite est son codec et ses kbps, aussi pour les pistes d'autres fichiers ajoutées au MKV, et en Passthrough, «Original». Dans la fenêtre des pochettes en ligne, la molette de la souris fait maintenant défiler les affiches.
+• 6-12 : dans «Combine tracks», «Remove the original-language echo» et «Silence voices of the original» sont remplacés par «Voices», avec RNNoise : quatre curseurs de -10 à +10, Front, Center, Surround et Side, pour enlever ou renforcer la voix de chaque canal, chacun avec son «🎛 Auto» qui mesure et propose. Tant que cette fenêtre est ouverte, l'Upmix de l'onglet Sortie est désactivé.
+• 6-12 après-midi : dans «Combine tracks», «💾 Save preset» et «📂 Load preset» ; les réglages sont gardés en fermant sans combiner ; «🎯 Calculate delays», «✂ Fix by parts», «🎚 Match EQ» et les «🎛 Auto» de Voices sont des interrupteurs (encore = enlever) et «✖ Remove» disparaît ; les «🎛 Auto» de Voices proposent Front doublé -2 à -4, Center +1 à +2, Surround et Side +2 à +4 ; avec un doublage 5.1 et l'original 7.1, les 6 canaux du doublage et les Side de l'original se répartissent tout seuls ; l'Upmix passe à No mais peut être activé. Dans tout le programme, ↑ ↓ passent d'un curseur à l'autre et ← → changent sa valeur.
+• 7-12 : «Combine tracks» a son propre «When done» (rien, quitter, éteindre ou mettre en veille le PC), modifiable pendant la combinaison ; tant que la fenêtre est ouverte, celui de la fenêtre principale est désactivé. Dans les presets, clic droit sur la liste : copier le nom, coller le nom et supprimer le preset ; dans les champs de texte, aussi «Delete».
+• 6-12 soir : un fichier audio seul ajouté à part qui sort tel quel (Passthrough) porte le codec et le débit comme nom de piste («EAC3 640 kbps» ; sans perte, seulement le codec), pas «Original».
+• 6-12 soir : onglet Sortie : chaque titre passe au vert uniquement pour ses propres options. «Upmix» passait au vert après une combinaison (à cause des canaux, du format et du débit) même inutilisé.
+• 7-12 : le caisson de basses sort exactement en phase avec les autres canaux : son filtre de graves le retardait d'environ 4 ms.
+• 7-12, révision : l'«Auto» de la Plage indique aussi la valeur des avant ; le «À la fin» de «Combiner les pistes» se modifie pendant la combinaison ; les préréglages de «Combiner les pistes» peuvent être écrasés ; avec «Pièces jointes» décoché, la pochette existante n'est plus retirée.
+• 7-12 : dans les fenêtres de combinaison, «À la fin» est à droite, comme dans la fenêtre principale, et les boutons à gauche.
+• 7-12 : dans l'«EQ avancé par groupe», les cases de fréquence sont à côté de leur curseur.
+• 7-12 : tous les curseurs sont nettement plus larges : ils se règlent plus précisément.
+• 7-12 : dans l'« EQ avancé par groupe », chaque case Hz porte son nom à côté : Graves, Médiums et Aigus.
+• 7-12 : dans Plage dynamique et Traitement dynamique, les libellés n'ont plus de « : » derrière.
+• 7-12 : tout AudioProcesador sans « : » après les libellés (Intensité, Actions, Langue, À la fin...), comme VideoEncoder.
 • Ce qui est en cours (générer, écouter, lire, prévisualiser) passe en vert. En pause, «Resume» (dans Jmg VideoEncoder, ⏸) reste en vert.
 
 FFMPEG ET LICENCE
@@ -1197,7 +1325,7 @@ SO GEHT'S
 VOLUME
 • Master: hebt oder senkt alles. Darunter die Lautstärke jedes Kanals. Master und jeder Kanal gehen bis -30 dB herunter; eine Stufe tiefer ist «Mute» (rot): stumm. Die Lautstärke pro Kanal wird zuletzt angewendet (nach Bass Management, Double Bass und Channel separation): Was Sie einstellen, ist genau, um wie viel dieser Kanal lauter oder leiser wird.
 • «Set Master»: misst die Spur und hebt den Master bis zum Zielwert an, ohne die Spitzengrenze zu überschreiten (automatischer Übersteuerungsschutz). Die Lautstärke wird nie gesenkt: Ist die Spur schon laut, bleibt es bei 0 dB.
-• «Auto» bei «Volume per channel»: misst die Lautstärke jedes Kanals der gewählten Spuren und stellt ihre Regler so, dass alle ausgeglichen sind: Der Center bleibt unverändert, Front und Surrounds kommen auf seinen Pegel (lauter oder leiser, höchstens 6 dB); der Subwoofer bleibt immer etwas unter allen anderen (etwa 2 dB unter dem leisesten; -6 bis +3 dB). Danach können Sie sie von Hand nachstellen.
+• «Auto» bei «Volume per channel»: misst die Lautstärke jedes Kanals der gewählten Spuren und stellt ihre Regler so, dass alle ausgeglichen sind: Der Center bleibt unverändert, Front und Surrounds kommen auf seinen Pegel (lauter oder leiser, höchstens 4 dB); der Subwoofer bleibt immer etwas unter allen anderen (etwa 2 dB unter dem leisesten; -4 bis +2 dB). Danach können Sie sie von Hand nachstellen.
 • «Auto» des erweiterten EQ: misst Bässe, Mitten und Höhen von Front, Surround und Center und gleicht sie einander an (höchstens ±3 dB). Das Ergebnis steht im erweiterten EQ pro Gruppe, wo Sie es nachstellen können. Der Subwoofer bleibt unverändert.
 • Normalisierung: Loudnorm misst die Lautheit und stellt sie exakt auf den Zielwert ein, ohne zu komprimieren (ein Limiter schützt die Spitzen). «Normalize» misst sofort, die Anpassung wird beim Verarbeiten in einem einzigen Durchgang angewendet; ohne vorherige Messung wird beim Verarbeiten gemessen. DynAudNorm gleicht leise und laute Stellen an. SpeechNorm gleicht die Dialoge an (wirkt nur auf den Center-Kanal, wo die Stimme liegt).
 • Synchronisierung: Framerate-Umrechnung (mit oder ohne Tonhöhenänderung) und Anfangsverzögerung (-6000 bis +6000 ms).
@@ -1234,10 +1362,10 @@ VISUALIZATION
 • Die Wiedergabe ist lauter als die Datei, um mit anderen Playern gleichzuziehen: Das dient nur dem Anhören, das Ergebnis ändert sich nicht. Berücksichtigen Sie diesen Unterschied beim Vergleich mit dem bearbeiteten Film.
 
 OUTPUT
-• Kanäle: standardmäßig dieselben wie die Quelle. 5.1, 4.1, 4.0, 3.1, 2.1, 2.0 (Dolby- oder Simple-Stereo) oder 1.0 (Mono). Überzählige Kanäle werden zu den verbleibenden addiert.
-• 7.1-Quellen werden als 5.1 ausgegeben: Die seitlichen Kanäle werden zu den hinteren addiert.
+• Kanäle: standardmäßig dieselben wie die Quelle. 7.1, 7.0, 6.1, 6.0 (bei einer 7.1-Spur), 5.1, 5.0, 4.1, 4.0, 3.1, 2.1, 2.0 (Dolby- oder Simple-Stereo) oder 1.0 (Mono). Überzählige Kanäle werden zu den verbleibenden addiert.
+• 7.1-Quellen kommen als 7.1 heraus, wenn Sie in «Output channels» 7.1, 7.0, 6.1 oder 6.0 wählen (7.1 mit FLAC, AAC, Opus oder WAV; 7.0 mit FLAC, AAC oder WAV; 6.1 mit FLAC, Opus oder WAV; 6.0 nur mit WAV; eine 7.1-Spur kommt standardmäßig als 7.1 in FLAC heraus); bei 5.1 oder weniger werden die seitlichen Kanäle zu den hinteren addiert.
 • Stereoquelle: 2.0 bleibt Stereo; 5.1 erzeugt ein Upmix (mit «Remove voice» für vorne und hinten). Mit Upmix werden nur Channel separation, die Lautstärken und die Equalizer verwendet; der Rest (Presence, Normalisierungen, Dynamic range, Dynamic processing, Bass Management, Double Bass, Smoothing und Audio cleanup) ist deaktiviert.
-• Formate: AC3, EAC3, DTS, AAC, FLAC, WAV, WAV Split (ein WAV pro Kanal), RF64, W64 (Sound Forge), TrueHD und Passthrough (Kopie ohne Umwandlung). MP3 bei 2.0 und 1.0. «Aften Dolby Digital» (Standard) erzeugt das AC3 mit Aften, das bei Filmen mit großer Dynamik die bessere Dynamik liefert; «AC3» mit FFmpeg. Seine Einstellungen über «⚙ Aften...» wie bei den anderen Formaten (standardmäßig Blockumschaltung und feste volle Bandbreite): CBR oder VBR, Bandbreite, Genauigkeit, Filter, Dynamik (DRC und Dialogpegel) und die Bitstream-Informationen für den Verstärker (Dolby Surround EX, Dolby Headphone, A/D-Wandler Standard oder HDCD, bevorzugter Downmix und seine Pegel). Nicht jedes Gerät liest ein VBR-AC3. In Combine erlaubt die 7.1-Ausgabe AAC, FLAC, WAV, W64 und RF64; AC3, E-AC3, DTS und TrueHD gehen höchstens bis 5.1. Die normale Verarbeitung gibt höchstens 5.1 aus.
+• Formate: AC3, EAC3, DTS, AAC, Opus, FLAC, WAV, WAV Split (ein WAV pro Kanal), RF64, W64 (Sound Forge), TrueHD und Passthrough (Kopie ohne Umwandlung). MP3 bei 2.0 und 1.0. «Aften Dolby Digital» (Standard) erzeugt das AC3 mit Aften, das bei Filmen mit großer Dynamik die bessere Dynamik liefert; «AC3» mit FFmpeg. Seine Einstellungen über «⚙ Aften...» wie bei den anderen Formaten (standardmäßig Blockumschaltung und feste volle Bandbreite): CBR oder VBR, Bandbreite, Genauigkeit, Filter, Dynamik (DRC und Dialogpegel) und die Bitstream-Informationen für den Verstärker (Dolby Surround EX, Dolby Headphone, A/D-Wandler Standard oder HDCD, bevorzugter Downmix und seine Pegel). Nicht jedes Gerät liest ein VBR-AC3. In Combine erlaubt die 7.1-Ausgabe AAC, Opus, FLAC, WAV, W64 und RF64; AC3, E-AC3, DTS und TrueHD gehen höchstens bis 5.1. Die normale Verarbeitung gibt höchstens 5.1 aus.
 • «🎬 VideoEncoder» (oben, hinter «Create ISO»): übergibt die gewählten Dateien der Liste (oder alle) an Jmg VideoEncoder. Ist es geöffnet, kommen sie in seine Liste; sonst wird es mit ihnen geöffnet. Wird es nicht gefunden, werden Sie einmal gebeten, es zu suchen. Danach schließt sich dieses Programm (beide bleiben nicht gleichzeitig geöffnet). Die Audioeinstellungen jeder Spur, die beide Programme haben (Lautstärken, Presence, EQ, Kanaltrennung, Dynamikumfang, Synchronität und Format), werden mit übergeben. Ohne Dateien wechselt er einfach zum anderen Programm.
 • «MKV with video»: kopiert Video, Untertitel, Kapitel und Cover und fügt die bearbeiteten Spuren hinzu. «Audio only»: eine Datei pro Spur. Darunter «File name»: der Name dessen, was aus jeder Datei entsteht (↺ zurück zum automatischen Namen), und wo es gespeichert wird. Die bearbeitete Spur mit Effekten kommt zuerst und als Standard; ändern Sie nur das Format oder die Bitrate, wird sie an ihrem Platz neu kodiert, wo das Original war (wie in Jmg VideoEncoder). Die Spur, bei der sich nur Format oder Bitrate ändern, behält ihren eigenen Titel und kommt ohne das Original («💾 Original behalten» lässt es dahinter); die Spur mit Effekten heißt standardmäßig «Jmg procesada» und behält das Original dahinter.
 • «⚙ Order...» (neben «Subtitles», mit «MKV with video»): die Untertitel der gewählten Datei; ⬆/⬇ ändern ihre Reihenfolge im MKV, Doppelklick nimmt sie auf oder nicht, und Sie markieren, welcher «Default» ist (höchstens einer) und welche «Forced» sind. «As in the original» lässt sie, wie sie waren.
@@ -1252,17 +1380,16 @@ COMBINE (SYNCHRONFASSUNGEN UND SYNC)
 • Aus einer Stereospur (zum Beispiel einer 2.0-Synchronfassung) bietet Source auch «C (extracted voice)», «L without voice» und «R without voice»: dasselbe wie die Frontkanäle des Upmix (mit seinem «Center presence» und «Remove voice F/R»), ohne den Upmix vorher auszuführen.
 • «🎯 Calculate delays»: vergleicht Musik und Effekte der Spuren (ohne den Center, der sich mit der Sprache ändert) und setzt die Verzögerung jeder Spur auf die Millisekunde genau.
 • «🔍 Check sync»: misst mit den eingestellten Verzögerungen alle paar Minuten den Versatz über den ganzen Film und zeigt ihn Minute für Minute (✓ bis ±4 ms). Zeigt an, ob synchron, immer gleich versetzt, langsam abdriftend (andere Geschwindigkeit), mit einem Sprung oder abschnittsweise versetzt.
-• «✂ Fix by parts»: für abschnittsweise montierte Synchronfassungen, die in manchen Szenen passen und in anderen versetzt sind. Misst alle 5 s, findet jede Szene mit ihrer Verzögerung (driftet sie, wird das mit einer winzigen Geschwindigkeitsänderung ohne hörbare Tonhöhenänderung korrigiert) und schneidet an den leisesten Stellen. Wird beim Kombinieren mit dem Kästchen «Apply the fix by parts» angewendet. Wenn Sie eine Verzögerung oder Quelle ändern, neu berechnen.
+• «✂ Fix by parts»: für abschnittsweise montierte Synchronfassungen, die in manchen Szenen passen und in anderen versetzt sind. Misst alle 5 s, findet jede Szene mit ihrer Verzögerung (driftet sie, wird das mit einer winzigen Geschwindigkeitsänderung ohne hörbare Tonhöhenänderung korrigiert) und schneidet an den leisesten Stellen. Im Fenster mit den gefundenen Abschnitten übernimmt «✔ Apply» sie für das Kombinieren: «✔ Fix by parts applied» bleibt grün; zum Entfernen erneut «✂ Fix by parts» drücken. Wenn Sie eine Verzögerung oder Quelle ändern, neu berechnen.
 • Ist eine Spur 4 % kürzer als die andere, ist es meist 25 fps (PAL) gegen 23,976 und das Programm warnt: zuerst unter Volume → Synchronization umwandeln und die umgewandelte Spur kombinieren.
 • Tipp: Nehmen Sie die drei Frontkanäle aus der Synchronfassung und Subwoofer und Rear-Kanäle aus der Originalsprache. Das klingt gut und es gibt viel weniger zu korrigieren. Danach kann jeder machen, was er bevorzugt. Mit einer Stereo-Synchronfassung und einem Mehrkanal-Original schlägt Combine das beim Öffnen schon so vor: der Center mit der aus der Synchronfassung extrahierten Stimme, L und R ohne Stimme aus der Synchronfassung, Subwoofer und Rear-Kanäle aus dem Original.
-• Tipp: Nach dem Kombinieren mit dem Delay nach Abschnitten können Sie es noch weiter verfeinern: Lassen Sie die Synchronisation erneut über die kombinierte Spur laufen, ebenfalls nach Abschnitten (Volume → Synchronization, gegen die Originalspur). Das dauert länger, aber die Synchronität sitzt dann perfekt. Dasselbe gilt für «🎚 Match tone»: Ein zweiter Durchgang liefert ausgezeichnete Ergebnisse. Natürlich ist nicht jeder Film gleich.
-• «Remove the original-language echo»: zwei Dynamikregler, Front und Surround (0-10), mit derselben Kurve wie im Register Dynamics / Bass: Leise Klänge werden allmählich leiser, ohne Schnitte, laute bleiben wie sie sind. Erhöhen Sie ihn auf den Kanälen der anderen Sprache: Um 8 verschwindet das Echo ihrer Stimmen fast, aber auch leise Atmosphären werden leiser (das lässt sich mit der Lautstärke dieser Kanäle ausgleichen). Center und LFE bleiben unberührt. Laute Stimmen über Musik lassen sich nicht ganz entfernen.
-• «Center voice only»: Wenn der Center aus der Synchronfassung und die Frontkanäle aus dem Original stammen, bleiben im Center nur die Stimmen; Musik und Effekte werden entfernt (eine zuschlagende Tür wird etwa 14 dB leiser, die Stimme kaum), damit nichts doppelt klingt. Verwendet einen Stimmfilter (rnnoise) und verschiebt die Synchronität nicht.
-• «🎚 Match tone»: misst Bässe, Mitten und Höhen jedes synchronisierten Kanals und gleicht sie an denselben Kanal der Originalspur an (viele Synchronfassungen der 80er und 90er sind zu hell). Wird mit dem Kästchen «Apply the tone matching» angewendet. Hat die Referenzspur diesen Kanal nicht (zum Beispiel englische Surrounds mit den Frontkanälen einer 2.0-Synchronfassung), wird der Klangunterschied beider Spuren auf den gemeinsamen Kanälen verwendet.
-• «🎛 Auto range»: misst das Echo der Stimmen in den Kanälen, die aus einer anderen Spur kommen, im Vergleich zum Center derselben Spur, und stellt die beiden Echo-Regler ein. Das ist ein Ausgangspunkt: Danach können Sie sie korrigieren. Diese Spur muss einen eigenen Center haben.
-• Die Standardausgabe ist FLAC mit 24 Bit: ohne Qualitätsverlust und kleiner als WAV (Sie können auch 16 Bit oder WAV wählen). Am Ende bleibt das Fenster offen und die Einstellungen werden gespeichert. Wenn Sie es schließen, öffnet sich die kombinierte Spur in Visualization zum Nachbearbeiten und Anhören; «🔀 Back to Combine» führt zurück, dann kommen Quellen, Delays, Abschnitte, Klang, Dynamik und Format zurück, und Sie können etwas ändern, ohne neu zu messen.
-• «Reset»: leert das Fenster (Quellen, Delays, Klang, Abschnitte, Bereich und Kästchen) und löscht nach Rückfrage die gespeicherten Einstellungen dieser kombinierten Spur. Die kombinierte Datei bleibt unberührt.
-• «Silence voices of the original»: sucht im ganzen Film nach Stimmen, die in die vorderen und hinteren Kanäle durchdringen, und senkt sie mit langen Blenden, die vor der Stimme beginnen. Funktioniert wie «Remove the original-language echo»: Zwei Regler von 0 bis 10, vorne und hinten, bestimmen, wie stark jede Gruppe gesenkt wird (0 = nichts, 6 = -60 dB, 10 = -100 dB), und «🎛 Auto silence» misst das Echo dieser Stimmen und stellt sie ein; danach können Sie sie korrigieren. Wirkt auf Kanäle aus einer anderen Spur als der Center und nur, während die Synchronfassung spricht, damit Lieder, Musik und laute Schläge erhalten bleiben. Echos findet es mit dem Center der Originalspur, Stimmen auf nur einem Kanal mit einem Stimmfilter. Es dauert einige Minuten. ⚠ Es ist nicht unfehlbar: Eine laute Stimme über Musik kann bleiben, hören Sie also das Ergebnis an; was durchrutscht, entfernen Sie von Hand mit dem Editor in Visualization.
+• Tipp: Nach dem Kombinieren mit dem Delay nach Abschnitten können Sie es noch weiter verfeinern: Lassen Sie die Synchronisation erneut über die kombinierte Spur laufen, ebenfalls nach Abschnitten (Volume → Synchronization, gegen die Originalspur). Das dauert länger, aber die Synchronität sitzt dann perfekt. Dasselbe gilt für «🎚 Match EQ»: Ein zweiter Durchgang liefert ausgezeichnete Ergebnisse. Natürlich ist nicht jeder Film gleich.
+• «🎚 Match EQ»: misst Bässe, Mitten und Höhen jedes synchronisierten Kanals und gleicht sie an denselben Kanal der Originalspur an (viele Synchronfassungen der 80er und 90er sind zu hell). Nach der Messung zeigt ein Fenster die Werte jedes Kanals: «✔ Apply» wendet sie an, und «✔ EQ matched» bleibt grün; zum Entfernen erneut «🎚 Match EQ» drücken. Hat die Referenzspur diesen Kanal nicht (zum Beispiel englische Surrounds mit den Frontkanälen einer 2.0-Synchronfassung), wird der Klangunterschied beider Spuren auf den gemeinsamen Kanälen verwendet.
+• «Voices»: entfernt oder verstärkt mit RNNoise, einem neuronalen Netz, das die menschliche Stimme erkennt (die Datei voz.rnnn), die Stimme jedes Kanals, nach und nach. Vier Regler von -10 bis +10, 0 = ohne Wirkung: Front, Surround und Side entfernen die Stimme Richtung + (3 dB pro Schritt; bei 10 ganz) und verstärken sie Richtung - (1 dB pro Schritt, bis +10 dB); der Center umgekehrt: + verstärkt, - entfernt. Jeder hat sein «🎛 Auto», das misst und vorschlägt: synchronisierte Front, verstärken von -2 bis -4; Center von +1 bis +2; Surround und Side der Originalsprache, entfernen von +2 bis +4 (kommen sie von der Synchronfassung, nichts). Danach korrigieren Sie von Hand. Empfehlung bei einer 5.1-Spur, deren drei Frontkanäle synchronisiert sind: Front -2 bis -4, Center +1 bis +2, Surround +2 bis +4; es hängt vom Film ab, und bei 7.1 Side wie Surround. Side nur bei 7.1-Ausgabe. ⚠ Es ist ein aufwendiger Vorgang: Mit Voices dauert das Kombinieren deutlich länger, etwa doppelt so lange, denn jeder Kanal, dessen Regler nicht auf 0 steht, geht durch das neuronale Netz; die auf 0 kosten nichts. Beim Öffnen dieses Fensters wird das Upmix im Reiter Output auf No gestellt; Sie können es bei Bedarf einschalten.
+• Empfohlene Reihenfolge: 1) «🎯 Calculate delays», 2) «✂ Fix by parts», 3) «🎚 Match EQ», 4) «Voices», zuletzt und nach Gehör; danach «🔀 Combine». «Fix by parts» misst, was über dem eingestellten Delay noch übrig ist, und sucht nur etwa ±3 Sekunden darum herum: bei großen Versätzen zuerst «Calculate delays». Die Messungen hängen nicht voneinander ab, und beim Kombinieren ist die Reihenfolge immer gleich. Diese Schaltflächen und die «🎛 Auto» sind Schalter: grün = angewendet; erneut drücken entfernt es (Delays auf 0, ohne Abschnitte, ohne EQ oder Regler auf 0).
+• «💾 Save preset» und «📂 Load preset» (oben): speichern und laden alles aus diesem Fenster (Quellen, Referenz, Delays, Abschnitte, EQ, Stimmen, Format und Ausgabe) im gemeinsamen Preset-Ordner. Beim Speichern wird je nach Ausgabe automatisch «combinada 5.1» oder «combinada 7.1» an den Namen angehängt. Bei einem anderen Film werden die Quellen über Spurnummer und Kanal zugeordnet. Schließen Sie das Fenster ohne zu kombinieren, bleiben die Einstellungen bis zum Beenden des Programms erhalten: Öffnen Sie es mit denselben Spuren wieder, ist alles so, wie Sie es verlassen haben.
+• Die Standardausgabe ist FLAC mit 24 Bit: ohne Qualitätsverlust und kleiner als WAV (Sie können auch 16 Bit oder WAV wählen). Am Ende bleibt das Fenster offen und die Einstellungen werden gespeichert. Wenn Sie es schließen, öffnet sich die kombinierte Spur in Visualization zum Nachbearbeiten und Anhören; «🔀 Back to Combine» führt zurück, dann kommen Quellen, Delays, Abschnitte, EQ, Stimmen und Format zurück, und Sie können etwas ändern, ohne neu zu messen.
+• «Reset»: leert das Fenster (Quellen, Delays, EQ, Abschnitte und Stimmen) und löscht nach Rückfrage die gespeicherten Einstellungen dieser kombinierten Spur. Die kombinierte Datei bleibt unberührt.
 
 GUT ZU WISSEN
 • Dynamic range und Dynamic processing: immer nur eines davon, und Normalisierungen schalten sie ab. Presence funktioniert mit allen Effekten, außer mit Upmix. Das Programm erledigt das selbst.
@@ -1294,17 +1421,42 @@ GUT ZU WISSEN
 • «Open the destination folder when finished» (Registerkarte Output): Nach der Verarbeitung wird der Ordner geöffnet, in dem die Dateien gespeichert wurden, mit den Dateien dieses Durchgangs bereits markiert (unter Windows).
 • Wenn etwas schiefgeht: Registerkarte Edit/Log ansehen. Der Log-Text lässt sich mit der Maus markieren und kopieren (Strg+C oder Rechtsklick → Copy / Copy the whole log).
 • «When done» lässt sich während der Bearbeitung ändern: Es gilt, was am Ende eingestellt ist. Es kann den PC auch in den Energiesparmodus versetzen (mit einer Minute zum Abbrechen).
-• Die «Auto»-Tasten von Dynamic range und Dynamic processing passen nicht zusammen, auch nicht zu Audio cleanup oder den Normalisierungen: Hat die Spur schon eines davon, ist das «Auto» des anderen abgeschaltet, und bei mehreren Spuren wird es auf diese nicht angewendet (der Hinweis nennt sie). Das von Presence passt zu allem.
+• Die «Auto»-Tasten von Dynamic range und Dynamic processing passen nicht zu Audio cleanup oder den Normalisierungen (zueinander schon): Hat die Spur schon eines davon, ist das «Auto» des anderen abgeschaltet, und bei mehreren Spuren wird es auf diese nicht angewendet (der Hinweis nennt sie). Das von Presence passt zu allem. NEU: Dynamic range und Dynamic processing gehen jetzt zusammen. Bei einer 7.1-Spur bietet «Output channels» 7.1, 7.0, 6.1 und 6.0 (7.1 mit FLAC, AAC, Opus oder WAV; 7.0 mit FLAC, AAC oder WAV; 6.1 mit FLAC, Opus oder WAV; 6.0 nur mit WAV; eine 7.1-Spur kommt standardmäßig als 7.1 in FLAC heraus), und die Verarbeitung nutzt alle 8 Kanäle: die Seitenkanäle (SL, SR) haben eigene Lautstärke und eigenes Delay und gehen bei den Effekten mit den hinteren; mit AC3, E-AC3, DTS oder TrueHD kommt 5.1 heraus, und die Spurliste zeigt es («7.1 → 5.1»).
 • Beim Schließen des Programms werden seine temporären Dateien gelöscht, auch die eines unerwarteten Abbruchs: Die Wiedergabe in Visualization kann mehrere GB belegen.
 • Beim Start prüft das Programm einmal am Tag auf GitHub, ob es eine neue Version gibt; wenn ja, fragt es, ob Sie die Download-Seite öffnen möchten. Es lädt und installiert nichts von selbst, und ohne Internet passiert nichts.
-• Alle 45 Tage erscheint beim Öffnen des Programms 5 Sekunden lang ein Hinweis, dass man das Projekt unterstützen kann; er schließt sich von selbst und erscheint nicht mehr, wenn Sie auf den Unterstützen-Link klicken (dort oder unter «About»).
+• Dieses Programm kostet uns enorme Mühe. Wir aktualisieren es ständig: Wir fügen neue Funktionen hinzu und beheben Fehler, um Ihnen so viele der heute verfügbaren Audio- und Videowerkzeuge wie möglich zu bieten. Es ist wie ein kommerzielles Programm, aber kostenlos. Unser Ziel: Ihre Videos und Audios sollen so gut wie möglich werden. Wenn Sie finden, dass diese Mühe eine Belohnung verdient, zögern Sie nicht zu spenden. Vielen Dank.
 • «⏸ Pause» (neben PROCESS) hält die Verarbeitung an, ohne etwas zu verlieren, und «▶ Resume» setzt sie dort fort, wo sie war. Beim Start der Verarbeitung öffnet sich die erste Registerkarte, und sie lässt sich nicht wechseln; unten funktionieren nur «⏸ Pause», «Cancel» und «When done», und alles andere wird bis zum Ende abgedunkelt. Im Dateinamen wird jedes «:» des Titels zu « - » (Windows erlaubt es nicht).
 • Blu-ray: Die Sprache jeder Audiospur und jedes Untertitels wird aus der Wiedergabeliste der Disc gelesen (die .m2ts-Dateien enthalten sie nicht).
 • Während das Programm arbeitet (Verarbeiten, Kombinieren, Rippen, Extrahieren, ISO erstellen...), geht der PC nicht in den Energiesparmodus; der Bildschirm kann sich trotzdem ausschalten.
-• Alle Regler, auch die in Combine, lassen sich mit den Pfeiltasten bewegen: auf den Regler klicken und ← → drücken (schrittweise).
+• Alle Regler, auch die in Combine, lassen sich mit den Pfeiltasten bewegen: auf den Regler klicken und ← → drücken (schrittweise). ↑ und ↓ ändern den Wert nicht: Sie springen zum Regler darüber oder darunter.
 • «Save preset» speichert alle Einstellungen, auch die erweiterten der Spur (Aften, Codec-Optionen und manuelle Filter), und «Load preset» wendet sie alle an. «Load preset» und «Save preset» öffnen den gemeinsamen Ordner mit seinen Presets: eines auswählen (oder beim Speichern den Namen eingeben) und «OK». In jedem Textfeld (Namen, Titel, Name des Presets...) bietet die rechte Maustaste Ausschneiden, Kopieren, Einfügen und Alles auswählen.
 • Die Presets sind für Jmg AudioProcesador und Jmg VideoEncoder gemeinsam (derselbe Ordner): Jedes Programm übernimmt seinen Teil; der Ton geht von einem zum anderen, und in Jmg AudioProcesador wirken Video und Untertitel nicht.
 • Beim Übergeben von Dateien an das andere Programm kommen die hinzugefügten auch dort hinzugefügt an (mit ihren Audioeinstellungen).
+• 7.1: alle Effekte (Presence, EQ, Dynamic range, Dynamic processing, Bass Management, Double Bass, Trennung, Glättung, Lautstärke und Delay) wirken auch auf die Seitenkanäle SL/SR; bei einer 5.1-Spur sind ihre Regler ausgegraut. «Front/rear/side» bei Dynamic processing und «Surround/side» bei Dynamic range: bei 5.1 nur die hinteren, bei 7.1 hintere und seitliche. In «Combine» haben der Dynamikumfang (Echo entfernen) und «Silence voices of the original» einen eigenen Regler «Side» (nur bei 7.1-Ausgabe). Opus: auch in Stereo und Mono, mit «⚙ Options...» (variable oder konstante Bitrate; «Use: Speech» für Dialoge). Beim Übergeben von Dateien an das andere Programm werden auch die gewählten Ausgabekanäle übernommen.
+• 3-12: Der Advanced EQ hat eine Gruppe «Side» (SL und SR, nur bei 7.1-Ausgabe); in früher gespeicherten Einstellungen erhalten die Seitenkanäle wie bisher den EQ der hinteren Kanäle. «Combine tracks»: Beim Schließen wird die Visualization auf «Whole file» gestellt; die Erklärung zum Klangangleich, zur abschnittsweisen Korrektur und zum Entfernen des Echos erscheint, wenn man mit der Maus darüberfährt. Mit «Remux» wird «_jmg» angehängt, wenn der Ausgabename gleich dem des Originals ist, wie in Jmg VideoEncoder.
+• 3-12: «Combine tracks» hat kein «Center voice only» mehr: Für einen Center nur mit der Stimme wählen Sie unter Source «C (extracted voice)» der Synchronspur.
+• 3-12 (Nachmittag): Fenster werden langsamer und sanfter größer und kleiner. An Jmg VideoEncoder übergebene Dateien kommen alle hinzugefügt an, mit ihren Spuren, auch ohne «✔» hier. In «Combine tracks» hat alles seine Beschreibung beim Überfahren mit der Maus.
+• 3-12 (Abend): In «Presence / EQ» ist der EQ nach Gruppen an den Spalten darüber ausgerichtet, wie die anderen Effekte. «Visualization» wird sanft größer und kehrt sanft zurück.
+• 4-12: Die «Auto»-Knöpfe sind vorsichtiger: Sie korrigieren nur einen Teil des Gemessenen, mit niedrigeren Grenzen (lieber zu wenig als zu viel); wer mehr will, stellt es von Hand höher. Bass Management trennt standardmäßig bei 120 Hz. Die dynamische Verarbeitung hat drei Stärken: Front, Surround/Seiten und Center. «Combine tracks» baut aus einzelnen Spuren ein echtes Audio bis 7.1 und hat «⚙ Options...» für das Ausgabeformat (FLAC und die anderen). Von Hand abgesenkte Reiter bleiben, wo Sie sie lassen, bis Sie den Reiter wechseln, und das Öffnen von «Combine tracks» verschiebt sie nicht mehr. Die Wellen lassen Platz für die Beschriftung «peak … dBFS».
+• 4-12 Nachmittag: In «Combine tracks» sind «Tonangleichung» und «Korrektur nach Abschnitten» angehakt; beim Kombinieren bleibt das Fenster ruhig; nach dem Kombinieren ist «Combine» aus, bis Sie etwas ändern; «Close» schließt nur, und «✏ Edit» bringt die kombinierte Spur in die Visualisierung. In «Dynamische Verarbeitung» haben Surround- und Seitenkanäle einen eigenen Modus, standardmäßig 2. Neben «Titel» gibt es «Sprache»: auswählen oder eintippen (spa, eng, cat...), sie kommt in die Liste und ins MKV. Die mit ⬆/⬇ gesetzte Reihenfolge bleibt, das MKV folgt ihr und die Information vor der Verarbeitung zeigt sie. Wenn Sie die Leiste des Bereichs verschieben, bleibt sie dort.
+• 4-12 Abend: Die kleinen Info-Fenster schließen sich sofort mit «Close», auch wenn ein anderes Fenster darüber offen ist, etwa «Combine tracks».
+• 4-12 Abend: In «Combine tracks» setzt «🎛 Auto range» die Hälfte von früher, meist 3, was reicht, um die Stimmen zu entfernen. In «Dynamische Verarbeitung» bleibt «Surround/Seite» nicht mehr aus, wenn man von einer Stereo- zu einer 5.1-Spur wechselt. Beim Kombinieren ist auch die Liste gesperrt.
+• 4-12 Abend: Im Reiter «Visualisierung» sind «Verarbeiten» und «Zurücksetzen» inaktiv; beim Wechsel zu einem anderen Reiter sind sie wieder aktiv.
+• 5-12: Die Referenzspur der Synchronisation ist frei wählbar, auch unter den zum Entfernen markierten, standardmäßig die Originalsprache. In «Combine tracks» wählt «Reference:» die Spur, mit der die anderen für Delays, Abschnitte und Klang verglichen werden. Keine Kästchen mehr: Was «✂ Fix by parts» und «🎚 Match EQ» messen, erscheint in einem Fenster und wird nur mit «✔ Apply» verwendet; angewendet steht es grün mit «✖ Remove». «Check sync» und bei FLAC «⚙ Options...» entfallen. Im Reiter Ausgabe wird der Titel von Geändertem grün.
+• 5-12 Nachmittag: «🎚 Match tone» heißt jetzt «🎚 Match EQ», denn das tut es. Der Name der ausgegebenen Spur ist ihr Codec und ihre kbps, auch bei Spuren aus anderen Dateien, die dem MKV hinzugefügt werden, und bei Passthrough «Original». Im Fenster der Online-Cover scrollt das Mausrad jetzt die Poster.
+• 6-12: In «Combine tracks» werden «Remove the original-language echo» und «Silence voices of the original» durch «Voices» mit RNNoise ersetzt: vier Regler von -10 bis +10, Front, Center, Surround und Side, um die Stimme jedes Kanals zu entfernen oder zu verstärken, jeder mit seinem «🎛 Auto», das misst und vorschlägt. Solange dieses Fenster offen ist, ist das Upmix im Ausgabe-Tab ausgeschaltet.
+• 6-12 Nachmittag: In «Combine tracks» gibt es «💾 Save preset» und «📂 Load preset»; die Einstellungen bleiben beim Schließen ohne Kombinieren erhalten; «🎯 Calculate delays», «✂ Fix by parts», «🎚 Match EQ» und die «🎛 Auto» von Voices sind Schalter (erneut = entfernen), «✖ Remove» entfällt; die «🎛 Auto» von Voices schlagen synchronisierte Front -2 bis -4, Center +1 bis +2 sowie Surround und Side +2 bis +4 vor; bei 5.1-Synchronfassung und 7.1-Original werden die 6 Kanäle der Synchronfassung und die Side des Originals automatisch zugeordnet; das Upmix steht auf No, lässt sich aber einschalten. Im ganzen Programm wechseln ↑ ↓ von einem Regler zum anderen, ← → ändern seinen Wert.
+• 7-12: «Combine tracks» hat ein eigenes «When done» (nichts, beenden, PC herunterfahren oder in den Ruhezustand), änderbar während des Kombinierens; solange das Fenster offen ist, ist das des Hauptfensters aus. Bei Presets Rechtsklick auf die Liste: Namen kopieren, Namen einfügen und Preset löschen; in Textfeldern auch «Delete».
+• 6-12 Abend: Eine separat hinzugefügte reine Audiodatei, die unverändert ausgegeben wird (Passthrough), trägt Codec und Bitrate als Spurname («EAC3 640 kbps»; verlustfrei nur der Codec), nicht «Original».
+• 6-12 Abend: Registerkarte Ausgabe: Jede Überschrift wird nur für ihre eigenen Optionen grün. «Upmix» wurde nach dem Kombinieren grün (wegen Kanälen, Format und Bitrate), auch wenn es nicht benutzt wurde.
+• 7-12: Der Subwoofer kommt jetzt genau zeitgleich mit den anderen Kanälen: sein Bassfilter verzögerte ihn um etwa 4 ms.
+• 7-12, Prüfung: Das «Auto» des Bereichs nennt auch den Wert der Front; das «Am Ende» von «Spuren kombinieren» lässt sich während des Kombinierens ändern; Presets von «Spuren kombinieren» lassen sich überschreiben; ohne «Anhänge» wird das vorhandene Cover nicht mehr entfernt.
+• 7-12: In den Kombinieren-Fenstern steht «Am Ende» rechts, wie im Hauptfenster, und die Schaltflächen links.
+• 7-12: Im «Erweiterten EQ pro Gruppe» stehen die Frequenzfelder neben ihrem Regler.
+• 7-12: alle Schieberegler sind deutlich breiter: sie lassen sich genauer einstellen.
+• 7-12: im «Erweiterten EQ pro Gruppe» steht neben jedem Hz-Feld sein Name: Bässe, Mitten und Höhen.
+• 7-12: in Dynamikumfang und Dynamikverarbeitung haben die Beschriftungen kein «:» mehr.
+• 7-12: ganz AudioProcesador ohne «:» nach den Beschriftungen (Stärke, Aktionen, Sprache, Danach...), wie VideoEncoder.
 • Was gerade läuft (Erstellen, Anhören, Abspielen, Vorschau), wird grün. In der Pause bleibt «Resume» (in Jmg VideoEncoder ⏸) grün.
 
 FFMPEG UND LIZENZ
@@ -1329,7 +1481,7 @@ COMO USAR
 VOLUME
 • Master: sobe ou desce tudo. Por baixo, o volume de cada canal. O Master e cada canal descem até -30 dB; uma posição mais abaixo é «Mute» (a vermelho): em silêncio. O volume por canal aplica-se em último lugar (depois de Bass Management, Double Bass e Channel separation): o que define é exatamente o que esse canal sobe ou desce.
 • «Set Master»: mede a faixa e sobe o Master até ao objetivo sem ultrapassar o limite de picos (anti-clipping automático). Nunca baixa o volume: se a faixa já está alta, fica em 0 dB.
-• «Auto» de «Volume per channel»: mede o volume de cada canal das faixas selecionadas e move os seus controlos para os deixar todos equilibrados: o central não é alterado, e as frontais e os surrounds ficam ao mesmo nível (sobem ou descem, no máximo 6 dB); o subwoofer fica sempre um pouco abaixo de todos os outros (cerca de 2 dB abaixo do mais fraco; de -6 a +3 dB). Depois pode retocá-los à mão.
+• «Auto» de «Volume per channel»: mede o volume de cada canal das faixas selecionadas e move os seus controlos para os deixar todos equilibrados: o central não é alterado, e as frontais e os surrounds ficam ao mesmo nível (sobem ou descem, no máximo 4 dB); o subwoofer fica sempre um pouco abaixo de todos os outros (cerca de 2 dB abaixo do mais fraco; de -4 a +2 dB). Depois pode retocá-los à mão.
 • «Auto» do EQ avançado: mede graves, médios e agudos dos frontais, traseiros e central e aproxima-os entre si (no máximo ±3 dB). O resultado fica no EQ avançado por grupo, onde o pode retocar. O subwoofer não é alterado.
 • Normalização: o Loudnorm mede o volume e ajusta-o exatamente ao objetivo, sem comprimir (um limitador protege os picos). «Normalize» mede já e o ajuste aplica-se ao processar, numa só passagem; se não mediu antes, mede-se durante o processamento. O DynAudNorm iguala as partes baixas e fortes. O SpeechNorm iguala os diálogos (atua só no canal central, onde está a voz).
 • Sincronização: conversão de framerate (com ou sem mudança de tom) e atraso inicial (de -6000 a +6000 ms).
@@ -1366,10 +1518,10 @@ VISUALIZATION
 • A audição soa mais alta do que o ficheiro para igualar outros leitores: é só para ouvir, o resultado não muda. Tenha em conta essa diferença ao comparar com o filme processado.
 
 OUTPUT
-• Canais: por defeito, os mesmos da entrada. 5.1, 4.1, 4.0, 3.1, 2.1, 2.0 (estéreo Dolby ou Simple) ou 1.0 (mono). Os canais que sobram são somados aos que ficam.
-• Origens 7.1 saem em 5.1: os canais laterais são somados aos traseiros.
+• Canais: por defeito, os mesmos da entrada. 7.1, 7.0, 6.1, 6.0 (com uma faixa 7.1), 5.1, 5.0, 4.1, 4.0, 3.1, 2.1, 2.0 (estéreo Dolby ou Simple) ou 1.0 (mono). Os canais que sobram são somados aos que ficam.
+• Origens 7.1 saem em 7.1 se escolher 7.1, 7.0, 6.1 ou 6.0 em «Output channels» (7.1 com FLAC, AAC, Opus ou WAV; 7.0 com FLAC, AAC ou WAV; 6.1 com FLAC, Opus ou WAV; 6.0 só com WAV; uma faixa 7.1 sai por predefinição em 7.1 com FLAC); com 5.1 ou menos, os canais laterais são somados aos traseiros.
 • Origem estéreo: 2.0 fica em estéreo; 5.1 faz Upmix (com «Remove voice» da frente e de trás). Com Upmix só se usam Channel separation, os volumes e os equalizadores; o resto (Presence, normalizações, Dynamic range, Dynamic processing, Bass Management, Double Bass, Smoothing e Audio cleanup) fica desativado.
-• Formatos: AC3, EAC3, DTS, AAC, FLAC, WAV, WAV Split (um WAV por canal), RF64, W64 (Sound Forge), TrueHD e Passthrough (cópia sem conversão). MP3 em 2.0 e 1.0. «Aften Dolby Digital» (por defeito) faz o AC3 com o Aften, que dá melhor gama dinâmica nos filmes que têm muita; «AC3», com o FFmpeg. Os seus ajustes, com «⚙ Aften...» como os dos outros formatos (por defeito, comutação de blocos e largura de banda fixa completa): CBR ou VBR, largura de banda, precisão, filtros, gama dinâmica (DRC e nível de diálogo) e a informação do fluxo para o amplificador (Dolby Surround EX, Dolby Headphone, conversor A/D Standard ou HDCD, downmix preferido e os seus níveis). Nem todos os aparelhos leem um AC3 VBR. Em Combine, a saída 7.1 admite AAC, FLAC, WAV, W64 e RF64; AC3, E-AC3, DTS e TrueHD chegam no máximo a 5.1. O processamento normal sai no máximo em 5.1.
+• Formatos: AC3, EAC3, DTS, AAC, Opus, FLAC, WAV, WAV Split (um WAV por canal), RF64, W64 (Sound Forge), TrueHD e Passthrough (cópia sem conversão). MP3 em 2.0 e 1.0. «Aften Dolby Digital» (por defeito) faz o AC3 com o Aften, que dá melhor gama dinâmica nos filmes que têm muita; «AC3», com o FFmpeg. Os seus ajustes, com «⚙ Aften...» como os dos outros formatos (por defeito, comutação de blocos e largura de banda fixa completa): CBR ou VBR, largura de banda, precisão, filtros, gama dinâmica (DRC e nível de diálogo) e a informação do fluxo para o amplificador (Dolby Surround EX, Dolby Headphone, conversor A/D Standard ou HDCD, downmix preferido e os seus níveis). Nem todos os aparelhos leem um AC3 VBR. Em Combine, a saída 7.1 admite AAC, Opus, FLAC, WAV, W64 e RF64; AC3, E-AC3, DTS e TrueHD chegam no máximo a 5.1. O processamento normal sai no máximo em 5.1.
 • «🎬 VideoEncoder» (em cima, depois de «Create ISO»): passa os ficheiros selecionados da lista (ou todos) para o Jmg VideoEncoder. Se estiver aberto, vão para a lista dele; se não, abre-se com eles. Se não o encontrar, pede-lhe que o procure uma vez. Depois, este programa fecha-se (os dois não ficam abertos ao mesmo tempo). As definições de áudio de cada faixa que os dois programas têm (volumes, Presence, equalizador, separação, gama dinâmica, sincronia e formato) também passam. Sem ficheiros, apenas muda para o outro programa.
 • «MKV with video»: copia o vídeo, as legendas, os capítulos e as capas, e acrescenta as faixas processadas. «Audio only»: um ficheiro por faixa. Por baixo, «File name»: o nome do que sai de cada ficheiro (↺ volta ao automático) e onde será guardado. A faixa processada com efeitos sai em primeiro lugar e por defeito; se só mudar o formato ou o bitrate, é recomprimida no seu lugar, onde estava a original (como no Jmg VideoEncoder). A que só muda o formato ou o bitrate fica com o seu próprio título e sai sem a original («💾 Conservar original» deixa-a atrás); a que tem efeitos chama-se por defeito «Jmg procesada» e conserva a original atrás.
 • «⚙ Order...» (junto a «Subtitles», com «MKV with video»): as legendas do ficheiro selecionado; ⬆/⬇ mudam a sua ordem no MKV, duplo clique inclui-as ou não, e marca-se qual vai «Default» (uma no máximo) e quais são «Forced». «As in the original» deixa-as como vinham.
@@ -1384,17 +1536,16 @@ COMBINE (DOBRAGENS E SINCRONIZAÇÃO)
 • De uma faixa estéreo (por exemplo, uma dobragem 2.0), Source oferece também «C (extracted voice)», «L without voice» e «R without voice»: o mesmo que os canais frontais do Upmix (com o seu «Center presence» e «Remove voice F/R»), sem ter de fazer o Upmix antes.
 • «🎯 Calculate delays»: compara a música e os efeitos das faixas (sem o central, que muda com o idioma) e define o atraso de cada uma, ao milissegundo.
 • «🔍 Check sync»: com os atrasos definidos, mede a diferença de poucos em poucos minutos ao longo do filme e mostra-a minuto a minuto (✓ até ±4 ms). Diz se está sincronizado, sempre desfasado o mesmo, a derivar pouco a pouco (velocidade diferente), com um salto ou por partes.
-• «✂ Fix by parts»: para dobragens montadas por partes, que estão bem nalgumas cenas e desfasadas noutras. Mede a cada 5 s, encontra cada cena com o seu atraso (se deriva, corrige-a com uma mudança de velocidade mínima, sem mudança de tom audível) e corta nos momentos mais silenciosos. Aplica-se ao combinar com a caixa «Apply the fix by parts». Se mudar um atraso ou uma origem, volte a calcular.
+• «✂ Fix by parts»: para dobragens montadas por partes, que estão bem nalgumas cenas e desfasadas noutras. Mede a cada 5 s, encontra cada cena com o seu atraso (se deriva, corrige-a com uma mudança de velocidade mínima, sem mudança de tom audível) e corta nos momentos mais silenciosos. Na janela das partes encontradas, «✔ Apply» deixa-a pronta para combinar: «✔ Fix by parts applied» fica a verde; para a tirar, volte a premir «✂ Fix by parts». Se mudar um atraso ou uma origem, volte a calcular.
 • Se uma faixa dura 4 % menos que a outra, costuma ser 25 fps (PAL) contra 23,976 e o programa avisa: converta-a primeiro em Volume → Synchronization e combine a faixa convertida.
 • Sugestão: experimente usar os três canais frontais da dobragem e o subwoofer e os traseiros do idioma original. Fica bem e há muito menos para corrigir. Depois, cada um faz como preferir. Com uma dobragem estéreo e um original multicanal, o Combine já o propõe assim ao abrir: o central com a voz extraída da dobragem, L e R sem voz da dobragem, e o subwoofer e os traseiros do original.
-• Sugestão: depois de combinar com o atraso por partes, para o aperfeiçoar ainda mais, volte a passar a sincronização pela faixa combinada, também por partes (Volume → Synchronization, contra a faixa original). Demora mais, mas a sincronização fica perfeita. O mesmo com «🎚 Match tone»: uma segunda passagem dá resultados excelentes. Claro que nem todos os filmes são iguais.
-• «Remove the original-language echo»: dois controlos de gama dinâmica, frontais e traseiros (0-10), com a mesma curva do separador Dynamics / Bass: os sons fracos baixam pouco a pouco, sem cortes, e os fortes ficam iguais. Suba-a nos canais que vêm do outro idioma: perto de 8, o eco das suas vozes quase desaparece, mas os ambientes suaves também baixam (pode compensar com o volume desses canais). O central e o LFE não são tocados. Vozes fortes com música não se podem tirar por completo.
-• «Center voice only»: quando o central vem da dobragem e os frontais do original, deixa no central só as vozes e tira a sua música e os seus efeitos (uma porta a bater baixa cerca de 14 dB, a voz quase nada), para não soarem duas vezes. Usa um filtro de voz (rnnoise) e não mexe na sincronização.
-• «🎚 Match tone»: mede graves, médios e agudos de cada canal dobrado e iguala-os ao mesmo canal da faixa original (muitas dobragens dos anos 80 e 90 têm agudos a mais). Aplica-se com a caixa «Apply the tone matching». Se a faixa de referência não tiver esse canal (por exemplo, traseiros ingleses com os frontais de uma dobragem 2.0), usa a diferença de tom entre as duas faixas nos canais que partilham.
-• «🎛 Auto range»: mede o eco das vozes nos canais que vêm de outra faixa, comparando-os com o central dessa mesma faixa, e coloca os dois controlos de remoção do eco. É um ponto de partida: depois pode corrigi-los. Essa faixa tem de ter o seu próprio central.
-• A saída predefinida é FLAC de 24 bits: não perde qualidade e ocupa menos do que WAV (também pode escolher 16 bits ou WAV). No fim, a janela fica aberta e os ajustes ficam guardados. Quando a fecha, a faixa combinada abre-se em Visualization para a retocar e ouvir; «🔀 Back to Combine» leva-o de volta, e voltam as origens, os delays, os troços, o tom, a gama e o formato, para mudar algo sem medir outra vez.
-• «Reset»: esvazia a janela (origens, delays, tom, troços, gama e caixas) e, depois de perguntar, apaga as definições guardadas dessa faixa combinada. O ficheiro combinado não é alterado.
-• «Silence voices of the original»: procura em todo o filme as vozes que passam para os canais frontais e traseiros e baixa-as com fades longos que começam antes da voz. Funciona como «Remove the original-language echo»: dois deslizadores de 0 a 10, frontais e traseiros, definem quanto baixa cada grupo (0 = nada, 6 = -60 dB, 10 = -100 dB), e «🎛 Auto silence» mede o eco dessas vozes e coloca-os; depois pode corrigi-los. Atua nos canais que vêm de outra faixa que não a do central e só enquanto a dobragem fala, para respeitar canções, música e golpes fortes. Encontra os ecos com o central dessa faixa original, e as vozes num só canal com um filtro de voz. Demora alguns minutos. ⚠ Não é infalível: uma voz forte com música pode ficar, por isso ouça o resultado; o que escapar retira-se à mão com o editor de Visualization.
+• Sugestão: depois de combinar com o atraso por partes, para o aperfeiçoar ainda mais, volte a passar a sincronização pela faixa combinada, também por partes (Volume → Synchronization, contra a faixa original). Demora mais, mas a sincronização fica perfeita. O mesmo com «🎚 Match EQ»: uma segunda passagem dá resultados excelentes. Claro que nem todos os filmes são iguais.
+• «🎚 Match EQ»: mede graves, médios e agudos de cada canal dobrado e iguala-os ao mesmo canal da faixa original (muitas dobragens dos anos 80 e 90 têm agudos a mais). Depois de medir, uma janela mostra o que foi medido em cada canal: «✔ Apply» aplica-o, e «✔ EQ matched» fica a verde; para a tirar, volte a premir «🎚 Match EQ». Se a faixa de referência não tiver esse canal (por exemplo, traseiros ingleses com os frontais de uma dobragem 2.0), usa a diferença de tom entre as duas faixas nos canais que partilham.
+• «Voices»: com o RNNoise, uma rede neuronal que reconhece a voz humana (o ficheiro voz.rnnn), tira ou realça a voz de cada canal, pouco a pouco. Quatro controlos de -10 a +10, com 0 = sem efeito: Front, Surround e Side tiram a voz para + (3 dB por passo; em 10, toda) e realçam-na para - (1 dB por passo, até +10 dB); o Center funciona ao contrário: + realça e - tira. Cada um tem o seu «🎛 Auto», que mede e propõe: frontais dobrados, realçar de -2 a -4; Center, de +1 a +2; Surround e Side do idioma original, tirar de +2 a +4 (se vierem da dobragem, nada). Depois corrige à mão. Recomendação com uma faixa 5.1 cujos três canais frontais são os dobrados: Front -2 a -4, Center +1 a +2, Surround +2 a +4; depende do filme, e com 7.1, Side como Surround. Side só com saída 7.1. ⚠ É um processo complexo: com Voices, a combinação demora bastante mais, mais ou menos o dobro, porque cada canal com o controlo diferente de 0 passa pela rede neuronal; os que estão a 0 não gastam nada. Ao abrir esta janela, o Upmix do separador Output fica em No; se quiser, pode ativá-lo.
+• Ordem recomendada: 1) «🎯 Calculate delays», 2) «✂ Fix by parts», 3) «🎚 Match EQ», 4) «Voices», no fim e de ouvido; depois, «🔀 Combine». «Fix by parts» mede o que resta por cima do delay já posto e só procura uns ±3 segundos à volta: com desfasamentos grandes, primeiro «Calculate delays». As medições não dependem umas das outras e, ao combinar, a ordem é sempre a mesma. Estes botões e os «🎛 Auto» são interruptores: a verde, está aplicado; prima outra vez e tira-se (delays a 0, sem troços, sem EQ ou controlo a 0).
+• «💾 Save preset» e «📂 Load preset» (em cima): guardam e carregam tudo o que está nesta janela (origens, referência, delays, troços, EQ, vozes, formato e saída) na pasta comum de presets. Ao guardar, o nome leva sozinho «combinada 5.1» ou «combinada 7.1», conforme a saída. Com outro filme, as origens procuram-se pelo número de faixa e canal. Se fechar a janela sem combinar, as definições ficam lembradas até fechar o programa: ao voltar a abri-la com as mesmas faixas, estão como as deixou.
+• A saída predefinida é FLAC de 24 bits: não perde qualidade e ocupa menos do que WAV (também pode escolher 16 bits ou WAV). No fim, a janela fica aberta e os ajustes ficam guardados. Quando a fecha, a faixa combinada abre-se em Visualization para a retocar e ouvir; «🔀 Back to Combine» leva-o de volta, e voltam as origens, os delays, os troços, a EQ, as vozes e o formato, para mudar algo sem medir outra vez.
+• «Reset»: esvazia a janela (origens, delays, EQ, troços e vozes) e, depois de perguntar, apaga as definições guardadas dessa faixa combinada. O ficheiro combinado não é alterado.
 
 A TER EM CONTA
 • Dynamic range e Dynamic processing: só um de cada vez, e as normalizações desativam-nos. Presence funciona com todos os efeitos, exceto com Upmix. O programa faz isso sozinho.
@@ -1426,17 +1577,42 @@ A TER EM CONTA
 • «Open the destination folder when finished» (separador Output): no fim do processamento, abre a pasta onde ficaram os ficheiros, com os desse lote já selecionados (no Windows).
 • Se algo falhar, veja o separador Edit/Log. O texto do log pode ser selecionado com o rato e copiado (Ctrl+C ou clique direito → Copy / Copy the whole log).
 • «When done» pode ser alterado durante o processo: vale o que estiver definido quando terminar. Também pode suspender o PC (com um minuto para cancelar).
-• Os «Auto» de Dynamic range e Dynamic processing não vão juntos, nem com Audio cleanup ou as normalizações: se a faixa já tem um deles, o «Auto» do outro fica desligado e, com várias faixas, não se aplica às que o têm (o aviso diz-lhe quais). O de Presence vai com tudo.
+• Os «Auto» de Dynamic range e Dynamic processing não vão com Audio cleanup nem com as normalizações (entre si, sim): se a faixa já tem um deles, o «Auto» do outro fica desligado e, com várias faixas, não se aplica às que o têm (o aviso diz-lhe quais). O de Presence vai com tudo. NOVO: o Dynamic range e o Dynamic processing já vão juntos. Com uma faixa 7.1, «Output channels» oferece 7.1, 7.0, 6.1 e 6.0 (7.1 com FLAC, AAC, Opus ou WAV; 7.0 com FLAC, AAC ou WAV; 6.1 com FLAC, Opus ou WAV; 6.0 só com WAV; uma faixa 7.1 sai por predefinição em 7.1 com FLAC) e o processamento usa os 8 canais: os laterais (SL, SR) têm o seu volume e o seu delay e vão com os traseiros nos efeitos; com AC3, E-AC3, DTS ou TrueHD sai em 5.1 e a lista de faixas indica-o («7.1 → 5.1»).
 • Ao fechar o programa, os seus ficheiros temporários são apagados, também os deixados por um fecho inesperado: a audição de Visualization pode ocupar vários GB.
 • Ao arrancar, uma vez por dia, o programa verifica no GitHub se há uma versão nova; se houver, pergunta se quer abrir a página de transferência. Não transfere nem instala nada por si, e sem internet não acontece nada.
-• De 45 em 45 dias, ao abrir o programa, aparece durante 5 segundos uma mensagem a lembrar que se pode apoiar o projeto; fecha-se sozinha e, se clicar na ligação de apoio (aí ou em «About»), não volta a aparecer.
+• Este programa está a custar-nos um enorme esforço. Atualizamo-lo constantemente: vamos acrescentando funções novas e corrigindo erros, para lhe dar o máximo de ferramentas de áudio e vídeo disponíveis hoje em dia. É como um programa comercial, mas gratuito. O nosso compromisso é que os seus vídeos e áudios fiquem o melhor possível. Se acha que este esforço merece uma recompensa, não hesite em fazer um donativo. Muito obrigado.
 • «⏸ Pause» (ao lado de PROCESS) para o processamento sem perder nada e «▶ Resume» continua-o onde estava. Ao processar abre-se o primeiro separador e não se pode mudar de separador; em baixo só funcionam «⏸ Pause», «Cancel» e «When done», e tudo o resto fica esbatido até terminar. No nome do ficheiro, os «:» do título passam a « - » (o Windows não os aceita).
 • Blu-ray: o idioma de cada faixa de áudio e de cada legenda é lido da lista de reprodução do disco (os ficheiros .m2ts não o trazem).
 • Enquanto trabalha (processar, combinar, ripar, extrair, criar ISO...), o PC não entra em suspensão; o ecrã pode desligar-se na mesma.
-• Todos os controlos deslizantes, também os de Combine, se movem com as setas do teclado: clique no controlo e prima ← → (passo a passo).
+• Todos os controlos deslizantes, também os de Combine, se movem com as setas do teclado: clique no controlo e prima ← → (passo a passo). ↑ e ↓ não mudam o valor: passam para o controlo de cima ou de baixo.
 • «Save preset» guarda todos os ajustes, também os avançados da faixa (Aften, opções do codec e filtros manuais), e «Load preset» aplica-os todos. «Load preset» e «Save preset» abrem a pasta comum com os seus presets: escolhe-se um (ou escreve-se o nome, ao guardar) e «OK». Em qualquer caixa de texto (nomes, títulos, o nome do preset...), o botão direito do rato dá Cortar, Copiar, Colar e Selecionar tudo.
 • Os presets são comuns ao Jmg AudioProcesador e ao Jmg VideoEncoder (a mesma pasta): cada programa aplica a sua parte; o áudio passa de um para o outro e, no Jmg AudioProcesador, o vídeo e as legendas não têm efeito.
 • Ao passar ficheiros de um programa para o outro, os que estavam adicionados chegam adicionados (com os seus ajustes de áudio).
+• 7.1: todos os efeitos (Presence, EQ, Dynamic range, Dynamic processing, Bass Management, Double Bass, separação, suavização, volume e delay) atuam também nos canais laterais SL/SR; com uma faixa 5.1, os seus controlos aparecem desativados. «Front/rear/side» do Dynamic processing e «Surround/side» do Dynamic range: em 5.1, só os traseiros; em 7.1, traseiros e laterais. Em «Combine», a gama dinâmica (tirar o eco) e «Silence voices of the original» têm o seu deslizador «Side» (só com saída 7.1). Opus: também em estéreo e mono, com «⚙ Options...» (bitrate variável ou fixo; «Use: Speech» para diálogos). Ao passar ficheiros de um programa para o outro, passam também os canais de saída escolhidos.
+• 3-12: o EQ avançado tem o grupo «Side» (SL e SR, só com saída 7.1); nas definições guardadas antes, os laterais levam o EQ dos traseiros, como até agora. «Combine tracks»: ao fechar, a Visualization passa a «Whole file»; a explicação da igualação de tom, da correção por troços e de tirar o eco aparece ao passar o rato. Com «Remux», se o nome de saída for igual ao do original, acrescenta-se «_jmg», como no Jmg VideoEncoder.
+• 3-12: «Combine tracks» já não tem «Center voice only»: para um central só com a voz, escolha em Source «C (extracted voice)» da faixa dobrada.
+• 3-12 (tarde): as janelas crescem e encolhem mais devagar e com mais suavidade. Os ficheiros passados para o Jmg VideoEncoder chegam todos adicionados, com as suas faixas, mesmo sem «✔» aqui. Em «Combine tracks», tudo tem a sua descrição ao passar o rato.
+• 3-12 (noite): em «Presence / EQ», o EQ por grupos fica alinhado com as colunas de cima, como os outros efeitos. «Visualization» cresce e volta com suavidade.
+• 4-12: os botões «Auto» são mais prudentes: corrigem só uma parte do que medem, com limites mais baixos (mais vale ficar aquém do que exagerar); se quiser mais, suba à mão. O Bass Management corta por omissão a 120 Hz. O processamento dinâmico tem três intensidades: frontais, traseiros/laterais e central. «Combine tracks» monta um áudio real até 7.1 com faixas soltas, e tem «⚙ Options...» do formato de saída (FLAC e os outros). Os separadores baixados à mão ficam onde os deixa até mudar de separador, e abrir «Combine tracks» já não os mexe. As ondas deixam espaço para a etiqueta «peak … dBFS».
+• 4-12 tarde: em «Combine tracks», «igualação de tom» e «correção por trechos» vêm marcadas; enquanto combina, a janela fica parada; depois de combinar, «Combine» desliga-se até mudar algo; «Close» só fecha e «✏ Edit» leva a faixa combinada para Visualização. Em «Processamento dinâmico», traseiros e laterais têm o seu próprio modo, por omissão o 2. Ao lado de «Título» está «Idioma»: escolhe-se ou escreve-se (spa, eng, cat...) e vai para a lista e para o MKV. A ordem posta com ⬆/⬇ mantém-se, o MKV segue-a e a informação antes de processar mostra-a. Se mover a barra do painel, fica onde a deixar.
+• 4-12 noite: as janelas de informação fecham-se logo com «Close», também quando há outra janela aberta por cima, como «Combine tracks».
+• 4-12 noite: em «Combine tracks», «🎛 Auto range» põe metade do que punha, normalmente 3, que chega para tirar as vozes. Em «Processamento dinâmico», «Traseiros/laterais» já não fica desligado ao passar de uma faixa estéreo para uma 5.1. Enquanto combina, a lista também não se pode tocar.
+• 4-12 noite: no separador «Visualização», «Processar» e «Repor» ficam inativos; ao voltar a outro separador, acendem-se outra vez.
+• 5-12: a faixa de referência da Sincronização escolhe-se entre todas, também as marcadas para tirar, e por omissão é a do idioma original. Em «Combine tracks», «Reference:» escolhe a faixa com que as outras se comparam para os delays, os trechos e o tom. Já não há caixas: o que «✂ Fix by parts» e «🎚 Match EQ» medem vê-se na sua janela e só se usa ao carregar em «✔ Apply»; aplicado, aparece a verde com «✖ Remove». Saem «Check sync» e, em FLAC, «⚙ Options...». No separador Saída, o título do que mudou fica verde.
+• 5-12 tarde: «🎚 Match tone» passa a chamar-se «🎚 Match EQ», que é o que faz. O nome da faixa que sai é o seu codec e os seus kbps, também nas faixas de outros ficheiros acrescentadas ao MKV, e em Passthrough, «Original». Na janela das capas da internet, a roda do rato já desloca os pósteres.
+• 6-12: em «Combine tracks», «Remove the original-language echo» e «Silence voices of the original» são substituídos por «Voices», com RNNoise: quatro controlos de -10 a +10, Front, Center, Surround e Side, para tirar ou realçar a voz de cada canal, cada um com o seu «🎛 Auto» que mede e propõe. Enquanto essa janela estiver aberta, o Upmix do separador Saída fica desligado.
+• 6-12 tarde: em «Combine tracks», «💾 Save preset» e «📂 Load preset»; as definições ficam lembradas ao fechar sem combinar; «🎯 Calculate delays», «✂ Fix by parts», «🎚 Match EQ» e os «🎛 Auto» de Voices são interruptores (outra vez = tirar) e já não há «✖ Remove»; os «🎛 Auto» de Voices propõem Front dobrado -2 a -4, Center +1 a +2 e Surround e Side +2 a +4; com uma dobragem 5.1 e o original 7.1, os 6 canais da dobragem e os Side do original distribuem-se sozinhos; o Upmix fica em No mas pode ser ativado. Em todo o programa, ↑ ↓ passam de um controlo a outro e ← → mudam o seu valor.
+• 7-12: «Combine tracks» tem o seu próprio «When done» (nada, sair, desligar ou suspender o PC), que se pode mudar enquanto combina; com a janela aberta, o da janela principal fica desligado. Nos presets, botão direito na lista: copiar nome, colar nome e eliminar preset; nas caixas de texto, também «Delete».
+• 6-12 noite: um ficheiro só de áudio adicionado à parte que sai tal como está (Passthrough) leva o codec e o bitrate como nome da faixa («EAC3 640 kbps»; sem perdas, só o codec), não «Original».
+• 6-12 noite: separador Saída: cada título fica verde só pelas suas opções. O «Upmix» ficava verde ao combinar (por causa dos canais, do formato e do bitrate) mesmo sem ser usado.
+• 7-12: o subwoofer sai exatamente a tempo com os outros canais: o seu filtro de graves atrasava-o cerca de 4 ms.
+• 7-12, revisão: o «Auto» da Gama indica também o valor dos frontais; o «Ao terminar» de «Combinar faixas» pode mudar-se enquanto combina; os presets de «Combinar faixas» podem ser substituídos; com «Anexos» desmarcado, a capa existente já não é retirada.
+• 7-12: nas janelas de combinar, «Ao terminar» fica à direita, como na janela principal, e os botões à esquerda.
+• 7-12: no «EQ avançado por grupo», as caixas de frequência ficam junto ao seu controlo deslizante.
+• 7-12: todos os controlos deslizantes são bastante mais largos: ajustam-se com mais precisão.
+• 7-12: no «EQ avançado por grupo», cada caixa de Hz tem o seu nome ao lado: Graves, Médios e Agudos.
+• 7-12: em Gama dinâmica e Processamento dinâmico, as etiquetas já não levam «:» atrás.
+• 7-12: todo o AudioProcesador sem «:» depois das etiquetas (Intensidade, Ações, Idioma, Ao terminar...), igual ao VideoEncoder.
 • O que está em curso (gerar, ouvir, reproduzir, pré-visualizar) fica a verde. Em pausa, «Resume» (no Jmg VideoEncoder, ⏸) fica a verde.
 
 FFMPEG E LICENÇA
@@ -1461,7 +1637,7 @@ AYUDA["zh"]="""JMG AUDIOPROCESADOR 5.1 · 帮助
 VOLUME（音量）
 • Master：整体提高或降低音量。下方是每个声道的音量。 Master 和每个声道最低到 -30 dB；再往下一格是「Mute」（红色）：静音。 每声道音量最后应用（在 Bass Management、Double Bass 和 Channel separation 之后）：设置多少，该声道就正好升高或降低多少。
 • 「Set Master」：测量音轨，把 Master 提高到目标值，同时不超过峰值上限（自动防削波）。它从不降低音量：如果音轨已经很响，就保持 0 dB。
-• 「Volume per channel」的「Auto」：测量所选音轨每个声道的音量，并移动对应滑块，让所有声道彼此平衡：中置不变，前置和环绕调到与它相同的电平（升高或降低，最多 6 dB）；低音炮始终比其他所有声道稍低一点（比最小的那个低约 2 dB；-6 到 +3 dB）。之后可以手动微调。
+• 「Volume per channel」的「Auto」：测量所选音轨每个声道的音量，并移动对应滑块，让所有声道彼此平衡：中置不变，前置和环绕调到与它相同的电平（升高或降低，最多 4 dB）；低音炮始终比其他所有声道稍低一点（比最小的那个低约 2 dB；-4 到 +2 dB）。之后可以手动微调。
 • 高级均衡器的「Auto」：测量前置、环绕和中置的低音、中音和高音，并使它们彼此接近（最多 ±3 dB）。结果保存在“按组高级 EQ”中，可以继续微调。低音炮不变。
 • 响度标准化：Loudnorm 先测量响度，再精确调整到目标值，不做压缩（由限幅器保护峰值）。「Normalize」会立即测量，调整在处理时一次完成；如果事先没有测量，会在处理时测量。DynAudNorm 让弱音和强音更均衡。SpeechNorm 让对白更均衡（只作用于人声所在的中置声道）。
 • 同步：帧率转换（变调或不变调）和起始延迟（-6000 到 +6000 毫秒）。
@@ -1498,10 +1674,10 @@ VISUALIZATION（可视化）
 • 这里的试听比文件更响，以便与其他播放器一致：这只影响试听，不改变结果。与处理后的影片比较时请注意这一差异。
 
 OUTPUT（输出）
-• 声道：默认与输入相同。可选 5.1、4.1、4.0、3.1、2.1、2.0（Dolby 或 Simple 立体声）或 1.0（单声道）。多出的声道会混入保留的声道。
-• 7.1 来源会输出为 5.1：侧环绕声道会混入后环绕声道。
+• 声道：默认与输入相同。可选 7.1、7.0、6.1、6.0（7.1 音轨时）、5.1、5.0、4.1、4.0、3.1、2.1、2.0（Dolby 或 Simple 立体声）或 1.0（单声道）。多出的声道会混入保留的声道。
+• 7.1 来源：在「Output channels」中选择 7.1、7.0、6.1 或 6.0（7.1 可用 FLAC、AAC、Opus 或 WAV；7.0 可用 FLAC、AAC 或 WAV；6.1 可用 FLAC、Opus 或 WAV；6.0 仅 WAV；7.1 音轨默认以 FLAC 7.1 输出）时输出为 7.1；选择 5.1 或更少时，侧环绕声道会混入后环绕声道。
 • 立体声来源：2.0 保持立体声；5.1 进行升混（Upmix，可用「Remove voice」去除前后置中的人声）。使用 Upmix 时只能用 Channel separation、音量和均衡器；其余功能（Presence、响度标准化、Dynamic range、Dynamic processing、Bass Management、Double Bass、Smoothing 和 Audio cleanup）会被禁用。
-• 格式：AC3、EAC3、DTS、AAC、FLAC、WAV、WAV Split（每个声道一个 WAV）、RF64、W64 (Sound Forge)、TrueHD 和 Passthrough（不转换直接复制）。2.0 和 1.0 还可选 MP3。「Aften Dolby Digital」（默认）用 Aften 编码 AC3，对动态范围大的影片效果更好；「AC3」用 FFmpeg。其设置在「⚙ Aften...」中，与其他格式相同（默认启用块切换和固定全带宽）：CBR 或 VBR、带宽、精度、滤波器、动态范围（DRC 和对白电平）以及供功放使用的码流信息（Dolby Surround EX、Dolby Headphone、A/D 转换器 Standard 或 HDCD、首选下混及其电平）。并非所有设备都能读取 VBR 的 AC3。 在 Combine 中，7.1 输出支持 AAC、FLAC、WAV、W64 和 RF64；AC3、E-AC3、DTS 和 TrueHD 最多到 5.1。普通处理最多输出 5.1。
+• 格式：AC3、EAC3、DTS、AAC、Opus、FLAC、WAV、WAV Split（每个声道一个 WAV）、RF64、W64 (Sound Forge)、TrueHD 和 Passthrough（不转换直接复制）。2.0 和 1.0 还可选 MP3。「Aften Dolby Digital」（默认）用 Aften 编码 AC3，对动态范围大的影片效果更好；「AC3」用 FFmpeg。其设置在「⚙ Aften...」中，与其他格式相同（默认启用块切换和固定全带宽）：CBR 或 VBR、带宽、精度、滤波器、动态范围（DRC 和对白电平）以及供功放使用的码流信息（Dolby Surround EX、Dolby Headphone、A/D 转换器 Standard 或 HDCD、首选下混及其电平）。并非所有设备都能读取 VBR 的 AC3。 在 Combine 中，7.1 输出支持 AAC、Opus、FLAC、WAV、W64 和 RF64；AC3、E-AC3、DTS 和 TrueHD 最多到 5.1。普通处理最多输出 5.1。
 • 「🎬 VideoEncoder」（顶部「Create ISO」之后）：把列表中选中的文件（或全部）交给 Jmg VideoEncoder。如果它已打开，文件会加入它的列表；否则会用这些文件打开它。如果找不到，会请您手动查找一次。之后本程序会关闭（两个程序不会同时开着）。两个程序共有的每条音轨的音频设置（音量、Presence、均衡器、声道分离、动态范围、同步和格式）也会一起传过去。 没有文件时，只是切换到另一个程序。
 • 「MKV with video」：复制视频、字幕、章节和封面，并加入处理后的音轨。「Audio only」：每条音轨输出一个文件。下方的「File name」：每个文件输出的名称（↺ 恢复自动名称），以及保存位置。带效果的处理音轨排在最前并设为默认；如果只改格式或码率，就在原位重新编码，即原音轨所在的位置（与 Jmg VideoEncoder 相同）。只改格式或码率的音轨保留它自己的标题，并且不带原始音轨（「💾 保留原始」会把原始音轨留在后面）；带效果的音轨默认名为「Jmg procesada」，原始音轨保留在后面。
 • 「⚙ Order...」（在「Subtitles」旁边，选「MKV with video」时）：所选文件的字幕；⬆/⬇ 改变它们在 MKV 中的顺序，双击决定是否包含，并可标记哪一条为「Default」（最多一条）、哪些为「Forced」。「As in the original」保持原样。
@@ -1516,17 +1692,16 @@ COMBINE（合并音轨 · 配音与同步）
 • 对于立体声音轨（例如 2.0 配音），Source 中还会出现「C (extracted voice)」「L without voice」「R without voice」：与 Upmix 的前置声道相同（使用其「Center presence」和「Remove voice F/R」），无需先做 Upmix。
 • 「🎯 Calculate delays」：比较各音轨的音乐和音效（不含随语言变化的中置声道），自动设置每条音轨的延迟，精确到毫秒。
 • 「🔍 Check sync」：在已设置延迟的情况下，每隔几分钟测量一次整部电影的偏移，并逐分钟显示（±4 毫秒以内为 ✓）。会告诉你是否同步、始终偏移相同的量、逐渐漂移（速度不同）、有一次跳变，还是分段不同步。
-• 「✂ Fix by parts」：用于分段剪辑的配音——有些场景同步、有些场景偏移。每 5 秒测量一次，找出每个场景及其延迟（如有漂移，用极小的速度调整修正，音调变化听不出来），并在最安静的时刻切分。合并时勾选「Apply the fix by parts」即可应用。如果修改了延迟或来源，请重新计算。
+• 「✂ Fix by parts」：用于分段剪辑的配音——有些场景同步、有些场景偏移。每 5 秒测量一次，找出每个场景及其延迟（如有漂移，用极小的速度调整修正，音调变化听不出来），并在最安静的时刻切分。在找到的分段窗口中点「✔ Apply」，合并时即会应用：「✔ Fix by parts applied」以绿色显示；再点一次「✂ Fix by parts」即可撤销。如果修改了延迟或来源，请重新计算。
 • 如果一条音轨比另一条短约 4%，通常是 25 fps（PAL）对 23.976，程序会提示：请先在 Volume → Synchronization 中转换帧率，再合并转换后的音轨。
 • 建议：试试用配音的三个前置声道，再用原始语言的低音声道和环绕声道。效果不错，需要修整的地方也少得多。之后各人可按自己的喜好处理。如果有立体声配音和多声道原版，Combine 打开时就会这样建议：中置用从配音提取的人声，L 和 R 用配音的无人声版本，低音和环绕用原版。
-• 建议：用分段延迟合并之后，若想更加完美，可对合并后的音轨再做一次同步，同样分段进行（Volume → Synchronization，以原始音轨为参照）。耗时更长，但同步会非常精准。「🎚 Match tone」 也一样：第二遍的效果非常出色。当然，每部电影都不相同。
-• 「Remove the original-language echo」：前置和环绕两个动态范围滑块（0-10），曲线与 Dynamics / Bass 选项卡相同：较弱的声音逐渐降低，没有突然的切断，较强的声音保持不变。在来自另一种语言的声道上调高：约 8 时，其人声的回声几乎消失，但轻柔的环境声也会降低（可用这些声道的音量补偿）。中置和 LFE 不受影响。音乐中响亮的人声无法完全去除。
-• 「Center voice only」：当中置来自配音、前置来自原版时，中置只保留人声，去掉其中的音乐和音效（关门声降低约 14 dB，人声几乎不变），避免同一音效响两次。使用人声滤波器（rnnoise），不影响同步。
-• 「🎚 Match tone」：测量每个配音声道的低音、中音和高音，并与原版音轨同一声道对齐（许多 80、90 年代的配音高音过多）。勾选「Apply the tone matching」即可应用。如果参考音轨没有该声道（例如英语环绕声道配 2.0 配音的前置声道），则使用两条音轨共有声道之间的音色差异。
-• 「🎛 Auto range」：测量来自其他音轨的声道中的人声回声（与同一音轨的中置比较），并设置两个去回声滑块。这只是起点，之后可以修改。该音轨必须有自己的中置声道。
-• 默认输出为 24 位 FLAC：无损，且比 WAV 占用空间小（也可以选择 16 位或 WAV）。完成后窗口保持打开，设置也会保存。关闭窗口后，合并音轨会在 Visualization 中打开，以便修整和试听；「🔀 Back to Combine」可返回，来源、延迟、分段、音色、动态范围和格式都会恢复，无需重新测量即可修改。
-• 「Reset」：清空窗口（来源、延迟、音色、分段、范围和复选框），并在询问后删除该合并音轨保存的设置。合并后的文件不会被改动。
-• 「Silence voices of the original」：在整部影片中查找混入前置和后置声道的人声，并以在人声之前开始的长淡入淡出降低。用法与「Remove the original-language echo」相同：前置和后置两个 0-10 滑块分别设定各自降低多少（0 = 不降低，6 = -60 dB，10 = -100 dB），「🎛 Auto silence」会测量这些人声的回声并自动设置滑块，之后可以再修改。只作用于来自中置以外音轨的声道，而且只在配音说话时生效，以保留歌曲、音乐和强烈的撞击声。回声通过原始音轨的中置查找，只在单个声道中的人声通过人声滤波器查找。需要几分钟。⚠ 并非万无一失：音乐中的响亮人声可能保留，请试听结果；漏掉的部分可用 Visualization 中的编辑器手动去除。
+• 建议：用分段延迟合并之后，若想更加完美，可对合并后的音轨再做一次同步，同样分段进行（Volume → Synchronization，以原始音轨为参照）。耗时更长，但同步会非常精准。「🎚 Match EQ」 也一样：第二遍的效果非常出色。当然，每部电影都不相同。
+• 「🎚 Match EQ」：测量每个配音声道的低音、中音和高音，并与原版音轨同一声道对齐（许多 80、90 年代的配音高音过多）。测量后会弹出窗口，显示每个声道的测量结果：点「✔ Apply」即可应用，之后「✔ EQ matched」以绿色显示；再点一次「🎚 Match EQ」即可撤销。如果参考音轨没有该声道（例如英语环绕声道配 2.0 配音的前置声道），则使用两条音轨共有声道之间的音色差异。
+• 「Voices」：用 RNNoise（一种能识别人声的神经网络，voz.rnnn 文件）逐步去除或增强每个声道中的人声。四个滑块，范围 -10 到 +10，0 = 无效果：Front、Surround 和 Side 向 + 去除人声（每档 3 dB；10 时全部去除），向 - 增强人声（每档 1 dB，最多 +10 dB）；Center 相反：+ 增强，- 去除。每个滑块都有「🎛 Auto」，测量后给出建议：配音的前置声道，增强 -2 到 -4；Center，+1 到 +2；原语言的 Surround 和 Side，去除 +2 到 +4（如果来自配音，则不处理）。之后可手动修正。对于前三个声道是配音的 5.1 音轨，建议：Front -2 到 -4，Center +1 到 +2，Surround +2 到 +4；具体取决于影片，7.1 时 Side 与 Surround 相同。Side 仅在 7.1 输出时可用。⚠ 这是一个复杂的处理：使用 Voices 时，合并会明显变慢，大约需要两倍时间，因为每个滑块不为 0 的声道都要经过神经网络处理；为 0 的声道不耗费时间。打开此窗口时，Output 选项卡中的 Upmix 会设为 No；如有需要，可以手动开启。
+• 建议顺序：1）「🎯 Calculate delays」，2）「✂ Fix by parts」，3）「🎚 Match EQ」，4）最后凭耳朵调整「Voices」；然后「🔀 Combine」。「Fix by parts」测量的是在已设延迟之上剩下的偏差，只在其前后约 ±3 秒内查找：偏差较大时，请先「Calculate delays」。各项测量互不依赖，合并时的处理顺序始终相同。这些按钮和「🎛 Auto」都是开关：绿色 = 已应用；再按一次即取消（延迟归 0、取消分段、取消 EQ 或滑块归 0）。
+• 「💾 Save preset」和「📂 Load preset」（顶部）：在公共预设文件夹中保存和加载此窗口中的全部内容（来源、参考、延迟、分段、EQ、人声、格式和输出）。保存时会根据输出自动在名称后加上「combinada 5.1」或「combinada 7.1」。用于其他影片时，按音轨编号和声道匹配来源。如果不合并就关闭窗口，设置会保留到关闭程序为止：用相同音轨再次打开时，一切都和离开时一样。
+• 默认输出为 24 位 FLAC：无损，且比 WAV 占用空间小（也可以选择 16 位或 WAV）。完成后窗口保持打开，设置也会保存。关闭窗口后，合并音轨会在 Visualization 中打开，以便修整和试听；「🔀 Back to Combine」可返回，来源、延迟、分段、EQ、人声和格式都会恢复，无需重新测量即可修改。
+• 「Reset」：清空窗口（来源、延迟、EQ、分段和人声），并在询问后删除该合并音轨保存的设置。合并后的文件不会被改动。
 
 注意事项
 • Dynamic range 和 Dynamic processing 一次只能启用一个，启用响度标准化会关闭它们。Presence 可与所有效果同时使用（Upmix 除外）。程序会自动处理。
@@ -1558,17 +1733,42 @@ COMBINE（合并音轨 · 配音与同步）
 • 「Open the destination folder when finished」（Output 选项卡）：处理完成后打开保存文件的文件夹，并选中这一批的文件（Windows 上）。
 • 如果出现问题，请查看 Edit/Log 选项卡。日志文字可以用鼠标选中并复制（Ctrl+C 或右键 → Copy / Copy the whole log）。
 • 「When done」可在处理过程中更改：以结束时的设置为准。也可以让电脑睡眠（有一分钟可以取消）。
-• Dynamic range 和 Dynamic processing 的「Auto」不能同时使用，也不能与 Audio cleanup 或响度标准化同时使用：如果音轨已设置其中一项，另一项的「Auto」会停用；选择多条音轨时，不会应用到已设置的音轨上（提示会告诉您是哪些）。Presence 的「Auto」可与所有项同时使用。
+• Dynamic range 和 Dynamic processing 的「Auto」不能与 Audio cleanup 或响度标准化同时使用（两者之间可以同时使用）：如果音轨已设置其中一项，另一项的「Auto」会停用；选择多条音轨时，不会应用到已设置的音轨上（提示会告诉您是哪些）。Presence 的「Auto」可与所有项同时使用。新功能：Dynamic range 和 Dynamic processing 现在可以同时使用。对于 7.1 音轨，「Output channels」提供 7.1、7.0、6.1 和 6.0（7.1 可用 FLAC、AAC、Opus 或 WAV；7.0 可用 FLAC、AAC 或 WAV；6.1 可用 FLAC、Opus 或 WAV；6.0 仅 WAV；7.1 音轨默认以 FLAC 7.1 输出），处理时使用全部 8 个声道：侧环绕（SL、SR）有自己的音量和延迟，在效果中与后环绕一起处理；使用 AC3、E-AC3、DTS 或 TrueHD 时输出为 5.1，音轨列表会显示（「7.1 → 5.1」）。
 • 关闭程序时会删除其临时文件，包括意外退出留下的文件：Visualization 的试听文件可能占用数 GB。
 • 程序启动时每天一次在 GitHub 上检查是否有新版本；如果有，会询问您是否打开下载页面。它不会自行下载或安装任何东西，没有网络时也不会有任何影响。
-• 每 45 天，打开程序时会显示 5 秒钟的提示，提醒您可以支持本项目；它会自动关闭，如果点击了支持链接（在提示中或在「About」中），就不会再出现。
+• 这个程序花费了我们巨大的心血。我们一直在不断更新：添加新功能、修复错误，为您提供当今尽可能多的音频和视频工具。它就像商业软件，但完全免费。我们的承诺是让您的视频和音频达到最佳效果。如果您觉得这份努力值得回报，欢迎捐款。非常感谢。
 • 「⏸ Pause」（在 PROCESS 旁）暂停处理而不丢失任何内容，「▶ Resume」从中断处继续。开始处理时会打开第一个选项卡，且不能切换选项卡；底部只有「⏸ Pause」、「Cancel」和「When done」可用，其余内容在处理结束前都会变暗。文件名中标题里的「:」会变成「 - 」（Windows 不允许使用「:」）。
 • 蓝光：每条音轨和每个字幕的语言从光盘的播放列表中读取（.m2ts 文件本身不带语言信息）。
 • 程序工作时（处理、合并、抓取、提取、创建 ISO……），电脑不会进入睡眠；屏幕仍可以关闭。
-• 所有滑块（包括 Combine 中的）都可以用键盘方向键移动：先点击滑块，再按 ← →（每次一步）。
+• 所有滑块（包括 Combine 中的）都可以用键盘方向键移动：先点击滑块，再按 ← →（每次一步）。 ↑ 和 ↓ 不改变数值：它们会跳到上方或下方的滑块。
 • 「Save preset」保存全部设置，包括音轨的高级设置（Aften、编码器选项和手动滤镜），「Load preset」会全部应用。「Load preset」和「Save preset」会打开共用文件夹并列出其中的预设：选择一个（保存时输入名称），然后按「OK」。在任何文本框（名称、标题、预设名称……）中，按鼠标右键可剪切、复制、粘贴和全选。
 • 预设由 Jmg AudioProcesador 和 Jmg VideoEncoder 共用（同一个文件夹）：每个程序应用自己的部分；音频设置可在两者之间通用，在 Jmg AudioProcesador 中视频和字幕设置不起作用。
 • 在两个程序之间传递文件时，已添加的文件到达后也会自动添加（带着它们的音频设置）。
+• 7.1：所有效果（Presence、EQ、Dynamic range、Dynamic processing、Bass Management、Double Bass、声道分离、平滑、音量和延迟）也作用于侧置声道 SL/SR；5.1 音轨时这些控件显示为灰色。Dynamic processing 的「Front/rear/side」和 Dynamic range 的「Surround/side」：5.1 时只作用于后置，7.1 时作用于后置和侧置。在「Combine」中，动态范围（去除回声）和「Silence voices of the original」各有一个「Side」滑块（仅在 7.1 输出时可用）。Opus：也可用于立体声和单声道，带「⚙ Options...」（可变或固定码率；对白用「Use: Speech」）。在两个程序之间传递文件时，所选的输出声道也会一起传递。
+• 3-12：高级 EQ 新增「Side」组（SL 和 SR，仅在 7.1 输出时）；以前保存的设置中，侧声道沿用后置声道的 EQ，与之前相同。「Combine tracks」：关闭时，Visualization 设为「Whole file」；音色匹配、分段校正和去回声的说明在鼠标悬停时显示。使用「Remux」时，如果输出文件名与原文件相同，会加上「_jmg」，与 Jmg VideoEncoder 一样。
+• 3-12：「Combine tracks」不再有「Center voice only」：若要中置只有人声，请在 Source 中选择配音音轨的「C (extracted voice)」。
+• 3-12（下午）：窗口放大和缩小更慢、更平滑。传给 Jmg VideoEncoder 的文件都会以已添加状态到达，带着各自的音轨，即使这里没有「✔」。在「Combine tracks」中，所有控件在鼠标悬停时都有说明。
+• 3-12（晚上）：在「Presence / EQ」中，分组 EQ 与上方各列对齐，和其他效果一样。「Visualization」平滑地放大并恢复。
+• 4-12：「Auto」按钮更加稳妥：只校正测得差距的一部分，上限也更低（宁可不足，不要过头）；想要更多，可以手动调高。Bass Management 默认分频点为 120 Hz。动态处理有三个强度：前置、后置/侧置和中置。「Combine tracks」可以用单独的音轨组合出最多 7.1 的真实音频，并提供输出格式的「⚙ Options...」（FLAC 等）。手动拉低的标签页会停在原处，直到切换标签页；打开「Combine tracks」也不再移动它们。波形为「peak … dBFS」标签留出了位置。
+• 4-12 下午：「Combine tracks」中「音调匹配」和「分段校正」默认勾选；合并时窗口保持不动；合并完成后「Combine」变灰，直到你更改某项；「Close」只关闭窗口，「✏ Edit」把合并的音轨送到可视化。「动态处理」中后置和侧置声道有自己的模式，默认 2。「标题」旁边有「语言」：可选择或输入（spa、eng、cat...），会写入列表和 MKV。用 ⬆/⬇ 设定的顺序会保留，MKV 按此顺序，处理前的信息也会显示。移动面板分隔条后，它会停在你放的位置。
+• 4-12 晚上：信息小窗口点「Close」会立即关闭，即使上面还开着其他窗口（如「Combine tracks」）。
+• 4-12 晚上：「Combine tracks」中「🎛 Auto range」现在只设为以前的一半，通常是 3，足以去除人声。「动态处理」中从立体声音轨切换到 5.1 音轨时，「后置/侧置」不再保持关闭。合并时列表也无法操作。
+• 4-12 晚上：在「可视化」标签页中，「处理」和「重置」不可用；回到其他标签页后会重新可用。
+• 5-12：同步的参考音轨可从所有音轨中选择（包括标记为删除的），默认是原始语言的音轨。在「Combine tracks」中，「Reference:」选择用于比较延迟、分段和音色的音轨。不再有复选框：「✂ Fix by parts」和「🎚 Match EQ」的测量结果显示在各自窗口中，只有按「✔ Apply」才会使用；应用后以绿色显示并带「✖ Remove」。去掉了「Check sync」以及 FLAC 的「⚙ Options...」。在「输出」标签页中，已更改项目的标题变为绿色。
+• 5-12 下午：「🎚 Match tone」改名为「🎚 Match EQ」，这才是它实际做的事。输出音轨的名称为其编码格式和 kbps，从其他文件加入 MKV 的音轨也是如此；Passthrough 时为「Original」。在网络封面窗口中，鼠标滚轮现在可以滚动海报。
+• 6-12：在「Combine tracks」中，「Remove the original-language echo」和「Silence voices of the original」被「Voices」取代，使用 RNNoise：Front、Center、Surround 和 Side 四个滑块（-10 到 +10），用来去除或增强每个声道的人声，每个都有自己的「🎛 Auto」，测量后给出建议。该窗口打开期间，输出选项卡中的 Upmix 处于关闭状态。
+• 6-12 下午：「Combine tracks」新增「💾 Save preset」和「📂 Load preset」；不合并就关闭时会记住设置；「🎯 Calculate delays」「✂ Fix by parts」「🎚 Match EQ」和 Voices 的「🎛 Auto」都成了开关（再按一次 = 取消），不再有「✖ Remove」；Voices 的「🎛 Auto」建议：配音 Front -2 到 -4，Center +1 到 +2，Surround 和 Side +2 到 +4；配音 5.1 加原版 7.1 时，会自动分配配音的 6 个声道和原版的 Side；Upmix 设为 No，但可以开启。在整个程序中，↑ ↓ 在滑块之间切换，← → 改变数值。
+• 7-12：「Combine tracks」有自己的「When done」（无操作、退出、关机或睡眠），合并时可更改；窗口打开期间，主窗口的那个处于关闭状态。预设列表中右键：复制名称、粘贴名称和删除预设；文本框中也有「Delete」。
+• 6-12 晚：单独添加、原样输出（Passthrough）的纯音频文件，音轨名称为编码和码率（「EAC3 640 kbps」；无损只写编码），而不是「Original」。
+• 6-12 晚：「输出」选项卡：每个标题只因自己的选项变绿。以前合并后「Upmix」会因声道、格式和码率而变绿，即使并未使用。
+• 7-12：低音炮现在与其他声道完全同步：以前它的低音滤波器会让它延迟约 4 毫秒。
+• 7-12 检查：动态范围「Auto」也会显示前置的数值；「合并音轨」的「完成后」在合并时可以更改；「合并音轨」的预设可以覆盖；取消勾选「附件」时不再去掉原有封面。
+• 7-12：合并窗口中，「完成后」在右侧（与主窗口一致），按钮在左侧。
+• 7-12：「分组高级均衡器」中，频率框紧挨着各自的滑块。
+• 7-12：所有滑块都宽了很多，调节更精确。
+• 7-12：在「按组高级均衡」中，每个 Hz 框旁边都标有名称：低音、中音和高音。
+• 7-12：在动态范围和动态处理中，标签后面不再带「:」。
+• 7-12：整个 AudioProcesador 的标签后面都不再带「:」（强度、操作、语言、完成后...），与 VideoEncoder 一致。
 • 正在进行的操作（生成、试听、播放、预览）会显示为绿色。 暂停时，「Resume」（在 Jmg VideoEncoder 中为 ⏸）保持绿色。
 
 FFMPEG 与许可证
@@ -1593,7 +1793,7 @@ AYUDA["ja"]="""JMG AUDIOPROCESADOR 5.1 · ヘルプ
 VOLUME（音量）
 • Master：全体の音量を上げ下げします。その下は各チャンネルの音量です。 Master と各チャンネルは -30 dB まで下げられます。さらに1つ下が「Mute」（赤）で、無音になります。 チャンネルごとの音量は最後に適用されます（Bass Management、Double Bass、Channel separation の後）。設定した値がそのままそのチャンネルの上げ下げになります。
 • 「Set Master」：トラックを測定し、ピークの上限を超えない範囲で Master を目標値まで上げます（自動クリッピング防止）。音量を下げることはありません。すでに大きい場合は 0 dB のままです。
-• 「Volume per channel」の「Auto」：選択したトラックの各チャンネルの音量を測定し、すべてのチャンネルが釣り合うようにスライダーを動かします。センターは変更せず、フロントとサラウンドはセンターと同じレベルにします（上げ下げは最大 6 dB）。サブウーファーは常にほかのすべてより少し下（いちばん小さいものより約 2 dB 下、-6～+3 dB）になります。あとから手で調整できます。
+• 「Volume per channel」の「Auto」：選択したトラックの各チャンネルの音量を測定し、すべてのチャンネルが釣り合うようにスライダーを動かします。センターは変更せず、フロントとサラウンドはセンターと同じレベルにします（上げ下げは最大 4 dB）。サブウーファーは常にほかのすべてより少し下（いちばん小さいものより約 2 dB 下、-4～+2 dB）になります。あとから手で調整できます。
 • 詳細 EQ の「Auto」：フロント、サラウンド、センターの低音、中音、高音を測定し、互いに近づけます（最大 ±3 dB）。結果はグループ別の詳細 EQ に入り、そこで調整できます。サブウーファーは変更しません。
 • ノーマライズ：Loudnorm は音量を測定し、圧縮せずに目標値ぴったりに合わせます（ピークはリミッターが保護）。「Normalize」ですぐに測定し、調整は処理時に 1 回のパスで適用されます。事前に測定していない場合は処理中に測定します。DynAudNorm は小さい部分と大きい部分の差をならします。SpeechNorm はセリフの音量をそろえます（声のあるセンターチャンネルだけに作用）。
 • 同期：フレームレート変換（ピッチ変更あり／なし）と開始ディレイ（-6000～+6000 ms）。
@@ -1630,10 +1830,10 @@ VISUALIZATION（ビジュアライズ）
 • 他のプレーヤーに合わせて、ここでの再生はファイルより大きく聞こえます。試聴のためだけで、結果は変わりません。処理済みの映画と比べるときは、この差にご注意ください。
 
 OUTPUT（出力）
-• チャンネル：初期設定は入力と同じです。5.1、4.1、4.0、3.1、2.1、2.0（Dolby または Simple のステレオ）、1.0（モノラル）。余ったチャンネルは残るチャンネルに加算されます。
-• 7.1 の音源は 5.1 で出力されます：サイドチャンネルはリアチャンネルに加算されます。
+• チャンネル：初期設定は入力と同じです。7.1、7.0、6.1、6.0（7.1 のトラックの場合）、5.1、5.0、4.1、4.0、3.1、2.1、2.0（Dolby または Simple のステレオ）、1.0（モノラル）。余ったチャンネルは残るチャンネルに加算されます。
+• 7.1 の音源は、「Output channels」で 7.1、7.0、6.1、6.0 を選ぶと（7.1 は FLAC、AAC、Opus、WAV、7.0 は FLAC、AAC、WAV、6.1 は FLAC、Opus、WAV、6.0 は WAV のみ。7.1 のトラックは既定で FLAC の 7.1 で出力）7.1 のまま出力されます。5.1 以下では、サイドチャンネルはリアチャンネルに加算されます。
 • ステレオ音源：2.0 はステレオのまま、5.1 はアップミックスします（「Remove voice」でフロントとリアの声を減らせます）。Upmix では Channel separation、音量、イコライザーだけが使えます。それ以外（Presence、ノーマライズ、Dynamic range、Dynamic processing、Bass Management、Double Bass、Smoothing、Audio cleanup）は無効になります。
-• 形式：AC3、EAC3、DTS、AAC、FLAC、WAV、WAV Split（チャンネルごとに 1 つの WAV）、RF64、W64 (Sound Forge)、TrueHD、Passthrough（変換せずにコピー）。2.0 と 1.0 では MP3 も選べます。「Aften Dolby Digital」（既定）は Aften で AC3 を作り、ダイナミックレンジの大きい映画で優れます。「AC3」は FFmpeg です。設定はほかの形式と同じく「⚙ Aften...」から（初期値はブロック切り替えと固定・全帯域）：CBR/VBR、帯域幅、精度、フィルター、ダイナミックレンジ（DRC と台詞レベル）、アンプ向けのビットストリーム情報（Dolby Surround EX、Dolby Headphone、A/D コンバーター Standard または HDCD、推奨ダウンミックスとそのレベル）。VBR の AC3 はすべての機器で再生できるわけではありません。 Combine では、7.1 出力は AAC、FLAC、WAV、W64、RF64 に対応します。AC3、E-AC3、DTS、TrueHD は最大 5.1 です。通常の処理は最大 5.1 で出力します。
+• 形式：AC3、EAC3、DTS、AAC、Opus、FLAC、WAV、WAV Split（チャンネルごとに 1 つの WAV）、RF64、W64 (Sound Forge)、TrueHD、Passthrough（変換せずにコピー）。2.0 と 1.0 では MP3 も選べます。「Aften Dolby Digital」（既定）は Aften で AC3 を作り、ダイナミックレンジの大きい映画で優れます。「AC3」は FFmpeg です。設定はほかの形式と同じく「⚙ Aften...」から（初期値はブロック切り替えと固定・全帯域）：CBR/VBR、帯域幅、精度、フィルター、ダイナミックレンジ（DRC と台詞レベル）、アンプ向けのビットストリーム情報（Dolby Surround EX、Dolby Headphone、A/D コンバーター Standard または HDCD、推奨ダウンミックスとそのレベル）。VBR の AC3 はすべての機器で再生できるわけではありません。 Combine では、7.1 出力は AAC、Opus、FLAC、WAV、W64、RF64 に対応します。AC3、E-AC3、DTS、TrueHD は最大 5.1 です。通常の処理は最大 5.1 で出力します。
 • 「🎬 VideoEncoder」（上部、「Create ISO」の後ろ）：リストで選んだファイル（またはすべて）を Jmg VideoEncoder に渡します。開いていればそのリストに入り、開いていなければそのファイルで起動します。見つからない場合は一度だけ場所を尋ねます。その後、このプログラムは閉じます（両方が同時に開いたままにはなりません）。両方のプログラムに共通する各トラックの音声設定（音量、Presence、イコライザー、チャンネル分離、ダイナミックレンジ、同期、形式）も一緒に渡されます。 ファイルがないときは、もう一方のプログラムに切り替えるだけです。
 • 「MKV with video」：映像・字幕・チャプター・カバー画像をコピーし、処理済みトラックを追加します。「Audio only」：トラックごとに 1 ファイル。その下の「File name」：各ファイルから出力されるものの名前（↺ で自動の名前に戻ります）と保存先。エフェクトをかけた処理済みトラックは先頭に置かれ、既定になります。形式やビットレートだけを変えた場合は、元のトラックがあった位置でそのまま再エンコードされます（Jmg VideoEncoder と同じ）。形式やビットレートだけを変えるトラックは自分のタイトルのまま、元のトラックなしで出力されます（「💾 元を残す」で元を後ろに残せます）。エフェクトのあるトラックの既定名は「Jmg procesada」で、元のトラックは後ろに残ります。
 • 「⚙ Order...」（「Subtitles」の横、「MKV with video」のとき）：選択したファイルの字幕。⬆/⬇ で MKV 内の順番を変え、ダブルクリックで含めるかどうかを切り替え、どれを「Default」（最大1つ）にし、どれを「Forced」にするかを指定します。「As in the original」で元のままに戻ります。
@@ -1648,17 +1848,16 @@ COMBINE（トラック結合 · 吹き替えと同期）
 • ステレオトラック（例えば 2.0 の吹き替え）では、Source に「C (extracted voice)」「L without voice」「R without voice」も表示されます：Upmix のフロントチャンネルと同じもの（その「Center presence」と「Remove voice F/R」を使用）で、先に Upmix をする必要はありません。
 • 「🎯 Calculate delays」：各トラックの音楽と効果音（言語で変わるセンターは除く）を比較し、それぞれのディレイをミリ秒単位で自動設定します。
 • 「🔍 Check sync」：設定したディレイで、映画全体を数分ごとに測定し、ずれを 1 分ごとに表示します（±4 ms 以内は ✓）。同期しているか、常に同じだけずれているか、少しずつずれていくか（速度の違い）、ジャンプがあるか、区間ごとにずれているかを教えます。
-• 「✂ Fix by parts」：区間ごとに編集された吹き替え（シーンによって合っていたりずれていたりするもの）用です。5 秒ごとに測定し、各シーンとそのディレイを見つけ（ずれていく場合は、音程の変化が分からないほどごくわずかな速度変更で補正）、最も静かな瞬間で区切ります。結合時に「Apply the fix by parts」にチェックすると適用されます。ディレイやソースを変えたら、もう一度計算してください。
+• 「✂ Fix by parts」：区間ごとに編集された吹き替え（シーンによって合っていたりずれていたりするもの）用です。5 秒ごとに測定し、各シーンとそのディレイを見つけ（ずれていく場合は、音程の変化が分からないほどごくわずかな速度変更で補正）、最も静かな瞬間で区切ります。見つかった区間のウィンドウで「✔ Apply」を押すと結合時に適用され、「✔ Fix by parts applied」が緑で表示されます。もう一度「✂ Fix by parts」を押すと取り消せます。ディレイやソースを変えたら、もう一度計算してください。
 • 一方のトラックがもう一方より約 4% 短い場合、多くは 25 fps（PAL）と 23.976 の違いで、プログラムが警告します：先に Volume → Synchronization でフレームレートを変換し、変換後のトラックを結合してください。
 • ヒント：3 つのフロントチャンネルを吹き替えから、サブウーファーとリアを元の言語から取ってみてください。仕上がりは悪くなく、直す箇所もずっと少なくなります。あとはお好みで。ステレオの吹き替えとマルチチャンネルの原版がある場合、Combine は開いた時点でそのように提案します。センターは吹き替えから抽出した声、L と R は吹き替えの声なし、サブウーファーとリアは原版です。
-• ヒント：区間ごとのディレイで結合したあと、さらに仕上げたい場合は、結合したトラックにもう一度、同じく区間ごとに同期をかけてください（Volume → Synchronization、元のトラックに対して）。時間はかかりますが、同期はぴったり合います。「🎚 Match tone」 も同じで、2 回目をかけると素晴らしい結果になります。もちろん、映画はそれぞれ違います。
-• 「Remove the original-language echo」：フロントとサラウンドの 2 つのダイナミックレンジスライダー（0-10）で、Dynamics / Bass タブと同じカーブです。小さな音は途切れることなく少しずつ下がり、大きな音はそのままです。別の言語から来るチャンネルで上げてください。8 前後でその声のエコーはほとんど消えますが、静かな環境音も下がります（それらのチャンネルの音量で補えます）。センターと LFE は変わりません。音楽に重なった大きな声は完全には消せません。
-• 「Center voice only」：センターが吹き替え、フロントがオリジナルから来る場合、センターには声だけを残し、その音楽と効果音を取り除きます（ドアの閉まる音は約 14 dB 下がり、声はほとんど変わりません）。同じ効果音が二重に鳴りません。音声フィルター（rnnoise）を使い、同期は動きません。
-• 「🎚 Match tone」：吹き替えの各チャンネルの低音・中音・高音を測り、オリジナルトラックの同じチャンネルに合わせます（80〜90 年代の吹き替えは高音が強すぎることが多い）。「Apply the tone matching」にチェックすると適用されます。参照トラックにそのチャンネルがない場合（例：英語のサラウンドと 2.0 吹き替えのフロント）は、両トラックに共通するチャンネルの音色差を使います。
-• 「🎛 Auto range」：別のトラックから来たチャンネルに残る声のエコーを、同じトラックのセンターと比べて測定し、2 つのエコー除去スライダーを設定します。これは出発点であり、後から修正できます。そのトラックには専用のセンターが必要です。
-• 既定の出力は 24 ビット FLAC です。音質の劣化がなく、WAV より小さくなります（16 ビットや WAV も選べます）。終了してもウィンドウは開いたままで、設定は保存されます。閉じると結合トラックが Visualization で開き、修正と試聴ができます。「🔀 Back to Combine」で戻ると、ソース、ディレイ、区間、音色、ダイナミックレンジ、形式が戻るので、測定し直さずに変更できます。
-• 「Reset」：ウィンドウ（ソース、ディレイ、音色、区間、レンジ、チェックボックス）を空にし、確認のうえ、その結合トラックの保存済み設定を削除します。結合ファイルは変更されません。
-• 「Silence voices of the original」：映画全体からフロントとリアに漏れている声を探し、声の前から始まる長いフェードで下げます。「Remove the original-language echo」と同じ使い方です。フロントとリアの 0-10 の 2 つのスライダーで、それぞれの下げる量を設定し（0 = なし、6 = -60 dB、10 = -100 dB）、「🎛 Auto silence」はそれらの声のエコーを測定してスライダーを設定します。あとで修正できます。センターとは別のトラックから来たチャンネルに、吹き替えが話している間だけ作用し、歌、音楽、大きな衝撃音は残します。エコーは元のトラックのセンターで、1 チャンネルだけにある声は音声フィルターで見つけます。数分かかります。⚠ 完璧ではありません。音楽に重なる大きな声は残ることがあるので、結果を聴いて確認してください。残ったものは Visualization のエディターで手動で取り除けます。
+• ヒント：区間ごとのディレイで結合したあと、さらに仕上げたい場合は、結合したトラックにもう一度、同じく区間ごとに同期をかけてください（Volume → Synchronization、元のトラックに対して）。時間はかかりますが、同期はぴったり合います。「🎚 Match EQ」 も同じで、2 回目をかけると素晴らしい結果になります。もちろん、映画はそれぞれ違います。
+• 「🎚 Match EQ」：吹き替えの各チャンネルの低音・中音・高音を測り、オリジナルトラックの同じチャンネルに合わせます（80〜90 年代の吹き替えは高音が強すぎることが多い）。測定後、各チャンネルの測定結果がウィンドウに表示されます。「✔ Apply」で適用され、「✔ EQ matched」が緑で表示されます。もう一度「🎚 Match EQ」を押すと取り消せます。参照トラックにそのチャンネルがない場合（例：英語のサラウンドと 2.0 吹き替えのフロント）は、両トラックに共通するチャンネルの音色差を使います。
+• 「Voices」：RNNoise（人の声を認識するニューラルネットワーク、voz.rnnn ファイル）で、各チャンネルの声を少しずつ取り除いたり強調したりします。-10 から +10 の 4 つのスライダーで、0 = 効果なし：Front、Surround、Side は + 側で声を取り除き（1 段 3 dB、10 ですべて）、- 側で強調します（1 段 1 dB、最大 +10 dB）。Center は逆で、+ で強調、- で取り除きます。それぞれに「🎛 Auto」があり、測定して提案します：吹き替えのフロントは -2 から -4 で強調、Center は +1 から +2、原語の Surround と Side は +2 から +4 で除去（吹き替えから来ている場合は何もしません）。その後、手で調整します。前の 3 チャンネルが吹き替えの 5.1 トラックでのおすすめ：Front -2 から -4、Center +1 から +2、Surround +2 から +4。映画によって異なり、7.1 では Side も Surround と同様です。Side は 7.1 出力のときだけ使えます。⚠ 複雑な処理です：Voices を使うと結合にかなり時間がかかり、およそ 2 倍になります。スライダーが 0 でないチャンネルはすべてニューラルネットワークを通るためです。0 のチャンネルは時間がかかりません。このウィンドウを開くと、Output タブの Upmix は No になります。必要ならオンにできます。
+• おすすめの順番：1)「🎯 Calculate delays」、2)「✂ Fix by parts」、3)「🎚 Match EQ」、4) 最後に耳で「Voices」。そのあと「🔀 Combine」。「Fix by parts」は設定済みのディレイに残るずれを測り、その前後約 ±3 秒だけを探します。ずれが大きいときは先に「Calculate delays」を。各測定は互いに依存せず、結合時の処理順はいつも同じです。これらのボタンと「🎛 Auto」はスイッチです：緑 = 適用中。もう一度押すと解除されます（ディレイを 0、区間なし、EQ なし、またはスライダーを 0）。
+• 「💾 Save preset」と「📂 Load preset」（上部）：このウィンドウの内容すべて（ソース、基準、ディレイ、区間、EQ、声、形式、出力）を共通のプリセットフォルダーに保存・読み込みします。保存時、出力に応じて名前に「combinada 5.1」または「combinada 7.1」が自動で付きます。別の映画では、ソースはトラック番号とチャンネルで探します。結合せずにウィンドウを閉じても、プログラムを閉じるまで設定は記憶されます：同じトラックで開き直すと、閉じたときのままです。
+• 既定の出力は 24 ビット FLAC です。音質の劣化がなく、WAV より小さくなります（16 ビットや WAV も選べます）。終了してもウィンドウは開いたままで、設定は保存されます。閉じると結合トラックが Visualization で開き、修正と試聴ができます。「🔀 Back to Combine」で戻ると、ソース、ディレイ、区間、EQ、声、形式が戻るので、測定し直さずに変更できます。
+• 「Reset」：ウィンドウ（ソース、ディレイ、EQ、区間、声）を空にし、確認のうえ、その結合トラックの保存済み設定を削除します。結合ファイルは変更されません。
 
 ご注意
 • Dynamic range と Dynamic processing は同時に 1 つだけ使えます。ノーマライズを使うと無効になります。Presence はすべてのエフェクトと一緒に使えます（Upmix は除く）。切り替えはプログラムが自動で行います。
@@ -1690,17 +1889,42 @@ COMBINE（トラック結合 · 吹き替えと同期）
 • 「Open the destination folder when finished」（Output タブ）：処理が終わると、ファイルを保存したフォルダーを開き、今回のファイルを選択した状態にします（Windows の場合）。
 • 問題が起きたときは Edit/Log タブを確認してください。ログの文字はマウスで選択してコピーできます（Ctrl+C または右クリック → Copy / Copy the whole log）。
 • 「When done」は処理中でも変更できます。終了時の設定が適用されます。PC をスリープさせることもできます（1 分以内なら取り消せます）。
-• Dynamic range と Dynamic processing の「Auto」は同時に使えず、Audio cleanup やノーマライズとも併用できません。トラックにどちらかが設定済みなら、もう一方の「Auto」は無効になり、複数トラックでは設定済みのトラックには適用しません（どれかは通知に表示されます）。Presence の「Auto」はすべてと併用できます。
+• Dynamic range と Dynamic processing の「Auto」は Audio cleanup やノーマライズとは併用できません（この二つ同士は併用できます）。トラックにどちらかが設定済みなら、もう一方の「Auto」は無効になり、複数トラックでは設定済みのトラックには適用しません（どれかは通知に表示されます）。Presence の「Auto」はすべてと併用できます。新機能：Dynamic range と Dynamic processing を同時に使えるようになりました。7.1 のトラックでは「Output channels」に 7.1、7.0、6.1、6.0（7.1 は FLAC、AAC、Opus、WAV、7.0 は FLAC、AAC、WAV、6.1 は FLAC、Opus、WAV、6.0 は WAV のみ。7.1 のトラックは既定で FLAC の 7.1 で出力）が表示され、処理は 8 チャンネルすべてで行います。サイド（SL、SR）は独自の音量とディレイを持ち、エフェクトではリアと一緒に扱われます。AC3、E-AC3、DTS、TrueHD では 5.1 で出力され、トラック一覧に表示されます（「7.1 → 5.1」）。
 • プログラムを閉じると、予期しない終了で残ったものも含めて一時ファイルが削除されます。Visualization の再生用ファイルは数 GB になることがあります。
 • 起動時に 1 日 1 回、GitHub で新しいバージョンがあるか確認します。あれば、ダウンロードページを開くか尋ねます。自動でダウンロードやインストールはせず、インターネットがなくても問題ありません。
-• 45 日ごとに、プログラムを開くとプロジェクトを支援できることを知らせるメッセージが 5 秒間表示されます。自動で閉じ、支援リンク（そこか「About」内）をクリックすると二度と表示されません。
+• このプログラムには多大な労力を注いでいます。新しい機能の追加や不具合の修正のために常に更新し、現在利用できる限りの音声・映像ツールをお届けしています。市販のソフトのようでありながら無料です。私たちの約束は、あなたの映像と音声をできる限り良く仕上げることです。この努力に報いる価値があると思われたら、ぜひ寄付をお願いします。ありがとうございます。
 • 「⏸ Pause」（PROCESS の隣）は何も失わずに処理を一時停止し、「▶ Resume」で中断したところから続けます。処理を始めると最初のタブが開き、タブは切り替えられません。下部で使えるのは「⏸ Pause」「Cancel」「When done」だけで、それ以外は処理が終わるまで薄く表示されます。ファイル名では、タイトルの「:」は「 - 」になります（Windows では使えないため）。
 • Blu-ray：各音声トラックと字幕の言語はディスクのプレイリストから読み取ります（.m2ts ファイルには含まれていません）。
 • 作業中（処理、結合、リッピング、抽出、ISO 作成など）は PC がスリープしません。画面はオフになることがあります。
-• すべてのスライダー（Combine の中のものも）はキーボードの矢印キーで動かせます：スライダーをクリックしてから ← → を押します（1 ステップずつ）。
+• すべてのスライダー（Combine の中のものも）はキーボードの矢印キーで動かせます：スライダーをクリックしてから ← → を押します（1 ステップずつ）。 ↑ と ↓ は値を変えず、上または下のスライダーに移動します。
 • 「Save preset」はトラックの詳細設定（Aften、コーデックのオプション、手動フィルター）も含めてすべての設定を保存し、「Load preset」はそれらをすべて適用します。「Load preset」と「Save preset」は共通フォルダーとそのプリセットを開きます。1 つ選び（保存するときは名前を入力し）、「OK」を押します。どのテキストボックス（名前、タイトル、プリセット名など）でも、右クリックで切り取り・コピー・貼り付け・すべて選択ができます。
 • プリセットは Jmg AudioProcesador と Jmg VideoEncoder で共通です（同じフォルダー）。各プログラムは自分の部分を適用し、オーディオは両方で使えます。Jmg AudioProcesador ではビデオと字幕の設定は影響しません。
 • ファイルをもう一方のプログラムに渡すと、追加済みのものは追加された状態で届きます（オーディオ設定も一緒に）。
+• 7.1：すべてのエフェクト（Presence、EQ、Dynamic range、Dynamic processing、Bass Management、Double Bass、セパレーション、スムージング、音量、ディレイ）はサイドチャンネル SL/SR にも効きます。5.1 のトラックではそのコントロールはグレー表示です。Dynamic processing の「Front/rear/side」と Dynamic range の「Surround/side」：5.1 ではリアのみ、7.1 ではリアとサイドに効きます。「Combine」では、ダイナミックレンジ（エコー除去）と「Silence voices of the original」に「Side」スライダーがあります（7.1 出力のときのみ）。Opus：ステレオとモノラルでも使え、「⚙ Options...」があります（可変または固定ビットレート。会話には「Use: Speech」）。ファイルをもう一方のプログラムに渡すと、選んだ出力チャンネルも一緒に渡ります。
+• 3-12：アドバンスト EQ に「Side」グループ（SL と SR、7.1 出力時のみ）を追加。以前に保存した設定では、これまでどおりサイドにリアの EQ が使われます。「Combine tracks」：閉じると Visualization が「Whole file」になります。音色合わせ、区間補正、エコー除去の説明はマウスを重ねると表示されます。「Remux」で出力名が元のファイルと同じ場合は、Jmg VideoEncoder と同じく「_jmg」が付きます。
+• 3-12：「Combine tracks」から「Center voice only」をなくしました。声だけのセンターにするには、Source で吹き替えトラックの「C (extracted voice)」を選びます。
+• 3-12（午後）：ウィンドウの拡大・縮小がよりゆっくり滑らかになりました。Jmg VideoEncoder に渡したファイルは、ここで「✔」がなくても、トラック付きで追加済みとして届きます。「Combine tracks」では、すべての項目にマウスを重ねると説明が出ます。
+• 3-12（夜）：「Presence / EQ」で、グループ別 EQ が他のエフェクトと同じく上の列に揃いました。「Visualization」は滑らかに広がり、元に戻ります。
+• 4-12：「Auto」ボタンはより控えめになりました。測定した差の一部だけを補正し、上限も低くしています（やり過ぎるより控えめに）。もっと欲しい場合は手動で上げてください。Bass Management の既定のクロスオーバーは 120 Hz です。ダイナミック処理はフロント、リア/サイド、センターの 3 つの強さを持ちます。「Combine tracks」は個別のトラックから最大 7.1 の本物の音声を組み立て、出力形式の「⚙ Options...」（FLAC など）もあります。手で下げたタブはタブを切り替えるまでその位置にとどまり、「Combine tracks」を開いても動きません。波形は「peak … dBFS」ラベルの場所を空けます。
+• 4-12 午後：「Combine tracks」では「トーン合わせ」と「区間ごとの補正」が最初からオン。結合中はウィンドウが止まり、結合後は何かを変えるまで「Combine」が無効になります。「Close」は閉じるだけで、「✏ Edit」は結合したトラックをビジュアライゼーションへ送ります。「ダイナミック処理」ではリアとサイドに専用のモードがあり、既定は 2。「タイトル」の横に「言語」があり、選ぶか入力（spa、eng、cat...）するとリストと MKV に入ります。⬆/⬇ で決めた順序は保たれ、MKV もその順になり、処理前の情報にも表示されます。パネルの区切りを動かすと、その位置にとどまります。
+• 4-12 夜：情報の小さなウィンドウは「Close」ですぐに閉じます。「Combine tracks」など別のウィンドウが開いていても同じです。
+• 4-12 夜：「Combine tracks」の「🎛 Auto range」は以前の半分、たいてい 3 になり、声を消すにはそれで十分です。「ダイナミック処理」で、ステレオのトラックから 5.1 に切り替えても「リア/サイド」がオフのままになりません。結合中はリストも操作できません。
+• 4-12 夜：「視覚化」タブでは「処理」と「リセット」は無効になり、別のタブに戻ると再び有効になります。
+• 5-12：同期の基準トラックは、削除予定のものも含めてすべてから選べ、既定は元の言語のトラックです。「Combine tracks」では「Reference:」で、ディレイ・区間・音色の比較に使うトラックを選びます。チェックボックスはなくなりました。「✂ Fix by parts」と「🎚 Match EQ」の測定結果はそれぞれのウィンドウに表示され、「✔ Apply」を押したときだけ使われます。適用すると緑で表示され「✖ Remove」で外せます。「Check sync」と FLAC の「⚙ Options...」は廃止。「出力」タブでは、変更した項目のタイトルが緑になります。
+• 5-12 午後：「🎚 Match tone」は実際の働きどおり「🎚 Match EQ」という名前になりました。出力トラックの名前はコーデックと kbps になり、他のファイルから MKV に加えたトラックも同様で、Passthrough では「Original」です。ネットのカバー画像ウィンドウで、マウスホイールでポスターをスクロールできるようになりました。
+• 6-12：「Combine tracks」で、「Remove the original-language echo」と「Silence voices of the original」が RNNoise を使う「Voices」に置き換わりました：Front、Center、Surround、Side の 4 つのスライダー（-10 から +10）で各チャンネルの声を取り除いたり強調したりでき、それぞれに測定して提案する「🎛 Auto」があります。このウィンドウが開いている間、出力タブの Upmix はオフになります。
+• 6-12 午後：「Combine tracks」に「💾 Save preset」と「📂 Load preset」を追加。結合せずに閉じても設定を記憶します。「🎯 Calculate delays」「✂ Fix by parts」「🎚 Match EQ」と Voices の「🎛 Auto」はスイッチになり（もう一度 = 解除）、「✖ Remove」はなくなりました。Voices の「🎛 Auto」の提案：吹き替えの Front -2〜-4、Center +1〜+2、Surround と Side +2〜+4。吹き替え 5.1 と原語 7.1 では、吹き替えの 6 チャンネルと原語の Side を自動で割り当てます。Upmix は No になりますが、オンにできます。プログラム全体で、↑ ↓ はスライダー間を移動し、← → は値を変えます。
+• 7-12：「Combine tracks」に専用の「When done」（何もしない・終了・PC をシャットダウン・スリープ）。結合中も変更可。このウィンドウが開いている間、メインウィンドウの方はオフ。プリセットの一覧で右クリック：名前をコピー・名前を貼り付け・プリセットを削除。テキスト欄には「Delete」も。
+• 6-12 夜：別に追加した音声のみのファイルをそのまま出力（Passthrough）すると、トラック名はコーデックとビットレートに（「EAC3 640 kbps」、ロスレスはコーデックのみ）。「Original」ではありません。
+• 6-12 夜：「出力」タブ：各見出しは自分のオプションでのみ緑になります。以前は結合後に「Upmix」がチャンネル・形式・ビットレートのせいで、使っていなくても緑になっていました。
+• 7-12：サブウーファーが他のチャンネルとぴったり同じタイミングに：低音フィルターで約 4 ms 遅れていました。
+• 7-12 見直し：レンジの「Auto」がフロントの値も表示；「トラックを結合」の「終了時」は結合中も変更可能；「トラックを結合」のプリセットを上書き可能；「添付ファイル」を外しても元のカバーは消えません。
+• 7-12：結合ウィンドウでは「終了時」をメインウィンドウと同じく右側に、ボタンは左側に。
+• 7-12：「グループ別アドバンスド EQ」で、周波数欄がスライダーのすぐ横に。
+• 7-12：すべてのスライダーがかなり幅広になり、より細かく調整できます。
+• 7-12：「グループ別詳細 EQ」で、各 Hz 欄の横に名前（低音・中音・高音）が付きました。
+• 7-12：ダイナミックレンジとダイナミック処理のラベルから「:」をなくしました。
+• 7-12：AudioProcesador 全体でラベルの後ろの「:」をなくしました（強さ、操作、言語、終了時...）。VideoEncoder と同じです。
 • 実行中のもの（生成、試聴、再生、プレビュー）は緑色で表示されます。 一時停止中は「Resume」（Jmg VideoEncoder では ⏸）が緑色のままです。
 
 FFMPEG とライセンス
@@ -1725,7 +1949,7 @@ AYUDA["ru"]="""JMG AUDIOPROCESADOR 5.1 · СПРАВКА
 ГРОМКОСТЬ
 • Master: поднимает или опускает всё сразу. Под ним — громкость каждого канала. Master и каждый канал опускаются до -30 дБ; ещё одна позиция ниже — «Mute» (красным): тишина. Громкость по каналам применяется последней (после Bass Management, Double Bass и Channel separation): сколько вы задали, ровно настолько канал станет громче или тише.
 • «Set Master»: измеряет дорожку и поднимает Master до цели, не превышая предел пиков (автоматическая защита от клиппинга). Громкость он никогда не снижает: если дорожка уже громкая, остаётся 0 dB.
-• «Auto» в «Volume per channel»: измеряет громкость каждого канала выбранных дорожек и ставит их ползунки так, чтобы все каналы были уравновешены: центр не трогается, фронты и тылы выводятся на его уровень (вверх или вниз, не более чем на 6 dB); сабвуфер всегда остаётся немного ниже всех остальных (примерно на 2 dB ниже самого тихого; от -6 до +3 dB). Потом их можно подправить вручную.
+• «Auto» в «Volume per channel»: измеряет громкость каждого канала выбранных дорожек и ставит их ползунки так, чтобы все каналы были уравновешены: центр не трогается, фронты и тылы выводятся на его уровень (вверх или вниз, не более чем на 4 dB); сабвуфер всегда остаётся немного ниже всех остальных (примерно на 2 dB ниже самого тихого; от -4 до +2 dB). Потом их можно подправить вручную.
 • «Auto» продвинутого эквалайзера: измеряет низкие, средние и высокие частоты фронтов, тылов и центра и сближает их (не больше ±3 dB). Результат остаётся в продвинутом эквалайзере по группам, где его можно подправить. Сабвуфер не трогается.
 • Нормализация: Loudnorm измеряет громкость и ставит её точно на цель, без компрессии (пики берёт на себя лимитер). «Normalize» измеряет сейчас, а поправка применяется при PROCESS за один проход; если заранее не измеряли, измерение делается во время обработки. DynAudNorm выравнивает тихие и громкие места. SpeechNorm выравнивает диалоги (работает только на центральном канале, где голос).
 • Синхронизация: перевод частоты кадров (со сменой тона или без) и начальная задержка (от -6000 до +6000 ms).
@@ -1762,10 +1986,10 @@ VISUALIZATION
 • Воспроизведение здесь громче, чем сам файл, чтобы совпадать с другими плеерами: это только для прослушивания, результат не меняется. Учитывайте эту разницу, сравнивая с обработанным фильмом.
 
 OUTPUT
-• Каналы: по умолчанию как у источника. 5.1, 4.1, 4.0, 3.1, 2.1, 2.0 (стерео Dolby или Simple) или 1.0 (моно). Лишние каналы подмешиваются к оставшимся.
-• Источники 7.1 выводятся как 5.1: боковые каналы подмешиваются к тыловым.
+• Каналы: по умолчанию как у источника. 7.1, 7.0, 6.1, 6.0 (для дорожки 7.1), 5.1, 5.0, 4.1, 4.0, 3.1, 2.1, 2.0 (стерео Dolby или Simple) или 1.0 (моно). Лишние каналы подмешиваются к оставшимся.
+• Источники 7.1 выводятся в 7.1, если в «Output channels» выбрать 7.1, 7.0, 6.1 или 6.0 (7.1 — FLAC, AAC, Opus или WAV; 7.0 — FLAC, AAC или WAV; 6.1 — FLAC, Opus или WAV; 6.0 — только WAV; дорожка 7.1 по умолчанию выходит в 7.1 во FLAC); при 5.1 и меньше боковые каналы подмешиваются к тыловым.
 • Стерео-источник: 2.0 остаётся стерео; 5.1 делает Upmix (с «Remove voice» спереди и сзади). При Upmix используются только Channel separation, громкости и эквалайзеры; остальное (Presence, нормализации, динамический диапазон, динамическая обработка, Bass Management, Double Bass, сглаживание и очистка) отключается.
-• Форматы: AC3, EAC3, DTS, AAC, FLAC, WAV, WAV Split (по WAV на канал), RF64, W64 (Sound Forge), TrueHD и Passthrough (копия без преобразования). MP3 для 2.0 и 1.0. «Aften Dolby Digital» (по умолчанию) делает AC3 через Aften, что даёт лучший динамический диапазон в фильмах, где его много; «AC3» — через FFmpeg. Его настройки — через «⚙ Aften...», как у других форматов (по умолчанию block switching и фиксированная полная полоса): CBR или VBR, полоса, точность, фильтры, динамический диапазон (DRC и уровень диалогов) и служебная информация для ресивера (Dolby Surround EX, Dolby Headphone, преобразователь Standard или HDCD, предпочитаемый даунмикс и его уровни). Не каждое устройство читает AC3 с VBR. В Combine вывод 7.1 поддерживает AAC, FLAC, WAV, W64 и RF64; AC3, E-AC3, DTS и TrueHD — максимум 5.1. Обычная обработка выдаёт максимум 5.1.
+• Форматы: AC3, EAC3, DTS, AAC, Opus, FLAC, WAV, WAV Split (по WAV на канал), RF64, W64 (Sound Forge), TrueHD и Passthrough (копия без преобразования). MP3 для 2.0 и 1.0. «Aften Dolby Digital» (по умолчанию) делает AC3 через Aften, что даёт лучший динамический диапазон в фильмах, где его много; «AC3» — через FFmpeg. Его настройки — через «⚙ Aften...», как у других форматов (по умолчанию block switching и фиксированная полная полоса): CBR или VBR, полоса, точность, фильтры, динамический диапазон (DRC и уровень диалогов) и служебная информация для ресивера (Dolby Surround EX, Dolby Headphone, преобразователь Standard или HDCD, предпочитаемый даунмикс и его уровни). Не каждое устройство читает AC3 с VBR. В Combine вывод 7.1 поддерживает AAC, Opus, FLAC, WAV, W64 и RF64; AC3, E-AC3, DTS и TrueHD — максимум 5.1. Обычная обработка выдаёт максимум 5.1.
 • «🎬 VideoEncoder» (вверху, после «Create ISO»): отправляет выбранные в списке файлы (или все) в Jmg VideoEncoder. Если он открыт, они попадают в его список; если нет — он открывается с ними. Если его не найти, программа один раз попросит указать, где он. После этого эта программа закрывается (обе сразу открытыми не остаются). Общие для обеих программ настройки звука каждой дорожки (громкости, Presence, эквалайзер, разделение каналов, динамический диапазон, синхронизация и формат) передаются тоже. Без файлов просто переключает на другую программу.
 • «MKV with video»: копирует видео, субтитры, главы и обложки и добавляет обработанные дорожки. «Audio only»: по файлу на дорожку. Ниже — «File name»: имя того, что получится из каждого файла (↺ возвращает автоматическое), и куда оно будет сохранено. Обработанная дорожка с эффектами идёт первой и по умолчанию; если меняете только формат или битрейт, она перекодируется на своём месте, там, где была исходная (как в Jmg VideoEncoder). Дорожка, у которой меняются только формат или битрейт, сохраняет своё название и выходит без оригинала («💾 Сохранить оригинал» оставляет его следом); дорожка с эффектами по умолчанию называется «Jmg procesada» и сохраняет оригинал следом.
 • «⚙ Order...» (рядом с «Subtitles», при «MKV with video»): субтитры выбранного файла; ⬆/⬇ меняют их порядок в MKV, двойной щелчок включает их или нет, и можно отметить, какие идут «Default» (не больше одного) и какие «Forced». «As in the original» оставляет всё как было.
@@ -1780,17 +2004,16 @@ COMBINE TRACKS (ДУБЛЯЖИ И СИНХРОНИЗАЦИЯ)
 • Для стереодорожки (например, дубляжа 2.0) в Source есть ещё «C (extracted voice)», «L without voice» и «R without voice»: то же, что фронтальные каналы Upmix (со своими «Center presence» и «Remove voice F/R»), без предварительного Upmix.
 • «🎯 Calculate delays»: сравнивает музыку и эффекты дорожек (без центра, который меняется с языком) и ставит задержку каждой с точностью до миллисекунды.
 • «🔍 Check sync»: при выставленных задержках каждые несколько минут по всему фильму измеряет расхождение и показывает его поминутно (✓ до ±4 ms). Сообщает, синхронна ли дорожка, сдвинута ли всегда на одно и то же, уплывает ли понемногу (другая скорость), со скачком или рассинхронизирована по частям.
-• «✂ Fix by parts»: для дубляжей, собранных из кусков, которые в одних сценах в порядке, а в других рассинхронизированы. Измеряет каждые 5 с, находит каждую сцену с её задержкой (если уплывает — исправляет минимальным изменением скорости, без заметной смены тона) и режет в самых тихих местах. Применяется при объединении с флажком «Apply the fix by parts». Если меняете задержку или источник, рассчитайте заново.
+• «✂ Fix by parts»: для дубляжей, собранных из кусков, которые в одних сценах в порядке, а в других рассинхронизированы. Измеряет каждые 5 с, находит каждую сцену с её задержкой (если уплывает — исправляет минимальным изменением скорости, без заметной смены тона) и режет в самых тихих местах. В окне найденных частей «✔ Apply» оставляет её для объединения: «✔ Fix by parts applied» остаётся зелёным; чтобы убрать, нажмите «✂ Fix by parts» ещё раз. Если меняете задержку или источник, рассчитайте заново.
 • Если одна дорожка на 4 % короче другой, обычно это 25 fps (PAL) против 23,976, и программа предупредит: сначала переведите её в Volume → Synchronization и объединяйте уже переведённую.
 • Совет: попробуйте взять три фронтальных канала из дубляжа, а сабвуфер и тылы — из оригинала. Звучит хорошо, а исправлять гораздо меньше. Дальше каждый делает как ему нравится. С дубляжом в стерео и многоканальным оригиналом Combine сразу так и предлагает: центр с голосом, извлечённым из дубляжа, L и R без голоса из дубляжа, а сабвуфер и тылы из оригинала.
-• Совет: после объединения с задержкой по частям, чтобы довести до идеала, ещё раз запустите синхронизацию на объединённой дорожке, тоже по частям (Volume → Synchronization, против оригинальной дорожки). Это дольше, но синхронизация выходит точно в цель. То же с «🎚 Match tone»: второй проход даёт отличный результат. Конечно, все фильмы разные.
-• «Remove the original-language echo»: два ползунка динамического диапазона, фронт и тыл (0-10), с той же кривой, что во вкладке Dynamics / Bass: тихие звуки опускаются понемногу, без обрывов, а громкие остаются как есть. Поднимайте его на каналах, пришедших из другого языка: около 8 эхо его голосов почти исчезает, но тихая атмосфера тоже опускается (это можно компенсировать громкостью этих каналов). Центр и LFE не трогаются. Громкие голоса поверх музыки полностью убрать нельзя.
-• «Center voice only»: когда центр взят из дубляжа, а фронты из оригинала, в центре остаются только голоса, а его музыка и эффекты убираются (хлопок двери опускается примерно на 14 dB, голос почти не меняется), чтобы они не звучали дважды. Используется голосовой фильтр (rnnoise), синхронизация не сдвигается.
-• «🎚 Match tone»: измеряет низкие, средние и высокие частоты каждого канала дубляжа и подгоняет их к тому же каналу оригинальной дорожки (многие дубляжи 80-х и 90-х слишком звонкие). Применяется с флажком «Apply the tone matching». Если в опорной дорожке нет такого канала (например, английские тылы с фронтами дубляжа 2.0), используется разница тона между двумя дорожками на общих каналах.
-• «🎛 Auto range»: измеряет эхо голосов в каналах, пришедших из другой дорожки, сравнивая их с центром той же дорожки, и выставляет два ползунка «Remove the original-language echo». Это отправная точка: потом их можно поправить. У этой дорожки должен быть свой центр.
-• По умолчанию выход — FLAC 24 бит: без потери качества и занимает меньше, чем WAV (можно выбрать и 16 бит или WAV). По окончании окно остаётся открытым, а настройки сохраняются. Когда вы его закроете, объединённая дорожка откроется в Visualization, чтобы её доработать и прослушать; «🔀 Back to Combine» возвращает назад, и источники, задержки, части, тон, диапазон и формат восстанавливаются, так что можно что-то поменять, не измеряя заново.
-• «Reset»: очищает окно (источники, задержки, тон, части, диапазон и флажки) и, спросив вас, удаляет сохранённые настройки этой объединённой дорожки. Объединённый файл не трогается.
-• «Silence voices of the original»: ищет по всему фильму голоса, просачивающиеся во фронты и тылы, и опускает их длинными затуханиями, которые начинаются до голоса. Работает как «Remove the original-language echo»: два ползунка 0-10, фронты и тылы, задают, насколько опускается каждая группа (0 = ничего, 6 = -60 dB, 10 = -100 dB), а «🎛 Auto silence» измеряет эхо этих голосов и выставляет их; потом можно поправить. Работает на каналах, пришедших не из той дорожки, что центр, и только пока говорит дубляж, чтобы не трогать песни, музыку и громкие удары. Эхо находит по центру этой оригинальной дорожки, а голоса на одном канале — голосовым фильтром. Занимает несколько минут. ⚠ Это не безошибочно: громкий голос поверх музыки может остаться, поэтому послушайте результат; то, что проскочит, уберите вручную в редакторе Visualization.
+• Совет: после объединения с задержкой по частям, чтобы довести до идеала, ещё раз запустите синхронизацию на объединённой дорожке, тоже по частям (Volume → Synchronization, против оригинальной дорожки). Это дольше, но синхронизация выходит точно в цель. То же с «🎚 Match EQ»: второй проход даёт отличный результат. Конечно, все фильмы разные.
+• «🎚 Match EQ»: измеряет низкие, средние и высокие частоты каждого канала дубляжа и подгоняет их к тому же каналу оригинальной дорожки (многие дубляжи 80-х и 90-х слишком звонкие). После измерения открывается окно с результатами по каждому каналу: «✔ Apply» применяет их, а «✔ EQ matched» остаётся зелёным; чтобы убрать, нажмите «🎚 Match EQ» ещё раз. Если в опорной дорожке нет такого канала (например, английские тылы с фронтами дубляжа 2.0), используется разница тона между двумя дорожками на общих каналах.
+• «Voices»: с помощью RNNoise — нейронной сети, распознающей человеческий голос (файл voz.rnnn), — постепенно убирает или усиливает голос в каждом канале. Четыре ползунка от -10 до +10, 0 = без эффекта: Front, Surround и Side убирают голос в сторону + (3 дБ за шаг; на 10 — полностью) и усиливают в сторону - (1 дБ за шаг, до +10 дБ); Center наоборот: + усиливает, - убирает. У каждого есть «🎛 Auto», который измеряет и предлагает: дублированные фронты — усилить от -2 до -4; Center — от +1 до +2; Surround и Side языка оригинала — убрать от +2 до +4 (если они из дубляжа — ничего). Потом поправьте вручную. Рекомендация для дорожки 5.1, у которой три передних канала дублированные: Front от -2 до -4, Center от +1 до +2, Surround от +2 до +4; зависит от фильма, а в 7.1 Side — как Surround. Side — только при выходе 7.1. ⚠ Это сложная обработка: с Voices объединение занимает заметно больше времени, примерно вдвое, потому что каждый канал, у которого ползунок не на 0, проходит через нейронную сеть; каналы на 0 ничего не стоят. При открытии этого окна Upmix на вкладке Output ставится на No; при желании его можно включить.
+• Рекомендуемый порядок: 1) «🎯 Calculate delays», 2) «✂ Fix by parts», 3) «🎚 Match EQ», 4) «Voices» — в конце и на слух; затем «🔀 Combine». «Fix by parts» измеряет то, что осталось поверх уже заданной задержки, и ищет лишь примерно ±3 секунды вокруг неё: при больших сдвигах сначала «Calculate delays». Измерения не зависят друг от друга, а при объединении порядок всегда один и тот же. Эти кнопки и «🎛 Auto» работают как переключатели: зелёный = применено; нажмите ещё раз — и всё снимается (задержки на 0, без частей, без EQ или ползунок на 0).
+• «💾 Save preset» и «📂 Load preset» (вверху): сохраняют и загружают всё, что есть в этом окне (источники, опорную дорожку, задержки, части, EQ, голоса, формат и выход), в общей папке пресетов. При сохранении к имени само добавляется «combinada 5.1» или «combinada 7.1» — в зависимости от выхода. Для другого фильма источники подбираются по номеру дорожки и каналу. Если закрыть окно без объединения, настройки запоминаются до закрытия программы: открыв его снова с теми же дорожками, вы найдёте всё так, как оставили.
+• По умолчанию выход — FLAC 24 бит: без потери качества и занимает меньше, чем WAV (можно выбрать и 16 бит или WAV). По окончании окно остаётся открытым, а настройки сохраняются. Когда вы его закроете, объединённая дорожка откроется в Visualization, чтобы её доработать и прослушать; «🔀 Back to Combine» возвращает назад, и источники, задержки, части, EQ, голоса и формат восстанавливаются, так что можно что-то поменять, не измеряя заново.
+• «Reset»: очищает окно (источники, задержки, EQ, части и голоса) и, спросив вас, удаляет сохранённые настройки этой объединённой дорожки. Объединённый файл не трогается.
 
 ПОЛЕЗНО ЗНАТЬ
 • Динамический диапазон и динамическая обработка: только по одному, и нормализации их отключают. Presence работает со всеми эффектами, кроме Upmix. Программа делает это сама.
@@ -1822,17 +2045,42 @@ COMBINE TRACKS (ДУБЛЯЖИ И СИНХРОНИЗАЦИЯ)
 • «Open the destination folder when finished» (вкладка Output): по окончании обработки открывает папку, куда сохранены файлы, с уже выделенными файлами этой партии (в Windows).
 • Если что-то пошло не так, посмотрите вкладку Edit/Log. Текст журнала можно выделить мышью и скопировать (Ctrl+C или правый щелчок → Copy / Copy the whole log).
 • «When done» можно менять во время обработки: действует то, что выставлено в момент окончания. Можно также перевести ПК в спящий режим (с минутой на отмену).
-• «Auto» динамического диапазона и динамической обработки не сочетаются друг с другом, а также с очисткой звука и нормализациями: если на дорожке уже включено одно из них, «Auto» другого отключено, а при нескольких дорожках к таким дорожкам не применяется (сообщение говорит, к каким). «Auto» в Presence сочетается со всем.
+• «Auto» динамического диапазона и динамической обработки не сочетаются с очисткой звука и нормализациями (друг с другом — сочетаются): если на дорожке уже включено одно из них, «Auto» другого отключено, а при нескольких дорожках к таким дорожкам не применяется (сообщение говорит, к каким). «Auto» в Presence сочетается со всем. НОВОЕ: Dynamic range и Dynamic processing теперь можно использовать вместе. Для дорожки 7.1 «Output channels» предлагает 7.1, 7.0, 6.1 и 6.0 (7.1 — FLAC, AAC, Opus или WAV; 7.0 — FLAC, AAC или WAV; 6.1 — FLAC, Opus или WAV; 6.0 — только WAV; дорожка 7.1 по умолчанию выходит в 7.1 во FLAC), и обработка идёт по всем 8 каналам: боковые (SL, SR) имеют свою громкость и задержку и в эффектах идут вместе с тыловыми; в AC3, E-AC3, DTS или TrueHD выход будет 5.1, и список дорожек это показывает («7.1 → 5.1»).
 • При закрытии программы её временные файлы удаляются, в том числе оставшиеся после неожиданного выхода: воспроизведение в Visualization может занимать несколько ГБ.
 • При запуске, раз в день, программа проверяет на GitHub, нет ли новой версии; если есть, спрашивает, открыть ли страницу загрузки. Сама она ничего не скачивает и не устанавливает, а без интернета ничего не происходит.
-• Раз в 45 дней при открытии программы на 5 секунд появляется сообщение о том, что проект можно поддержать; оно закрывается само, а если нажать ссылку поддержки (там или в «About»), больше не появляется.
+• Эта программа стоит нам огромных усилий. Мы постоянно её обновляем: добавляем новые функции и исправляем ошибки, чтобы дать вам как можно больше современных инструментов для аудио и видео. Это как коммерческая программа, только бесплатная. Наша цель — чтобы ваши видео и звук были как можно лучше. Если вы считаете, что эти усилия заслуживают награды, не стесняйтесь сделать пожертвование. Большое спасибо.
 • «⏸ Pause» (рядом с PROCESS) останавливает обработку, ничего не теряя, а «▶ Resume» продолжает с того же места. При запуске обработки открывается первая вкладка, и переключать вкладки нельзя; внизу работают только «⏸ Pause», «Cancel» и «When done», а всё остальное приглушено до конца обработки. В имени файла «:» из названия заменяется на « - » (Windows его не допускает).
 • Blu-ray: язык каждой звуковой дорожки и каждых субтитров читается из списка воспроизведения диска (в файлах .m2ts его нет).
 • Пока программа работает (обработка, объединение, рип, извлечение, создание ISO...), ПК не уходит в спящий режим; экран при этом может гаснуть.
-• Любой ползунок, в том числе в Combine, двигается стрелками клавиатуры: щёлкните по ползунку и нажимайте ← → (по одному шагу).
+• Любой ползунок, в том числе в Combine, двигается стрелками клавиатуры: щёлкните по ползунку и нажимайте ← → (по одному шагу). ↑ и ↓ не меняют значение: они переходят к ползунку выше или ниже.
 • «Save preset» сохраняет все настройки, включая расширенные настройки дорожки (Aften, параметры кодека и ручные фильтры), а «Load preset» применяет их все. «Load preset» и «Save preset» открывают общую папку с её пресетами: выберите один (или введите имя при сохранении) и нажмите «OK». В любом текстовом поле (имена, названия, имя пресета...) правая кнопка мыши даёт Вырезать, Копировать, Вставить и Выделить всё.
 • Пресеты общие для Jmg AudioProcesador и Jmg VideoEncoder (одна папка): каждая программа применяет свою часть; звук переходит из одной в другую, а в Jmg AudioProcesador видео и субтитры не влияют.
 • При передаче файлов из одной программы в другую добавленные файлы приходят уже добавленными (со своими настройками звука).
+• 7.1: все эффекты (Presence, EQ, Dynamic range, Dynamic processing, Bass Management, Double Bass, разделение, сглаживание, громкость и задержка) действуют и на боковые каналы SL/SR; для дорожки 5.1 их регуляторы показаны неактивными. «Front/rear/side» в Dynamic processing и «Surround/side» в Dynamic range: в 5.1 — только тыловые, в 7.1 — тыловые и боковые. В «Combine» у динамического диапазона (удаление эха) и «Silence voices of the original» есть свой ползунок «Side» (только при выходе 7.1). Opus: также в стерео и моно, с «⚙ Options...» (переменный или постоянный битрейт; «Use: Speech» для речи). При передаче файлов из одной программы в другую передаются и выбранные выходные каналы.
+• 3-12: в расширенном EQ появилась группа «Side» (SL и SR, только при выходе 7.1); в ранее сохранённых настройках боковые каналы, как и раньше, получают EQ тыловых. «Combine tracks»: при закрытии Visualization переключается на «Whole file»; пояснения к выравниванию тембра, исправлению по участкам и удалению эха появляются при наведении мыши. С «Remux», если имя выходного файла совпадает с именем оригинала, добавляется «_jmg», как в Jmg VideoEncoder.
+• 3-12: в «Combine tracks» больше нет «Center voice only»: чтобы в центре был только голос, выберите в Source «C (extracted voice)» дорожки дубляжа.
+• 3-12 (днём): окна увеличиваются и уменьшаются медленнее и плавнее. Файлы, переданные в Jmg VideoEncoder, приходят уже добавленными, со своими дорожками, даже без «✔» здесь. В «Combine tracks» у всех элементов есть подсказка при наведении мыши.
+• 3-12 (вечером): в «Presence / EQ» эквалайзер по группам выровнен по колонкам сверху, как и другие эффекты. «Visualization» плавно увеличивается и возвращается.
+• 4-12: кнопки «Auto» стали осторожнее: исправляют только часть измеренного и с меньшими пределами (лучше недотянуть, чем переборщить); если нужно больше, поднимите вручную. Bass Management по умолчанию разделяет на 120 Hz. Динамическая обработка имеет три силы: фронт, тыл/боковые и центр. «Combine tracks» собирает из отдельных дорожек настоящий звук до 7.1 и имеет «⚙ Options...» для выходного формата (FLAC и другие). Опущенные вручную вкладки остаются на месте до смены вкладки, а открытие «Combine tracks» их больше не двигает. Волны оставляют место для надписи «peak … dBFS».
+• 4-12 после обеда: в «Combine tracks» «подстройка тона» и «коррекция по участкам» отмечены по умолчанию; во время объединения окно неподвижно; после объединения «Combine» выключена, пока вы что-нибудь не измените; «Close» только закрывает, а «✏ Edit» отправляет объединённую дорожку в визуализацию. В «Динамической обработке» у тыловых и боковых каналов свой режим, по умолчанию 2. Рядом с «Названием» есть «Язык»: выберите или введите (spa, eng, cat...), он попадает в список и в MKV. Порядок, заданный ⬆/⬇, сохраняется, MKV следует ему, и информация перед обработкой его показывает. Если передвинуть разделитель панели, он остаётся там, где вы его оставили.
+• 4-12 вечер: маленькие информационные окна сразу закрываются кнопкой «Close», даже когда сверху открыто другое окно, например «Combine tracks».
+• 4-12 вечер: в «Combine tracks» «🎛 Auto range» ставит вдвое меньше, обычно 3, — этого хватает, чтобы убрать голоса. В «Динамической обработке» «Тыл/бок» больше не остаётся выключенным при переходе со стереодорожки на 5.1. Во время объединения список тоже нельзя трогать.
+• 4-12 вечер: на вкладке «Визуализация» «Обработать» и «Сбросить» неактивны; при переходе на другую вкладку они снова включаются.
+• 5-12: опорную дорожку синхронизации можно выбрать из всех, включая отмеченные для удаления; по умолчанию — на языке оригинала. В «Combine tracks» поле «Reference:» выбирает дорожку, с которой сравниваются остальные для задержек, фрагментов и тембра. Флажков больше нет: результаты «✂ Fix by parts» и «🎚 Match EQ» показываются в их окне и применяются только кнопкой «✔ Apply»; применённое отображается зелёным с «✖ Remove». Убраны «Check sync» и для FLAC «⚙ Options...». На вкладке «Вывод» заголовок изменённого становится зелёным.
+• 5-12 вечер: «🎚 Match tone» теперь называется «🎚 Match EQ» — это то, что он делает. Имя выходной дорожки — её кодек и kbps, в том числе для дорожек из других файлов, добавленных в MKV; при Passthrough — «Original». В окне обложек из интернета колесо мыши теперь прокручивает постеры.
+• 6-12: в «Combine tracks» «Remove the original-language echo» и «Silence voices of the original» заменены на «Voices» с RNNoise: четыре ползунка от -10 до +10 — Front, Center, Surround и Side — чтобы убирать или усиливать голос в каждом канале, у каждого свой «🎛 Auto», который измеряет и предлагает. Пока это окно открыто, Upmix на вкладке «Вывод» выключен.
+• 6-12 вечер: в «Combine tracks» появились «💾 Save preset» и «📂 Load preset»; настройки запоминаются при закрытии без объединения; «🎯 Calculate delays», «✂ Fix by parts», «🎚 Match EQ» и «🎛 Auto» в Voices стали переключателями (ещё раз = снять), «✖ Remove» больше нет; «🎛 Auto» в Voices предлагают: дублированные Front от -2 до -4, Center от +1 до +2, Surround и Side от +2 до +4; при дубляже 5.1 и оригинале 7.1 шесть каналов дубляжа и Side оригинала назначаются сами; Upmix ставится на No, но его можно включить. Во всей программе ↑ ↓ переходят от ползунка к ползунку, а ← → меняют значение.
+• 7-12: у «Combine tracks» свой «When done» (ничего, выход, выключить или усыпить ПК), его можно менять во время объединения; пока окно открыто, в главном окне он выключен. В пресетах правый клик по списку: копировать имя, вставить имя и удалить пресет; в текстовых полях также «Delete».
+• 6-12 вечер: отдельно добавленный файл только со звуком, выводимый как есть (Passthrough), получает имя дорожки по кодеку и битрейту («EAC3 640 kbps»; без потерь — только кодек), а не «Original».
+• 6-12 вечер: вкладка «Вывод»: каждый заголовок зеленеет только из-за своих параметров. «Upmix» зеленел после объединения (из-за каналов, формата и битрейта), даже если не использовался.
+• 7-12: сабвуфер теперь звучит точно вовремя с остальными каналами: его фильтр басов задерживал его примерно на 4 мс.
+• 7-12, проверка: «Auto» диапазона показывает и значение фронтальных; «По завершении» в «Объединить дорожки» можно менять во время объединения; пресеты «Объединить дорожки» можно перезаписывать; без «Вложений» прежняя обложка больше не удаляется.
+• 7-12: в окнах объединения «По завершении» справа, как в главном окне, а кнопки слева.
+• 7-12: в «Расширенном EQ по группам» поля частоты стоят рядом со своим ползунком.
+• 7-12: все ползунки стали заметно шире: их можно настраивать точнее.
+• 7-12: в «Расширенном эквалайзере по группам» рядом с каждым полем Гц стоит его название: Низкие, Средние и Высокие.
+• 7-12: в «Динамическом диапазоне» и «Динамической обработке» у подписей больше нет «:».
+• 7-12: во всём AudioProcesador у подписей больше нет «:» (Сила, Действия, Язык, По завершении...), как в VideoEncoder.
 • То, что сейчас работает (создание, прослушивание, воспроизведение, предпросмотр), выделяется зелёным. На паузе «Resume» (в Jmg VideoEncoder — ⏸) остаётся зелёным.
 
 FFMPEG И ЛИЦЕНЗИЯ
@@ -1857,7 +2105,7 @@ AYUDA["hi"]="""JMG AUDIOPROCESADOR 5.1 · सहायता
 VOLUME (आवाज़)
 • Master: सब कुछ एक साथ ऊपर या नीचे करता है। उसके नीचे हर चैनल का वॉल्यूम है। Master और हर चैनल -30 dB तक जाते हैं; उससे एक स्थान नीचे «Mute» (लाल) है: पूरी तरह चुप। प्रति चैनल वॉल्यूम सबसे आख़िर में लगता है (Bass Management, Double Bass और Channel separation के बाद): आप जितना सेट करते हैं, वह चैनल ठीक उतना ही ऊपर या नीचे जाता है।
 • «Set Master»: ट्रैक को मापता है और Master को लक्ष्य तक उठाता है, पीक की सीमा पार किए बिना (अपने-आप क्लिपिंग से बचाव)। यह वॉल्यूम कभी कम नहीं करता: अगर ट्रैक पहले से तेज़ है, तो 0 dB पर रहता है।
-• «Volume per channel» का «Auto»: चुने हुए ट्रैकों के हर चैनल की लाउडनेस मापता है और उनके स्लाइडरों को ऐसे रखता है कि सभी चैनल संतुलित रहें: सेंटर को नहीं छूता, और फ़्रंट व सराउंड उसके बराबर स्तर पर आते हैं (ऊपर या नीचे, ज़्यादा से ज़्यादा 6 dB); सबवूफ़र हमेशा बाकी सबसे थोड़ा नीचे रहता है (सबसे धीमे से लगभग 2 dB नीचे; -6 से +3 dB)। बाद में आप इन्हें हाथ से ठीक कर सकते हैं।
+• «Volume per channel» का «Auto»: चुने हुए ट्रैकों के हर चैनल की लाउडनेस मापता है और उनके स्लाइडरों को ऐसे रखता है कि सभी चैनल संतुलित रहें: सेंटर को नहीं छूता, और फ़्रंट व सराउंड उसके बराबर स्तर पर आते हैं (ऊपर या नीचे, ज़्यादा से ज़्यादा 4 dB); सबवूफ़र हमेशा बाकी सबसे थोड़ा नीचे रहता है (सबसे धीमे से लगभग 2 dB नीचे; -4 से +2 dB)। बाद में आप इन्हें हाथ से ठीक कर सकते हैं।
 • एडवांस्ड EQ का «Auto»: फ़्रंट, सराउंड और सेंटर के बेस, मिड और ट्रेबल को मापता है और उन्हें एक-दूसरे के पास लाता है (अधिकतम ±3 dB)। नतीजा ग्रुप वाले एडवांस्ड EQ में रहता है, जहाँ आप उसे बदल सकते हैं। सबवूफ़र को नहीं छूता।
 • नॉर्मलाइज़ेशन: Loudnorm लाउडनेस मापकर उसे बिना कंप्रेशन के ठीक लक्ष्य पर रखता है (पीक को एक लिमिटर सँभालता है)। «Normalize» अभी मापता है और बदलाव PROCESS करते समय एक ही पास में लागू होता है; अगर पहले नहीं मापा, तो प्रोसेस के दौरान मापा जाता है। DynAudNorm धीमे और तेज़ हिस्सों को बराबर करता है। SpeechNorm संवादों को बराबर करता है (सिर्फ़ सेंटर चैनल पर, जहाँ आवाज़ होती है)।
 • सिंक्रोनाइज़ेशन: फ़्रेम रेट बदलना (पिच बदलकर या बिना) और शुरुआती देरी (-6000 से +6000 ms)।
@@ -1894,10 +2142,10 @@ VISUALIZATION
 • यहाँ प्लेबैक फ़ाइल से तेज़ है, ताकि दूसरे प्लेयरों से मेल खाए: यह सिर्फ़ सुनने के लिए है और नतीजा नहीं बदलता। प्रोसेस की गई फ़िल्म से तुलना करते समय यह फ़र्क़ ध्यान में रखें।
 
 OUTPUT
-• चैनल: डिफ़ॉल्ट रूप से इनपुट जितने। 5.1, 4.1, 4.0, 3.1, 2.1, 2.0 (Dolby या Simple स्टीरियो) या 1.0 (मोनो)। जो चैनल बचते हैं वे बाकी में मिला दिए जाते हैं।
-• 7.1 स्रोत 5.1 के रूप में निकलते हैं: साइड चैनल रियर में मिला दिए जाते हैं।
+• चैनल: डिफ़ॉल्ट रूप से इनपुट जितने। 7.1, 7.0, 6.1, 6.0 (7.1 ट्रैक के साथ), 5.1, 5.0, 4.1, 4.0, 3.1, 2.1, 2.0 (Dolby या Simple स्टीरियो) या 1.0 (मोनो)। जो चैनल बचते हैं वे बाकी में मिला दिए जाते हैं।
+• 7.1 स्रोत 7.1 में निकलते हैं अगर आप «Output channels» में 7.1, 7.0, 6.1 या 6.0 चुनें (7.1 के लिए FLAC, AAC, Opus या WAV; 7.0 के लिए FLAC, AAC या WAV; 6.1 के लिए FLAC, Opus या WAV; 6.0 के लिए सिर्फ़ WAV; 7.1 ट्रैक डिफ़ॉल्ट रूप से FLAC में 7.1 निकलता है); 5.1 या कम में साइड चैनल रियर में मिला दिए जाते हैं।
 • स्टीरियो स्रोत: 2.0 स्टीरियो ही रहता है; 5.1 एक Upmix करता है (फ़्रंट और रियर से «Remove voice» के साथ)। Upmix के साथ सिर्फ़ Channel separation, वॉल्यूम और इक्वलाइज़र इस्तेमाल होते हैं; बाकी (Presence, नॉर्मलाइज़ेशन, डायनामिक रेंज, डायनामिक प्रोसेसिंग, Bass Management, Double Bass, स्मूदिंग और सफ़ाई) बंद हो जाते हैं।
-• फ़ॉर्मैट: AC3, EAC3, DTS, AAC, FLAC, WAV, WAV Split (हर चैनल की एक WAV), RF64, W64 (Sound Forge), TrueHD और Passthrough (बिना बदले कॉपी)। 2.0 और 1.0 के लिए MP3। «Aften Dolby Digital» (डिफ़ॉल्ट) AC3 को Aften से बनाता है, जो ज़्यादा डायनामिक रेंज वाली फ़िल्मों में बेहतर रेंज देता है; «AC3», FFmpeg से। इसकी सेटिंग्स दूसरे फ़ॉर्मैटों की तरह «⚙ Aften...» से (डिफ़ॉल्ट: block switching और स्थिर पूरी बैंडविड्थ): CBR या VBR, बैंडविड्थ, सटीकता, फ़िल्टर, डायनामिक रेंज (DRC और संवाद स्तर) और एम्प्लीफ़ायर के लिए जानकारी (Dolby Surround EX, Dolby Headphone, Standard या HDCD A/D कनवर्टर, पसंदीदा डाउनमिक्स और उसके स्तर)। हर डिवाइस VBR वाला AC3 नहीं पढ़ता। Combine में 7.1 आउटपुट AAC, FLAC, WAV, W64 और RF64 में मिलता है; AC3, E-AC3, DTS और TrueHD अधिकतम 5.1 तक। सामान्य प्रोसेसिंग अधिकतम 5.1 देती है।
+• फ़ॉर्मैट: AC3, EAC3, DTS, AAC, Opus, FLAC, WAV, WAV Split (हर चैनल की एक WAV), RF64, W64 (Sound Forge), TrueHD और Passthrough (बिना बदले कॉपी)। 2.0 और 1.0 के लिए MP3। «Aften Dolby Digital» (डिफ़ॉल्ट) AC3 को Aften से बनाता है, जो ज़्यादा डायनामिक रेंज वाली फ़िल्मों में बेहतर रेंज देता है; «AC3», FFmpeg से। इसकी सेटिंग्स दूसरे फ़ॉर्मैटों की तरह «⚙ Aften...» से (डिफ़ॉल्ट: block switching और स्थिर पूरी बैंडविड्थ): CBR या VBR, बैंडविड्थ, सटीकता, फ़िल्टर, डायनामिक रेंज (DRC और संवाद स्तर) और एम्प्लीफ़ायर के लिए जानकारी (Dolby Surround EX, Dolby Headphone, Standard या HDCD A/D कनवर्टर, पसंदीदा डाउनमिक्स और उसके स्तर)। हर डिवाइस VBR वाला AC3 नहीं पढ़ता। Combine में 7.1 आउटपुट AAC, Opus, FLAC, WAV, W64 और RF64 में मिलता है; AC3, E-AC3, DTS और TrueHD अधिकतम 5.1 तक। सामान्य प्रोसेसिंग अधिकतम 5.1 देती है।
 • «🎬 VideoEncoder» (ऊपर, «Create ISO» के बाद): सूची की चुनी हुई फ़ाइलें (या सभी) Jmg VideoEncoder को भेजता है। अगर वह खुला है, तो वे उसकी सूची में जाती हैं; अगर नहीं, तो वह उनके साथ खुलता है। अगर वह न मिले, तो एक बार उसे ढूँढने को कहता है। फिर यह प्रोग्राम बंद हो जाता है (दोनों एक साथ खुले नहीं रहते)। दोनों प्रोग्रामों में मौजूद हर ट्रैक की ऑडियो सेटिंग्स (वॉल्यूम, Presence, इक्वलाइज़र, चैनल सेपरेशन, डायनामिक रेंज, सिंक और फ़ॉर्मेट) भी साथ जाती हैं। फ़ाइलें न हों तो बस दूसरे प्रोग्राम पर चला जाता है।
 • «MKV with video»: वीडियो, सबटाइटल, चैप्टर और कवर कॉपी करता है, और प्रोसेस किए गए ट्रैक जोड़ता है। «Audio only»: हर ट्रैक की एक फ़ाइल। नीचे «File name»: हर फ़ाइल से जो निकलेगा उसका नाम (↺ अपने-आप वाले नाम पर लौटाता है) और वह कहाँ सहेजा जाएगा। इफ़ेक्ट वाला प्रोसेस किया ट्रैक सबसे पहले और डिफ़ॉल्ट रूप से आता है; अगर सिर्फ़ फ़ॉर्मैट या बिटरेट बदलते हैं, तो वह अपनी ही जगह, जहाँ मूल ट्रैक था, फिर से एन्कोड होता है (Jmg VideoEncoder की तरह)। जिस ट्रैक का केवल फ़ॉर्मैट या बिटरेट बदलता है, वह अपना शीर्षक रखता है और मूल के बिना निकलता है («💾 मूल रखें» उसे पीछे रखता है); प्रभाव वाले ट्रैक का डिफ़ॉल्ट नाम «Jmg procesada» है और मूल पीछे रहता है।
 • «⚙ Order...» («Subtitles» के पास, «MKV with video» के साथ): चुनी हुई फ़ाइल के सबटाइटल; ⬆/⬇ MKV में उनका क्रम बदलते हैं, डबल क्लिक से शामिल या बाहर होते हैं, और चुना जाता है कि कौन «Default» है (एक से ज़्यादा नहीं) और कौन «Forced» हैं। «As in the original» उन्हें वैसा ही छोड़ देता है।
@@ -1912,17 +2160,16 @@ COMBINE TRACKS (डबिंग और सिंक)
 • स्टीरियो ट्रैक (जैसे 2.0 डब) से, Source में «C (extracted voice)», «L without voice» और «R without voice» भी मिलते हैं: Upmix के फ़्रंट चैनलों जैसे ही (उसके «Center presence» और «Remove voice F/R» के साथ), पहले Upmix चलाए बिना।
 • «🎯 Calculate delays»: ट्रैकों के संगीत और इफ़ेक्ट की तुलना करता है (सेंटर के बिना, जो भाषा के साथ बदलता है) और हर एक की देरी मिलीसेकंड तक सेट करता है।
 • «🔍 Check sync»: देरियाँ सेट होने पर पूरी फ़िल्म में हर कुछ मिनट पर अंतर मापता है और मिनट-दर-मिनट दिखाता है (✓ ±4 ms तक)। बताता है कि ट्रैक सिंक में है, हमेशा उतना ही खिसका हुआ है, धीरे-धीरे फिसल रहा है (अलग गति), किसी छलाँग के साथ है, या हिस्सों में सिंक से बाहर है।
-• «✂ Fix by parts»: टुकड़ों में जोड़ी गई डबिंग के लिए, जो कुछ सीनों में ठीक है और कुछ में सिंक से बाहर। हर 5 सेकंड पर मापता है, हर सीन को उसकी देरी के साथ ढूँढता है (अगर फिसलता है, तो गति में बहुत छोटे बदलाव से ठीक करता है, बिना पिच में ध्यान देने लायक बदलाव के) और सबसे शांत पलों पर काटता है। यह «Apply the fix by parts» बॉक्स के साथ जोड़ते समय लागू होता है। अगर कोई देरी या स्रोत बदलें, तो फिर से गणना करें।
+• «✂ Fix by parts»: टुकड़ों में जोड़ी गई डबिंग के लिए, जो कुछ सीनों में ठीक है और कुछ में सिंक से बाहर। हर 5 सेकंड पर मापता है, हर सीन को उसकी देरी के साथ ढूँढता है (अगर फिसलता है, तो गति में बहुत छोटे बदलाव से ठीक करता है, बिना पिच में ध्यान देने लायक बदलाव के) और सबसे शांत पलों पर काटता है। मिले हुए हिस्सों की विंडो में «✔ Apply» दबाने पर यह जोड़ते समय लागू होता है: «✔ Fix by parts applied» हरे रंग में दिखता है; इसे हटाने के लिए «✂ Fix by parts» फिर से दबाएँ। अगर कोई देरी या स्रोत बदलें, तो फिर से गणना करें।
 • अगर एक ट्रैक दूसरे से 4 % छोटा है, तो आमतौर पर वह 23.976 के मुक़ाबले 25 fps (PAL) होता है और प्रोग्राम चेतावनी देता है: पहले उसे Volume → Synchronization में बदलें और बदला हुआ ट्रैक जोड़ें।
 • सुझाव: तीनों फ़्रंट चैनल डब से और सबवूफ़र व रियर मूल भाषा से लेकर देखें। अच्छा लगता है और ठीक करने को बहुत कम रहता है। उसके बाद, हर कोई अपनी पसंद से करे। स्टीरियो डब और मल्टीचैनल मूल के साथ, Combine खुलते ही यही सुझाता है: सेंटर में डब से निकाली गई आवाज़, L और R डब से बिना आवाज़ के, और सबवूफ़र व रियर मूल से।
-• सुझाव: टुकड़ों वाली देरी के साथ जोड़ने के बाद, इसे और भी बेहतर बनाने के लिए जोड़े गए ट्रैक पर सिंक्रोनाइज़ेशन फिर से चलाएँ, वह भी टुकड़ों में (Volume → Synchronization, मूल ट्रैक के मुक़ाबले)। ज़्यादा समय लगता है, पर सिंक बिल्कुल सटीक हो जाता है। «🎚 Match tone» के साथ भी ऐसा ही: दूसरा पास बेहतरीन नतीजे देता है। बेशक, सभी फ़िल्में एक जैसी नहीं होतीं।
-• «Remove the original-language echo»: डायनामिक रेंज के दो स्लाइडर, फ़्रंट और सराउंड (0-10), Dynamics / Bass टैब जैसे ही कर्व के साथ: धीमी आवाज़ें धीरे-धीरे नीचे जाती हैं, बिना कटे, और तेज़ वाली वैसी ही रहती हैं। इसे उन चैनलों पर बढ़ाएँ जो दूसरी भाषा से आते हैं: लगभग 8 पर उसकी आवाज़ों की गूँज लगभग गायब हो जाती है, पर हल्का माहौल भी नीचे जाता है (इन चैनलों के वॉल्यूम से इसकी भरपाई कर सकते हैं)। सेंटर और LFE को नहीं छूता। संगीत के ऊपर तेज़ आवाज़ें पूरी तरह नहीं हटाई जा सकतीं।
-• «Center voice only»: जब सेंटर डब से और फ़्रंट मूल से आते हैं, तो सेंटर में सिर्फ़ आवाज़ें रखता है और उसका संगीत व इफ़ेक्ट हटाता है (दरवाज़े की धड़ाम लगभग 14 dB गिरती है, आवाज़ लगभग नहीं बदलती), ताकि वे दो बार न सुनाई दें। यह एक आवाज़ फ़िल्टर (rnnoise) इस्तेमाल करता है और सिंक नहीं खिसकाता।
-• «🎚 Match tone»: हर डब चैनल के बेस, मिड और ट्रेबल को मापता है और उन्हें मूल ट्रैक के उसी चैनल से मिलाता है (80 और 90 के दशक की कई डबिंग बहुत तीखी हैं)। यह «Apply the tone matching» बॉक्स के साथ लागू होता है। अगर संदर्भ ट्रैक में वह चैनल नहीं है (जैसे 2.0 डब के फ़्रंट के साथ अंग्रेज़ी सराउंड), तो यह साझा चैनलों पर दोनों ट्रैकों के टोन के अंतर का उपयोग करता है।
-• «🎛 Auto range»: दूसरे ट्रैक से आए चैनलों में आवाज़ों की गूँज मापता है, उन्हें उसी ट्रैक के सेंटर से तुलना करके, और «Remove the original-language echo» के दोनों स्लाइडर सेट करता है। यह एक शुरुआत है: बाद में आप उन्हें ठीक कर सकते हैं। उस ट्रैक का अपना सेंटर होना चाहिए।
-• डिफ़ॉल्ट आउटपुट 24-बिट FLAC है: कोई गुणवत्ता नहीं खोता और WAV से कम जगह लेता है (16 बिट या WAV भी चुन सकते हैं)। ख़त्म होने पर विंडो खुली रहती है और सेटिंग्स सहेजी जाती हैं। जब आप उसे बंद करें, तो जोड़ा गया ट्रैक Visualization में खुलता है ताकि आप उसे सुधार सकें और सुन सकें; «🔀 Back to Combine» आपको वापस ले जाता है, और स्रोत, देरियाँ, टुकड़े, टोन, रेंज और फ़ॉर्मैट वापस आ जाते हैं, ताकि आप बिना फिर से मापे कुछ बदल सकें।
-• «Reset»: विंडो साफ़ करता है (स्रोत, देरियाँ, टोन, टुकड़े, रेंज और बॉक्स) और, आपसे पूछकर, उस जोड़े गए ट्रैक की सहेजी सेटिंग्स मिटा देता है। जोड़ी गई फ़ाइल को नहीं छूता।
-• «Silence voices of the original»: पूरी फ़िल्म में फ़्रंट और सराउंड में रिस रही आवाज़ें ढूँढता है और उन्हें लंबे फ़ेड से नीचे करता है जो आवाज़ से पहले शुरू होते हैं। यह «Remove the original-language echo» की तरह काम करता है: 0-10 के दो स्लाइडर, फ़्रंट और सराउंड, तय करते हैं कि हर ग्रुप कितना गिरे (0 = कुछ नहीं, 6 = -60 dB, 10 = -100 dB), और «🎛 Auto silence» उन आवाज़ों की गूँज मापकर उन्हें सेट करता है; बाद में आप ठीक कर सकते हैं। यह उन चैनलों पर काम करता है जो सेंटर वाले ट्रैक से अलग ट्रैक से आते हैं, और सिर्फ़ तब जब डब बोल रहा हो, ताकि गानों, संगीत और तेज़ धमाकों का सम्मान हो। गूँज उस मूल ट्रैक के सेंटर से ढूँढता है, और एक ही चैनल की आवाज़ें एक आवाज़ फ़िल्टर से। कुछ मिनट लगते हैं। ⚠ यह अचूक नहीं है: संगीत के ऊपर तेज़ आवाज़ रह सकती है, इसलिए नतीजा सुनें; जो छूट जाए उसे Visualization एडिटर से हाथ से हटाएँ।
+• सुझाव: टुकड़ों वाली देरी के साथ जोड़ने के बाद, इसे और भी बेहतर बनाने के लिए जोड़े गए ट्रैक पर सिंक्रोनाइज़ेशन फिर से चलाएँ, वह भी टुकड़ों में (Volume → Synchronization, मूल ट्रैक के मुक़ाबले)। ज़्यादा समय लगता है, पर सिंक बिल्कुल सटीक हो जाता है। «🎚 Match EQ» के साथ भी ऐसा ही: दूसरा पास बेहतरीन नतीजे देता है। बेशक, सभी फ़िल्में एक जैसी नहीं होतीं।
+• «🎚 Match EQ»: हर डब चैनल के बेस, मिड और ट्रेबल को मापता है और उन्हें मूल ट्रैक के उसी चैनल से मिलाता है (80 और 90 के दशक की कई डबिंग बहुत तीखी हैं)। मापने के बाद एक विंडो हर चैनल का माप दिखाती है: «✔ Apply» से यह लागू होता है, और «✔ EQ matched» हरे रंग में दिखता है; इसे हटाने के लिए «🎚 Match EQ» फिर से दबाएँ। अगर संदर्भ ट्रैक में वह चैनल नहीं है (जैसे 2.0 डब के फ़्रंट के साथ अंग्रेज़ी सराउंड), तो यह साझा चैनलों पर दोनों ट्रैकों के टोन के अंतर का उपयोग करता है।
+• «Voices»: RNNoise (इंसानी आवाज़ पहचानने वाला एक न्यूरल नेटवर्क, voz.rnnn फ़ाइल) से हर चैनल की आवाज़ को धीरे-धीरे हटाता या उभारता है। -10 से +10 तक के चार स्लाइडर, 0 = कोई असर नहीं: Front, Surround और Side + की ओर आवाज़ हटाते हैं (हर कदम 3 dB; 10 पर पूरी) और - की ओर उभारते हैं (हर कदम 1 dB, +10 dB तक); Center उल्टा: + उभारता है, - हटाता है। हर एक का अपना «🎛 Auto» है, जो मापकर सुझाव देता है: डब किए गए फ़्रंट, -2 से -4 तक उभारना; Center, +1 से +2; मूल भाषा के Surround और Side, +2 से +4 तक हटाना (अगर वे डब से आए हैं, तो कुछ नहीं)। फिर आप हाथ से ठीक करें। जिस 5.1 ट्रैक के तीनों फ़्रंट चैनल डब हों, उसके लिए सुझाव: Front -2 से -4, Center +1 से +2, Surround +2 से +4; यह फ़िल्म पर निर्भर है, और 7.1 में Side भी Surround जैसा। Side सिर्फ़ 7.1 आउटपुट के साथ। ⚠ यह एक जटिल प्रक्रिया है: Voices के साथ जोड़ने में काफ़ी ज़्यादा समय लगता है, लगभग दोगुना, क्योंकि जिस भी चैनल का स्लाइडर 0 नहीं है, वह न्यूरल नेटवर्क से गुज़रता है; 0 वाले चैनलों में कोई समय नहीं लगता। यह विंडो खुलते ही Output टैब का Upmix No पर चला जाता है; चाहें तो आप उसे चालू कर सकते हैं।
+• सुझाया गया क्रम: 1) «🎯 Calculate delays», 2) «✂ Fix by parts», 3) «🎚 Match EQ», 4) आख़िर में, सुनकर, «Voices»; फिर «🔀 Combine»। «Fix by parts» पहले से लगी देरी के ऊपर बचा अंतर मापता है और सिर्फ़ उसके आसपास लगभग ±3 सेकंड में खोजता है: बड़े अंतर हों, तो पहले «Calculate delays»। माप एक-दूसरे पर निर्भर नहीं हैं, और जोड़ते समय क्रम हमेशा एक जैसा रहता है। ये बटन और «🎛 Auto» स्विच की तरह हैं: हरा = लागू; फिर से दबाएँ तो हट जाता है (देरियाँ 0, टुकड़े नहीं, EQ नहीं या स्लाइडर 0)।
+• «💾 Save preset» और «📂 Load preset» (ऊपर): इस विंडो की हर चीज़ (स्रोत, संदर्भ, देरियाँ, टुकड़े, EQ, आवाज़ें, फ़ॉर्मैट और आउटपुट) साझा प्रीसेट फ़ोल्डर में सहेजते और लोड करते हैं। सहेजते समय आउटपुट के हिसाब से नाम में अपने आप «combinada 5.1» या «combinada 7.1» जुड़ जाता है। दूसरी फ़िल्म के साथ, स्रोत ट्रैक नंबर और चैनल से मिलाए जाते हैं। अगर आप बिना जोड़े विंडो बंद करते हैं, तो सेटिंग्स प्रोग्राम बंद होने तक याद रहती हैं: उन्हीं ट्रैकों के साथ फिर खोलने पर सब वैसा ही मिलता है जैसा आपने छोड़ा था।
+• डिफ़ॉल्ट आउटपुट 24-बिट FLAC है: कोई गुणवत्ता नहीं खोता और WAV से कम जगह लेता है (16 बिट या WAV भी चुन सकते हैं)। ख़त्म होने पर विंडो खुली रहती है और सेटिंग्स सहेजी जाती हैं। जब आप उसे बंद करें, तो जोड़ा गया ट्रैक Visualization में खुलता है ताकि आप उसे सुधार सकें और सुन सकें; «🔀 Back to Combine» आपको वापस ले जाता है, और स्रोत, देरियाँ, टुकड़े, EQ, आवाज़ें और फ़ॉर्मैट वापस आ जाते हैं, ताकि आप बिना फिर से मापे कुछ बदल सकें।
+• «Reset»: विंडो साफ़ करता है (स्रोत, देरियाँ, EQ, टुकड़े और आवाज़ें) और, आपसे पूछकर, उस जोड़े गए ट्रैक की सहेजी सेटिंग्स मिटा देता है। जोड़ी गई फ़ाइल को नहीं छूता।
 
 जानने लायक बातें
 • डायनामिक रेंज और डायनामिक प्रोसेसिंग: एक समय में सिर्फ़ एक, और नॉर्मलाइज़ेशन उन्हें बंद कर देते हैं। Presence सभी इफ़ेक्ट के साथ काम करता है, Upmix को छोड़कर। प्रोग्राम यह अपने-आप करता है।
@@ -1954,17 +2201,42 @@ COMBINE TRACKS (डबिंग और सिंक)
 • «Open the destination folder when finished» (Output टैब): प्रोसेस ख़त्म होने पर वह फ़ोल्डर खोलता है जहाँ फ़ाइलें सहेजी गईं, इस बार की फ़ाइलें पहले से चुनी हुई (Windows पर)।
 • अगर कुछ गड़बड़ हो, तो Edit/Log टैब देखें। लॉग का टेक्स्ट माउस से चुना और कॉपी किया जा सकता है (Ctrl+C या दायाँ क्लिक → Copy / Copy the whole log)।
 • «When done» प्रोसेस के दौरान बदला जा सकता है: ख़त्म होने के समय जो सेट हो वही लागू होता है। यह पीसी को स्लीप में भी डाल सकता है (रद्द करने के लिए एक मिनट मिलता है)।
-• डायनामिक रेंज और डायनामिक प्रोसेसिंग के «Auto» एक साथ नहीं चलते, न ऑडियो सफ़ाई या नॉर्मलाइज़ेशन के साथ: अगर ट्रैक पर इनमें से एक पहले से लगा है, तो दूसरे का «Auto» बंद रहता है, और कई ट्रैकों में उन पर लागू नहीं होता जिन पर वह लगा है (सूचना बताती है कि कौन से)। Presence वाला सबके साथ चलता है।
+• डायनामिक रेंज और डायनामिक प्रोसेसिंग के «Auto» ऑडियो सफ़ाई या नॉर्मलाइज़ेशन के साथ नहीं चलते (आपस में चलते हैं): अगर ट्रैक पर इनमें से एक पहले से लगा है, तो दूसरे का «Auto» बंद रहता है, और कई ट्रैकों में उन पर लागू नहीं होता जिन पर वह लगा है (सूचना बताती है कि कौन से)। Presence वाला सबके साथ चलता है। नया: Dynamic range और Dynamic processing अब साथ चल सकते हैं। 7.1 ट्रैक के लिए «Output channels» में 7.1, 7.0, 6.1 और 6.0 (7.1 के लिए FLAC, AAC, Opus या WAV; 7.0 के लिए FLAC, AAC या WAV; 6.1 के लिए FLAC, Opus या WAV; 6.0 के लिए सिर्फ़ WAV; 7.1 ट्रैक डिफ़ॉल्ट रूप से FLAC में 7.1 निकलता है) मिलते हैं और प्रोसेसिंग सभी 8 चैनलों पर होती है: साइड (SL, SR) की अपनी आवाज़ और डिले है और इफ़ेक्ट्स में वे पीछे वालों के साथ चलते हैं; AC3, E-AC3, DTS या TrueHD में आउटपुट 5.1 होता है और ट्रैक सूची यह बताती है («7.1 → 5.1»)।
 • प्रोग्राम बंद करने पर उसकी अस्थायी फ़ाइलें मिट जाती हैं, अचानक बंद होने पर छूटी फ़ाइलें भी: Visualization का प्लेबैक कई GB ले सकता है।
 • शुरू होने पर, दिन में एक बार, प्रोग्राम GitHub पर देखता है कि कोई नया संस्करण है या नहीं; अगर है, तो पूछता है कि क्या आप डाउनलोड पेज खोलना चाहते हैं। यह अपने-आप कुछ डाउनलोड या इंस्टॉल नहीं करता, और बिना इंटरनेट के कुछ नहीं होता।
-• हर 45 दिन में, प्रोग्राम खुलने पर, 5 सेकंड के लिए एक संदेश दिखता है जो याद दिलाता है कि आप प्रोजेक्ट का समर्थन कर सकते हैं; यह अपने-आप बंद हो जाता है और, अगर आप समर्थन वाले लिंक पर क्लिक करें (वहाँ या «About» में), तो फिर नहीं आता।
+• यह प्रोग्राम बनाने में हमें बहुत बड़ी मेहनत लग रही है। हम इसे लगातार अपडेट करते हैं: नई सुविधाएँ जोड़ते हैं और गड़बड़ियाँ ठीक करते हैं, ताकि आपको आज उपलब्ध ज़्यादा से ज़्यादा ऑडियो और वीडियो टूल मिलें। यह एक व्यावसायिक प्रोग्राम जैसा है, लेकिन मुफ़्त। हमारा वादा है कि आपके वीडियो और ऑडियो जितने अच्छे हो सकें, उतने बनें। अगर आपको लगता है कि यह मेहनत इनाम की हकदार है, तो दान करने में संकोच न करें। बहुत-बहुत धन्यवाद।
 • «⏸ Pause» (PROCESS के पास) बिना कुछ खोए प्रोसेस रोकता है और «▶ Resume» वहीं से आगे बढ़ाता है जहाँ वह था। प्रोसेस शुरू होने पर पहला टैब खुलता है और टैब नहीं बदला जा सकता; नीचे सिर्फ़ «⏸ Pause», «Cancel» और «When done» काम करते हैं, और बाकी सब प्रोसेस खत्म होने तक धुंधला दिखता है। फ़ाइल नाम में शीर्षक का «:» « - » बन जाता है (Windows इसकी अनुमति नहीं देता)।
 • Blu-ray: हर ऑडियो ट्रैक और हर सबटाइटल की भाषा डिस्क की प्लेलिस्ट से पढ़ी जाती है (.m2ts फ़ाइलों में यह नहीं होती)।
 • जब प्रोग्राम काम कर रहा हो (प्रोसेस, जोड़ना, रिप, निकालना, ISO बनाना...), तब पीसी स्लीप मोड में नहीं जाता; स्क्रीन फिर भी बंद हो सकती है।
-• हर स्लाइडर, Combine वाले भी, कीबोर्ड के तीरों से चलता है: स्लाइडर पर क्लिक करें और ← → दबाएँ (एक बार में एक क़दम)।
+• हर स्लाइडर, Combine वाले भी, कीबोर्ड के तीरों से चलता है: स्लाइडर पर क्लिक करें और ← → दबाएँ (एक बार में एक क़दम)। ↑ और ↓ मान नहीं बदलते: वे ऊपर या नीचे वाले स्लाइडर पर जाते हैं।
 • «Save preset» सभी सेटिंग्स सहेजता है, ट्रैक की एडवांस्ड सेटिंग्स (Aften, कोडेक विकल्प और मैनुअल फ़िल्टर) भी, और «Load preset» उन सबको लगाता है। «Load preset» और «Save preset» साझा फ़ोल्डर को उसके प्रीसेट के साथ खोलते हैं: एक चुनें (सहेजते समय नाम लिखें) और «OK» दबाएँ। किसी भी टेक्स्ट बॉक्स (नाम, शीर्षक, प्रीसेट का नाम...) में माउस का दायाँ बटन काटें, कॉपी करें, चिपकाएँ और सब चुनें देता है।
 • प्रीसेट Jmg AudioProcesador और Jmg VideoEncoder में साझा हैं (एक ही फ़ोल्डर): हर प्रोग्राम अपना हिस्सा लगाता है; ऑडियो एक से दूसरे में जाता है, और Jmg AudioProcesador में वीडियो और सबटाइटल का असर नहीं होता।
 • एक प्रोग्राम से दूसरे में फ़ाइलें भेजने पर, जो जोड़ी गई थीं वे जुड़ी हुई ही पहुँचती हैं (अपनी ऑडियो सेटिंग्स के साथ)।
+• 7.1: सभी इफ़ेक्ट (Presence, EQ, Dynamic range, Dynamic processing, Bass Management, Double Bass, सेपरेशन, स्मूदिंग, वॉल्यूम और डिले) साइड चैनल SL/SR पर भी काम करते हैं; 5.1 ट्रैक में उनके कंट्रोल धूसर दिखते हैं। Dynamic processing का «Front/rear/side» और Dynamic range का «Surround/side»: 5.1 में सिर्फ़ रियर, 7.1 में रियर और साइड। «Combine» में डायनेमिक रेंज (इको हटाना) और «Silence voices of the original» का अपना «Side» स्लाइडर है (सिर्फ़ 7.1 आउटपुट के साथ)। Opus: स्टीरियो और मोनो में भी, «⚙ Options...» के साथ (वेरिएबल या फ़िक्स्ड बिटरेट; संवाद के लिए «Use: Speech»)। एक प्रोग्राम से दूसरे में फ़ाइलें भेजने पर चुने गए आउटपुट चैनल भी साथ जाते हैं।
+• 3-12: Advanced EQ में «Side» समूह जुड़ा है (SL और SR, केवल 7.1 आउटपुट के साथ); पहले सहेजी गई सेटिंग्स में साइड चैनल पहले की तरह रियर का EQ लेते हैं। «Combine tracks»: बंद करने पर Visualization «Whole file» पर चला जाता है; टोन मिलान, हिस्सों में सुधार और गूँज हटाने की व्याख्या माउस ले जाने पर दिखती है। «Remux» के साथ, अगर आउटपुट नाम मूल फ़ाइल जैसा ही हो, तो Jmg VideoEncoder की तरह «_jmg» जोड़ा जाता है।
+• 3-12: «Combine tracks» में अब «Center voice only» नहीं है: सेंटर में केवल आवाज़ के लिए, Source में डब ट्रैक का «C (extracted voice)» चुनें।
+• 3-12 (दोपहर): विंडो अब धीरे और अधिक सहज रूप से बड़ी-छोटी होती हैं। Jmg VideoEncoder को भेजी गई फ़ाइलें, यहाँ «✔» न होने पर भी, अपने ट्रैक के साथ जोड़ी हुई पहुँचती हैं। «Combine tracks» में हर चीज़ पर माउस ले जाने पर उसका विवरण दिखता है।
+• 3-12 (शाम): «Presence / EQ» में समूहों वाला EQ ऊपर के कॉलमों के साथ संरेखित है, बाकी इफ़ेक्ट्स की तरह। «Visualization» धीरे से बड़ा होता है और वापस आता है।
+• 4-12: «Auto» बटन अब ज़्यादा सावधान हैं: मापे गए अंतर का सिर्फ़ एक हिस्सा ठीक करते हैं, कम सीमाओं के साथ (ज़्यादा करने से कम करना बेहतर); ज़्यादा चाहिए तो हाथ से बढ़ाएँ। Bass Management डिफ़ॉल्ट रूप से 120 Hz पर बाँटता है। डायनामिक प्रोसेसिंग की तीन तीव्रताएँ हैं: फ्रंट, रियर/साइड और सेंटर। «Combine tracks» अलग-अलग ट्रैकों से 7.1 तक का असली ऑडियो बनाता है, और आउटपुट फ़ॉर्मैट के लिए «⚙ Options...» (FLAC और बाकी) देता है। हाथ से नीचे किए गए टैब टैब बदलने तक वहीं रहते हैं, और «Combine tracks» खोलने से अब नहीं हिलते। तरंगें «peak … dBFS» लेबल के लिए जगह छोड़ती हैं।
+• 4-12 दोपहर: «Combine tracks» में «टोन मिलान» और «हिस्सों में सुधार» पहले से चुने हैं; जोड़ते समय विंडो स्थिर रहती है; जोड़ने के बाद «Combine» तब तक बंद रहता है जब तक आप कुछ न बदलें; «Close» सिर्फ़ बंद करता है और «✏ Edit» जोड़ी गई ट्रैक को विज़ुअलाइज़ेशन में ले जाता है। «डायनेमिक प्रोसेसिंग» में पीछे और साइड चैनलों का अपना मोड है, डिफ़ॉल्ट 2। «शीर्षक» के पास «भाषा» है: चुनें या लिखें (spa, eng, cat...), यह सूची और MKV में जाती है। ⬆/⬇ से रखा क्रम बना रहता है, MKV उसी क्रम में बनता है और प्रोसेस से पहले की जानकारी उसे दिखाती है। पैनल की पट्टी हिलाने पर वह वहीं रहती है।
+• 4-12 रात: छोटी सूचना विंडो «Close» से तुरंत बंद होती हैं, तब भी जब ऊपर कोई दूसरी विंडो खुली हो, जैसे «Combine tracks»।
+• 4-12 रात: «Combine tracks» में «🎛 Auto range» अब पहले का आधा लगाता है, आमतौर पर 3, जो आवाज़ें हटाने के लिए काफ़ी है। «डायनेमिक प्रोसेसिंग» में स्टीरियो ट्रैक से 5.1 पर जाने पर «पीछे/साइड» अब बंद नहीं रहता। जोड़ते समय सूची भी नहीं छुई जा सकती।
+• 4-12 रात: «विज़ुअलाइज़ेशन» टैब में «प्रोसेस» और «रीसेट» निष्क्रिय रहते हैं; किसी दूसरे टैब पर लौटने पर वे फिर चालू हो जाते हैं।
+• 5-12: सिंक्रनाइज़ेशन का संदर्भ ट्रैक सभी में से चुना जा सकता है, हटाने के लिए चिह्नित ट्रैक भी, और डिफ़ॉल्ट रूप से मूल भाषा वाला होता है। «Combine tracks» में «Reference:» वह ट्रैक चुनता है जिससे बाकी की तुलना डिले, हिस्सों और टोन के लिए होती है। अब कोई चेकबॉक्स नहीं: «✂ Fix by parts» और «🎚 Match EQ» का माप उनकी विंडो में दिखता है और केवल «✔ Apply» दबाने पर उपयोग होता है; लागू होने पर हरे रंग में «✖ Remove» के साथ दिखता है। «Check sync» और FLAC में «⚙ Options...» हटा दिए गए। आउटपुट टैब में बदली गई चीज़ का शीर्षक हरा हो जाता है।
+• 5-12 दोपहर: «🎚 Match tone» का नाम अब «🎚 Match EQ» है, क्योंकि यही वह करता है। निकलने वाले ट्रैक का नाम उसका कोडेक और kbps होता है, MKV में जोड़े गए दूसरी फ़ाइलों के ट्रैक में भी, और Passthrough में «Original»। इंटरनेट से कवर वाली विंडो में अब माउस व्हील से पोस्टर स्क्रॉल होते हैं।
+• 6-12: «Combine tracks» में «Remove the original-language echo» और «Silence voices of the original» की जगह अब RNNoise वाला «Voices» है: Front, Center, Surround और Side के चार स्लाइडर (-10 से +10), हर चैनल की आवाज़ हटाने या उभारने के लिए, हर एक का अपना «🎛 Auto» जो मापकर सुझाव देता है। वह विंडो खुली रहने तक आउटपुट टैब का Upmix बंद रहता है।
+• 6-12 दोपहर: «Combine tracks» में «💾 Save preset» और «📂 Load preset»; बिना जोड़े बंद करने पर सेटिंग्स याद रहती हैं; «🎯 Calculate delays», «✂ Fix by parts», «🎚 Match EQ» और Voices के «🎛 Auto» अब स्विच हैं (फिर से दबाएँ = हटाएँ) और «✖ Remove» नहीं रहा; Voices के «🎛 Auto» सुझाते हैं: डब Front -2 से -4, Center +1 से +2, Surround और Side +2 से +4; 5.1 डब और 7.1 मूल के साथ, डब के 6 चैनल और मूल के Side अपने आप बँट जाते हैं; Upmix No पर रहता है, पर चालू किया जा सकता है। पूरे प्रोग्राम में ↑ ↓ एक स्लाइडर से दूसरे पर जाते हैं और ← → उसका मान बदलते हैं।
+• 7-12: «Combine tracks» का अपना «When done» (कुछ नहीं, बाहर निकलें, PC बंद करें या स्लीप), जो जोड़ते समय बदला जा सकता है; विंडो खुली रहने तक मुख्य विंडो वाला बंद रहता है। प्रीसेट सूची में राइट-क्लिक: नाम कॉपी, नाम पेस्ट और प्रीसेट हटाएँ; टेक्स्ट बॉक्स में «Delete» भी।
+• 6-12 रात: अलग से जोड़ी गई केवल-ऑडियो फ़ाइल जो जैसी है वैसी निकलती है (Passthrough), उसके ट्रैक का नाम कोडेक और बिटरेट होता है («EAC3 640 kbps»; लॉसलेस में सिर्फ़ कोडेक), «Original» नहीं।
+• 6-12 रात: आउटपुट टैब: हर शीर्षक सिर्फ़ अपने विकल्पों से हरा होता है। «Upmix» कॉम्बाइन करने के बाद (चैनल, फ़ॉर्मैट और बिटरेट की वजह से) हरा हो जाता था, भले इस्तेमाल न हो।
+• 7-12: सबवूफ़र अब बाकी चैनलों के साथ बिल्कुल समय पर निकलता है: उसका बेस फ़िल्टर उसे लगभग 4 ms पीछे कर देता था।
+• 7-12, समीक्षा: रेंज का «Auto» फ्रंट का मान भी बताता है; «ट्रैक जोड़ें» का «समाप्त होने पर» जोड़ते समय बदला जा सकता है; «ट्रैक जोड़ें» के प्रीसेट ओवरराइट हो सकते हैं; «अटैचमेंट» हटाने पर पुराना कवर अब नहीं हटता।
+• 7-12: जोड़ने वाली विंडो में «समाप्त होने पर» दाईं ओर है, मुख्य विंडो की तरह, और बटन बाईं ओर।
+• 7-12: «समूह के अनुसार एडवांस्ड EQ» में फ़्रीक्वेंसी के खाने अपने स्लाइडर के पास हैं।
+• 7-12: सभी स्लाइडर काफ़ी चौड़े हो गए हैं: इन्हें ज़्यादा सटीक ढंग से सेट किया जा सकता है।
+• 7-12: «समूह के अनुसार उन्नत EQ» में हर Hz खाने के पास उसका नाम है: बास, मिड और ट्रेबल।
+• 7-12: डायनेमिक रेंज और डायनेमिक प्रोसेसिंग में लेबलों के बाद अब «:» नहीं है।
+• 7-12: पूरे AudioProcesador में लेबलों के बाद अब «:» नहीं है (तीव्रता, क्रियाएँ, भाषा, समाप्त होने पर...), VideoEncoder की तरह।
 • जो चल रहा है (बनाना, सुनना, चलाना, प्रीव्यू) वह हरे रंग में दिखता है। रुकने पर «Resume» (Jmg VideoEncoder में ⏸) हरा रहता है।
 
 FFMPEG और लाइसेंस
@@ -1978,7 +2250,7 @@ Jmg AudioProcesador GNU GPL v3 लाइसेंस के तहत मुफ�
 """
 
 # ---- Rejilla comun de diseño (todas las pestañas): etiqueta | deslizador | valor | extra ----
-G_COLS=(200,210,80,275)          # columna izquierda = 680 px (las rayas horizontales miden lo mismo en todas)
+G_COLS=(200,280,80,275)          # columna izquierda = 680 px (las rayas horizontales miden lo mismo en todas)
 G_W=sum(G_COLS)
 G_WRAP=G_W-20                    # textos de ayuda: se parten a este ancho (nunca estiran la columna)
 G_RW=360                         # ancho minimo de la columna derecha (Volumen, Presencia/EQ, Salida)
@@ -2129,7 +2401,8 @@ OPC={
    "ops":[("vbr","Modo:","Mode:",[(-1,"CBR (el bitrate elegido)","CBR (the chosen bitrate)"),(0,"VBR, calidad máxima (V0)","VBR, top quality (V0)"),(2,"VBR, muy alta (V2)","VBR, very high (V2)"),(4,"VBR, alta (V4)","VBR, high (V4)")],"VBR: el bitrate cambia según lo que suena; mejor calidad por tamaño.","VBR: the bitrate changes with the sound; better quality for its size."),
           ("joint","Estéreo conjunto:","Joint stereo:",[(1,"Sí (por defecto)","Yes (default)"),(0,"No (estéreo separado)","No (separate stereo)")],"Aprovecha lo que tienen en común los dos canales: mejor calidad por tamaño.","Uses what both channels share: better quality for its size.")],
    "extra":("Argumentos propios de FFmpeg:","Own FFmpeg arguments:")},
- "opus":{"tit":"Opus","nota":("Lo que no toques queda en automático.","Whatever you do not touch stays automatic."),
+ "opus":{"tit":"Opus","nota":("Lo que no toques queda en automático. Bitrate orientativo: voz (Uso «Voz»), 32-64 kbps; música estéreo, 128-192; 5.1, 256-448; 7.1, 384-512.",
+                                 "Whatever you do not touch stays automatic. Suggested bitrate: speech (Use «Speech»), 32-64 kbps; stereo music, 128-192; 5.1, 256-448; 7.1, 384-512."),
    "ops":[("vbr","Bitrate:","Bitrate:",[("on","Variable (por defecto)","Variable (default)"),("constrained","Variable limitado","Constrained variable"),("off","Fijo (CBR)","Constant (CBR)")],"Variable: mejor calidad por tamaño; fijo: tamaño exacto.","Variable: better quality for its size; constant: exact size."),
           ("app","Uso:","Use:",[("audio","Música y cine (por defecto)","Music and film (default)"),("voip","Voz","Speech"),("lowdelay","Poco retardo","Low delay")],"Para qué se afina el códec.","What the codec is tuned for."),
           ("trama","Duración de la trama:","Frame duration:",[(20,"20 ms (por defecto)","20 ms (default)"),(10,"10 ms","10 ms"),(40,"40 ms","40 ms"),(60,"60 ms","60 ms")],"Tramas más largas: algo más eficientes; más cortas: menos retardo.","Longer frames: slightly more efficient; shorter: less delay.")],
@@ -2723,6 +2996,7 @@ def _separ_auto(W,I,R,V):
     if lr:p.append(cl((m(lr)-15.0)/10.0,0.0,1.0))         # contraste 15 LU: tranquila; 25 LU: mucha acción (lo normal en cine, 15-25)
     a=m(p) if p else 0.5;obj=-7.0+6.0*a;w=m(list(W.values()))
     xm=0.3+0.7*a*a;x=cl((10.0**((obj-w)/20.0)-1.0)/0.7,-1.0,xm);s=min(int(round(15*x)),int(15*xm+1e-9))   # una tranquila, como mucho +4 (el +3 de antes); una de mucha acción, hasta +15 (el tope)
+    s=int(round(0.7*s))   # (JMG, 4-12) más prudente: mejor quedarse corto que pasarse
     tipo=V("de mucha acción","with lots of action") if a>=0.66 else (V("tranquila","calm") if a<0.33 else V("intermedia","in between"))
     return s,V(f"película {tipo} ({a*100:.0f} %) · separación medida {w:+.1f} dB, la que le va {obj:+.1f} dB → {s:+d} (el central no se toca)",
                f"movie {tipo} ({a*100:.0f} %) · measured separation {w:+.1f} dB, the right one {obj:+.1f} dB → {s:+d} (the center is not touched)")
@@ -2985,6 +3259,7 @@ class AudioProcessorGUI:
         self.pconf={}   # (ruta, idx) -> config completa de esa pista
         self.pmark={}   # ruta -> {idx: True/False} marca procesar
         self.ptitulo={} # (ruta, idx) -> titulo de la pista procesada
+        self.pidioma={} # (JMG, 4-12) (ruta, idx) -> idioma puesto a mano
         self.ptramos={} # (ruta, idx) -> {"tl": tramos, "d": delay inicial con el que se midieron}
         self.pactual=None  # (ruta, idx) pista actualmente cargada
         self.pnombre={}   # (JMG, 25-11) ruta -> nombre de lo que sale, escrito a mano
@@ -3025,14 +3300,14 @@ class AudioProcessorGUI:
         self.var_guardar_sal=tk.StringVar(value="defecto")  # fijo: la salida siempre arranca por defecto (MKV)
         self.var_pa=tk.StringVar(value="")
         self.var_ga=tk.StringVar(value="")
-        self.var_titulo_pista=tk.StringVar(value="")
-        for n in ["fl","fr","fc","lfe","bl","br","voz","amb","efc","sub","eq_bass","eq_mids","eq_treble","gdin_val","din_val"]:
+        self.var_titulo_pista=tk.StringVar(value="");self.var_idioma_pista=tk.StringVar(value="")
+        for n in ["fl","fr","fc","lfe","bl","br","sl","sr","voz","amb","efc","sub","eq_bass","eq_mids","eq_treble","gdin_val","din_val"]:
             setattr(self,f"var_{n}",tk.DoubleVar(value=1 if n=="din_val" else 0))
         self.agregados=set()   # (JMG, 20-11) los archivos agregados (➕ Agregar): solo esos se procesan
-        self.var_bm=tk.IntVar(value=0);self.var_bm_corte=tk.IntVar(value=90)
+        self.var_bm=tk.IntVar(value=0);self.var_bm_corte=tk.IntVar(value=120)   # (JMG, 4-12) 120 Hz
         self.var_db=tk.DoubleVar(value=0);self.var_db_corte=tk.IntVar(value=90)
         self.var_separ=tk.DoubleVar(value=0)   # (JMG, 27-11) Separación de canales (-10..+10)   # (JMG, 8-11) 90 Hz
-        self.var_gdin_front=tk.DoubleVar(value=0);self.var_gdin_tras=tk.DoubleVar(value=0);self.var_gdin_cent=tk.DoubleVar(value=0);self.var_din_modo=tk.IntVar(value=0);self.var_din_modo_c=tk.IntVar(value=0);self.var_din_ui_c=tk.IntVar(value=3);self.var_din_azid=tk.IntVar(value=0);self.var_din_fc=tk.DoubleVar(value=0);self.var_din_ft=tk.DoubleVar(value=0);self.var_din_lfe=tk.DoubleVar(value=0)
+        self.var_gdin_front=tk.DoubleVar(value=0);self.var_gdin_tras=tk.DoubleVar(value=0);self.var_gdin_cent=tk.DoubleVar(value=0);self.var_din_modo=tk.IntVar(value=0);self.var_din_modo_c=tk.IntVar(value=0);self.var_din_ui_c=tk.IntVar(value=3);self.var_din_modo_t=tk.IntVar(value=0);self.var_din_ui_t=tk.IntVar(value=2);self.var_din_azid=tk.IntVar(value=0);self.var_din_fc=tk.DoubleVar(value=0);self.var_din_ft=tk.DoubleVar(value=0);self.var_din_tr=tk.DoubleVar(value=0);self.var_din_lfe=tk.DoubleVar(value=0)
         self.var_limp=tk.IntVar(value=0);self.var_declick=tk.BooleanVar(value=False);self.var_declip=tk.BooleanVar(value=False)
         self.var_suav=tk.IntVar(value=0)
         self._auto_bts={}
@@ -3048,7 +3323,7 @@ class AudioProcessorGUI:
         self.var_downmix_lfe=tk.BooleanVar(value=True)
         self.var_destino_carpeta=tk.StringVar(value="")
         self.var_layout=tk.StringVar(value="—")
-        self.var_layout_sal=tk.StringVar(value="5.1");self._lay_g=False;self._cw={"FC":[],"LFE":[],"BL":[],"BR":[],"BMDB":[]};self._px={};self._gx={};self._eqr={}
+        self.var_layout_sal=tk.StringVar(value="5.1");self._lay_g=False;self._cw={"FC":[],"LFE":[],"BL":[],"BR":[],"SL":[],"SR":[],"BMDB":[]};self._px={};self._gx={};self._eqr={}
         self.var_formato=tk.StringVar(value=DEF_FMT)
         self.var_techo_pres=tk.StringVar(value="Sin límite");self.var_techo_gd=tk.StringVar(value="Sin límite");self.var_techo_pd=tk.StringVar(value="Sin límite")
         self.var_bitrate=tk.StringVar(value="640 kbps")
@@ -3056,10 +3331,10 @@ class AudioProcessorGUI:
         self._opc_aud={}   # (JMG, 12-11) opciones avanzadas del formato de la pista: {códec: ajustes}
         self.var_din_desc=tk.StringVar(value="\n\n\n")   # (JMG, 28-11) sin el «Off»
         self.var_eq_group=tk.StringVar(value="front")
-        self.var_delay_fl=tk.DoubleVar(value=0);self.var_delay_fr=tk.DoubleVar(value=0)
+        self.var_delay_fl=tk.DoubleVar(value=0);self.var_delay_fr=tk.DoubleVar(value=0);self.var_delay_sl=tk.DoubleVar(value=0);self.var_delay_sr=tk.DoubleVar(value=0)   # (JMG, 1-12) los laterales del 7.1
         self.var_delay_fc=tk.DoubleVar(value=0);self.var_delay_bl=tk.DoubleVar(value=0)
         self.var_delay_br=tk.DoubleVar(value=0)
-        for g,pref in [("f","front"),("t","tras"),("c","cent")]:
+        for g,pref in [("f","front"),("t","tras"),("l","lat"),("c","cent")]:   # (JMG, 3-12) con los laterales
             for i in (1,2,3):
                 setattr(self,f"var_eq{pref}_b{i}_f",tk.IntVar(value=[100,1000,5000][i-1]))
                 setattr(self,f"var_eq{pref}_b{i}_g",tk.DoubleVar(value=0))
@@ -3071,11 +3346,11 @@ class AudioProcessorGUI:
         _b3=["16 bits","24 bits","32 float"]
         self.formatos_down={"AC3":["96 kbps","112 kbps","128 kbps","160 kbps","192 kbps","224 kbps","256 kbps","320 kbps","384 kbps","448 kbps","512 kbps","576 kbps","640 kbps"],"EAC3":["64 kbps","96 kbps","128 kbps","160 kbps","192 kbps","224 kbps","256 kbps","320 kbps","384 kbps","448 kbps","512 kbps","640 kbps"],
                             "DTS":["768 kbps","1536 kbps"],"AAC":["128 kbps","192 kbps","256 kbps","320 kbps"],"MP3":["128 kbps","192 kbps","256 kbps","320 kbps"],
-                            "FLAC":["16 bits","24 bits"],"WAV":list(_b3),"WAV Split":list(_b3),"RF64":list(_b3),"W64":list(_b3)}
+                            "FLAC":["16 bits","24 bits"],"Opus":["64 kbps","96 kbps","128 kbps","160 kbps","192 kbps","256 kbps"],"WAV":list(_b3),"WAV Split":list(_b3),"RF64":list(_b3),"W64":list(_b3)}
         self.formatos_mono={"AC3":["64 kbps","80 kbps","96 kbps","112 kbps","128 kbps","160 kbps","192 kbps","224 kbps","256 kbps","320 kbps"],"EAC3":["48 kbps","64 kbps","96 kbps","128 kbps","160 kbps","192 kbps","256 kbps"],"DTS":["768 kbps"],
                             "AAC":["96 kbps","128 kbps","192 kbps"],"MP3":["96 kbps","128 kbps","192 kbps"],
-                            "FLAC":["16 bits","24 bits"],"WAV":list(_b3),"RF64":list(_b3),"W64":list(_b3)}
-        self.formatos={"Passthrough":[self._vt("Sin conversión","No conversion")],"AC3":["224 kbps","256 kbps","320 kbps","384 kbps","448 kbps","512 kbps","576 kbps","640 kbps"],"EAC3":["192 kbps","224 kbps","256 kbps","320 kbps","384 kbps","448 kbps","512 kbps","576 kbps","640 kbps","768 kbps","1024 kbps","1536 kbps"],"DTS":["768 kbps","1536 kbps"],"AAC":["192 kbps","256 kbps","320 kbps","512 kbps"],"FLAC":["16 bits","24 bits"],"WAV":["16 bits","24 bits","32 float"],"WAV Split":["16 bits","24 bits","32 float"],"RF64":["16 bits","24 bits","32 float"],"W64":["16 bits","24 bits","32 float"],"TRUEHD":["16/48k","24/48k","24/96k"]}
+                            "FLAC":["16 bits","24 bits"],"Opus":["32 kbps","48 kbps","64 kbps","96 kbps","128 kbps"],"WAV":list(_b3),"RF64":list(_b3),"W64":list(_b3)}
+        self.formatos={"Passthrough":[self._vt("Sin conversión","No conversion")],"AC3":["224 kbps","256 kbps","320 kbps","384 kbps","448 kbps","512 kbps","576 kbps","640 kbps"],"EAC3":["192 kbps","224 kbps","256 kbps","320 kbps","384 kbps","448 kbps","512 kbps","576 kbps","640 kbps","768 kbps","1024 kbps","1536 kbps"],"DTS":["768 kbps","1536 kbps"],"AAC":["192 kbps","256 kbps","320 kbps","512 kbps"],"FLAC":["16 bits","24 bits"],"Opus":["192 kbps","256 kbps","384 kbps","448 kbps","512 kbps"],"WAV":["16 bits","24 bits","32 float"],"WAV Split":["16 bits","24 bits","32 float"],"RF64":["16 bits","24 bits","32 float"],"W64":["16 bits","24 bits","32 float"],"TRUEHD":["16/48k","24/48k","24/96k"]}
         _o=list(self.formatos);_o.remove("TRUEHD");_o.insert(_o.index("EAC3")+1,"TRUEHD");self.formatos={k:self.formatos[k] for k in _o}   # (JMG, 16-11) TrueHD detrás de los Dolby
         def _con_aften(fs):   # (JMG, 9-11) «Aften Dolby Digital» justo antes del «AC3» de FFmpeg, con sus mismos bitrates
             n={}
@@ -3232,6 +3507,9 @@ class AudioProcessorGUI:
         s.configure("Horizontal.TScale",arrowsize=11,sliderlength=14,lightcolor="#7d7d7d",darkcolor="#5a5a5a",bordercolor="#454545")   # (JMG, 8-11) pequeños y,
         s.map("Horizontal.TScale",lightcolor=[("disabled","#eeebe7")],darkcolor=[("disabled","#cfcdc8")],bordercolor=[("disabled","#9e9a91")])   # activos, tirador oscuro
         s.map("H.TScale",background=[("active",CF),("!active",CF)],troughcolor=[("active",CSB),("!active",CSB)])
+        try:   # (Julián, 6-12) ↑ ↓ en cualquier deslizador: al de arriba o al de abajo; ← → mueven su valor
+            self.root.bind_class("TScale","<Up>",lambda e:self._sl_vecino(e,-1));self.root.bind_class("TScale","<Down>",lambda e:self._sl_vecino(e,1))
+        except Exception:pass
         # Progressbar
         s.configure("V.Horizontal.TProgressbar",troughcolor=CPT,background=CPB,bordercolor=CPT,lightcolor=CPB,darkcolor=CPB,borderwidth=0,thickness=14)
         # Notebook
@@ -3293,8 +3571,18 @@ class AudioProcessorGUI:
             if "truehd" not in (t.stdout or "").lower():self._log("[!] No TrueHD. Fallback DTS.")
         except Exception:pass
     def _det(self,ruta):
+        """(JMG, 4-12) lo leído del archivo, con el idioma puesto a mano; una combinada sin idioma, el de su central"""
+        ps=self._det0(ruta)
         try:
-            p=rh([FFPROBE,"-v","error","-show_entries","stream=index,codec_type,codec_name,channels,channel_layout,bit_rate,profile,start_time:stream_disposition=attached_pic:stream_tags=language,title:format=format_name,start_time","-of","json",ruta],timeout=20)
+            for i_,p_ in enumerate(ps or []):
+                lg=getattr(self,"pidioma",{}).get((ruta,i_))
+                if not lg and (p_.get("lang") or "und")=="und":lg=getattr(self,"_comb_lang",{}).get(ruta)
+                if lg:p_["lang"]=lg
+        except Exception:pass
+        return ps
+    def _det0(self,ruta):
+        try:
+            p=rh([FFPROBE,"-v","error","-show_entries","stream=index,codec_type,codec_name,channels,channel_layout,bit_rate,profile,start_time:stream_disposition=attached_pic,original:stream_tags=language,title:format=format_name,start_time","-of","json",ruta],timeout=20)
             if p.returncode!=0:return []
             data=json.loads(p.stdout or "{}");out=[]
             def _f(v):
@@ -3312,7 +3600,7 @@ class AudioProcessorGUI:
                 t=s.get("tags",{}) or {}
                 st=_f(s.get("start_time"));ini=(st-ref) if st is not None else 0.0
                 if abs(ini)>60:ini=0.0   # valor raro: no se toca
-                out.append({"orden":len(out),"index_global":s.get("index","?"),"codec":(s.get("codec_name") or "?").upper(),"perfil":s.get("profile") or "","channels":s.get("channels","?"),"layout":s.get("channel_layout") or "?","sr":s.get("sample_rate"),"bit_rate":s.get("bit_rate"),"lang":(t.get("language") or "und").lower(),"title":t.get("title") or "","profile":(s.get("profile") or ""),
+                out.append({"orden":len(out),"original":bool((s.get("disposition") or {}).get("original")),"index_global":s.get("index","?"),"codec":(s.get("codec_name") or "?").upper(),"perfil":s.get("profile") or "","channels":s.get("channels","?"),"layout":s.get("channel_layout") or "?","sr":s.get("sample_rate"),"bit_rate":s.get("bit_rate"),"lang":(t.get("language") or "und").lower(),"title":t.get("title") or "","profile":(s.get("profile") or ""),
                             "ini":round(ini,4),"start":st})
             return out
         except Exception as e:self._log(f"[!] {e}");return []
@@ -3427,8 +3715,34 @@ class AudioProcessorGUI:
     def _dur(self,ruta):
         try:
             p=rh([FFPROBE,"-v","error","-show_entries","format=duration","-of","default=noprint_wrappers=1:nokey=1",ruta],timeout=15)
-            return float((p.stdout or "0").strip() or 0)
-        except (ValueError,Exception):return 0.0
+            v=(p.stdout or "").strip().splitlines()
+            if v and v[0].strip() not in ("","N/A") and float(v[0])>0:return float(v[0])
+        except (ValueError,Exception):pass
+        return self._dur_leida(ruta)   # (JMG, 3-12) sin duración en la cabecera (TrueHD suelto)
+    def _dur_leida(self,ruta):
+        """(JMG, 3-12) la duración de un archivo que no la trae en la cabecera: se lee entero sin decodificar, una vez (se recuerda mientras
+        no cambie). Desde el hilo principal no se espera (0 mientras tanto); desde los hilos de trabajo, sí"""
+        try:st=os.stat(ruta);firma=(st.st_size,st.st_mtime)
+        except OSError:return 0.0
+        k=os.path.normcase(os.path.abspath(ruta));mem=self.__dict__.setdefault("_dur_mem",{});evs=self.__dict__.setdefault("_dur_ev",{})
+        q=mem.get(k)
+        if q and q[0]==firma and q[1] is not None:return q[1]
+        if not q or q[0]!=firma:
+            e=threading.Event();evs[k]=e;mem[k]=(firma,None)
+            def leer(e=e):
+                d=0.0
+                try:
+                    p=rh([FFMPEG,"-hide_banner","-nostats","-i",ruta,"-map","0:a:0","-c","copy","-f","null","-"],timeout=3600)
+                    m=re.findall(r"time=(\d+):(\d+):([\d.]+)",p.stderr or "")
+                    if m:h_,mi_,s_=m[-1];d=int(h_)*3600+int(mi_)*60+float(s_)
+                except Exception:pass
+                mem[k]=(firma,d);e.set()
+                if d:self._ls(f"[DUR] {os.path.basename(ruta)}: "+self._vt("duración leída del archivo (no venía en la cabecera): ","duration read from the file (not in the header): ")+time.strftime("%H:%M:%S",time.gmtime(d)))
+            threading.Thread(target=leer,daemon=True).start()
+        if threading.current_thread() is threading.main_thread():return 0.0
+        e=evs.get(k)
+        if e:e.wait(3700)
+        q=mem.get(k);return float(q[1] or 0.0) if q else 0.0
     def _es_m(self,l):
         return any(k in l.lower() for k in ["5.1","5.0","7.1","6.1","7.0","3.1","4.0","4.1","quad"])
     def _multi_cp(self):
@@ -3477,6 +3791,11 @@ class AudioProcessorGUI:
                 tt=f" · {p['title']}" if p["title"] else ""
                 pref=f"[{os.path.basename(ruta)}] " if multi else ""
                 self.lp.insert("end",f"{pref}#{p['orden']}  [{p['lang']}]  {_nombre_codec(p['codec'],p.get('perfil'))}  {p['layout']} ({p['channels']}ch){bt}{tt}")
+        _ou=getattr(self,"_orden_usr",None)
+        if _ou and len(self._multi_tracks)>1:   # (JMG, 4-12) el orden puesto con ⬆/⬇ se mantiene al volver a seleccionar archivos
+            _pos={t_:n_ for n_,t_ in enumerate(_ou)}
+            _k=sorted([t_ for t_ in self._multi_tracks if t_ in _pos],key=_pos.get);_it=iter(_k)
+            self._multi_tracks=[next(_it) if t_ in _pos else t_ for t_ in self._multi_tracks]
         self._pintar_pistas()
 
         # Restaurar selecciones guardadas
@@ -3598,6 +3917,7 @@ class AudioProcessorGUI:
         if idx > 0:
             self.lp.selection_clear(0, "end")
             self._multi_tracks[idx], self._multi_tracks[idx-1] = self._multi_tracks[idx-1], self._multi_tracks[idx]
+            self._orden_usr=list(self._multi_tracks)+[t_ for t_ in getattr(self,"_orden_usr",[]) if t_ not in self._multi_tracks]   # (JMG, 4-12) el orden de la lista, a mano
             self._pintar_pistas()
             self.lp.selection_set(idx-1)
             self.lp.activate(idx-1)
@@ -3611,6 +3931,7 @@ class AudioProcessorGUI:
         if idx < len(self._multi_tracks)-1:
             self.lp.selection_clear(0, "end")
             self._multi_tracks[idx], self._multi_tracks[idx+1] = self._multi_tracks[idx+1], self._multi_tracks[idx]
+            self._orden_usr=list(self._multi_tracks)+[t_ for t_ in getattr(self,"_orden_usr",[]) if t_ not in self._multi_tracks]   # (JMG, 4-12) el orden de la lista, a mano
             self._pintar_pistas()
             self.lp.selection_set(idx+1)
             self.lp.activate(idx+1)
@@ -3654,6 +3975,20 @@ class AudioProcessorGUI:
                     if ruta in self.sel_por_archivo:self.sel_por_archivo[ruta].discard(idx)
         self._pintar_pistas()
 
+    def _guardar_idioma(self,e=None):
+        """(JMG, 4-12) el idioma de la pista activa, a mano: a la lista, a la información de antes de procesar y al MKV"""
+        if not self.pactual:return
+        ruta,idx=self.pactual
+        ps=self.pc.get(ruta) or []
+        if idx>=len(ps):return
+        v=(self.var_idioma_pista.get() or "").strip().lower();v=v.split()[0] if v else "und"
+        if not re.fullmatch(r"[a-z]{2,3}",v):v=ps[idx].get("lang") or "und"
+        self.var_idioma_pista.set(v)
+        if (ps[idx].get("lang") or "und")==v:return
+        self.pidioma[(ruta,idx)]=v;ps[idx]["lang"]=v
+        self._log(f"[IDIOMA] {os.path.basename(ruta)} #{idx}: {v}")
+        try:self._pintar_pistas()
+        except Exception:pass
     def _guardar_titulo(self,e=None):
         if not self.pactual:return
         ruta,idx=self.pactual
@@ -3662,16 +3997,27 @@ class AudioProcessorGUI:
     def _pista_nombre(self,cfg,con_ef):
         """(JMG, 28-11) el nombre de la pista que sale: «Aften AC3 384 kbps + Efectos», «FFmpeg DTS 768 kbps»... (None: Passthrough)"""
         cfg=cfg or {};fmt=str(cfg.get("formato") or "")
-        if not fmt or fmt=="Passthrough":return None
+        if not fmt:return None
+        if fmt=="Passthrough":return "Original"   # (JMG, 5-12) la que sale tal cual
         enc,cod=(("Aften","AC3") if AFTEN else ("FFmpeg","AC3")) if fmt==AF_FMT else ("FFmpeg",fmt)
         br=self._br_cfg(cfg).replace(" (Aften)","")
         return " ".join(x for x in (enc,cod,br) if x)+(self._vt(" + Efectos"," + Effects") if con_ef else "")
+    def _nom_ext_a(self,ruta,p):
+        """(Julián, 6-12) la pista que sale tal cual de un archivo de solo audio (añadido aparte): su códec y su bitrate; None si lleva vídeo"""
+        try:
+            if self._vcod(ruta):return None
+            n=_nombre_codec(p.get("codec"),p.get("perfil"));c=str(p.get("codec") or "").lower()
+            if c in ("flac","alac","truehd","mlp","wavpack","tta","ape") or c.startswith("pcm_"):return n
+            k=int(p.get("bit_rate") or 0)//1000
+            return f"{n} {k} kbps" if k else n
+        except Exception:return None
     def _tit_auto_txt(self,ruta,idx,cfg=None):
         """el nombre automático de una pista, con sus ajustes (los de la pantalla si es la activa)"""
         try:
             cfg=cfg or (self._snap() if self.pactual==(ruta,idx) else self.pconf.get((ruta,idx))) or {}
             p=next((x for x in (self.pc.get(ruta) or []) if x.get("orden")==idx),{}) or {}
-            return self._pista_nombre(cfg,self._cfg_con_ef(cfg,int(p.get("channels") or 0))) or ""
+            n_=self._pista_nombre(cfg,self._cfg_con_ef(cfg,int(p.get("channels") or 0))) or ""
+            return (self._nom_ext_a(ruta,p) or n_) if n_=="Original" else n_   # (Julián, 6-12) de un archivo de solo audio: códec y bitrate
         except Exception:return ""
     def _tit_mostrar(self):
         """(JMG, 28-11) la casilla del título: el automático (si nadie lo ha cambiado), al día con los ajustes"""
@@ -3729,6 +4075,8 @@ class AudioProcessorGUI:
             t=self.ptitulo.get((ruta,idx),"")
             if t in (None,"Jmg procesada"):t=self._tit_auto_txt(ruta,idx);self._tit_auto_vis=t   # (JMG, 28-11) el nombre de lo que sale
             self.var_titulo_pista.set(t)
+            try:self.var_idioma_pista.set((self.pc.get(ruta) or [])[idx].get("lang") or "und")   # (JMG, 4-12)
+            except Exception:self.var_idioma_pista.set("und")
             # Asegurar que el campo esta activo
             self.en_tit.configure(state="normal",bg=CDN,fg=CT,insertbackground=CT)
 
@@ -3764,6 +4112,9 @@ class AudioProcessorGUI:
     def _upmix(self):
         if not self.files:
             return
+        if getattr(self,"_comb_top",None) is not None and getattr(self,"pactual",None) not in getattr(self,"_comb_up_vistas",set()):   # (Julián, 6-12) con «Combinar pistas» abierta, cada pista en No la primera vez; quien quiera, lo activa con el puntito
+            self._comb_up_vistas=set(getattr(self,"_comb_up_vistas",set()))|{getattr(self,"pactual",None)}
+            if self.var_upmix.get()!="N":self.var_upmix.set("N")
         if self._es_m(self.var_layout.get()):
             self.var_upmix.set("N")
             self._cfgw(self.rb_no,state="disabled");self._cfgw(self.rb_si,state="disabled")
@@ -3975,6 +4326,7 @@ class AudioProcessorGUI:
         m.add_command(label=V("Cortar","Cut"),command=lambda:w.event_generate("<<Cut>>"),state="normal" if ed else "disabled")
         m.add_command(label=V("Copiar","Copy"),command=lambda:w.event_generate("<<Copy>>"))
         m.add_command(label=V("Pegar","Paste"),command=lambda:w.event_generate("<<Paste>>"),state="normal" if ed else "disabled")
+        m.add_command(label=V("Eliminar","Delete"),command=lambda:w.event_generate("<<Clear>>"),state="normal" if ed else "disabled")   # (Julián, 7-12)
         m.add_separator()
         def todo():
             try:w.select_range(0,"end");w.icursor("end")
@@ -4026,7 +4378,7 @@ class AudioProcessorGUI:
         q=lambda x:(int(round(x/float(step))*step) if float(step).is_integer() else round(round(x/float(step))*step,2))   # (JMG, 19-11) también de 0,5 en 0,5
         if lbl:(ttk.Label(p,text=lbl) if lw>=20 else ttk.Label(p,text=lbl,width=lw)).grid(row=r,column=cl,sticky="w",padx=5,pady=3)
         e=ttk.Scale(p,from_=a,to=b,variable=var,orient="horizontal",length=int(sl*0.75))
-        e.grid(row=r,column=cs,padx=(5,1),pady=3)
+        e.grid(row=r,column=cs,padx=(5,4),pady=3,sticky="ew")   # (Julián, 7-12) el deslizador llena su columna: más ancho
         ve=tk.StringVar(value=self._fv(var.get()))
         en=tk.Entry(p,textvariable=ve,width=6,justify="center",bg=CDN,fg=CT,insertbackground=CT,relief="flat",highlightthickness=1,highlightbackground=CSB,highlightcolor=CID,borderwidth=0,readonlybackground=CDN,disabledbackground=CDN)
         en.grid(row=r,column=cv,padx=(1,5),pady=3)
@@ -4091,7 +4443,7 @@ class AudioProcessorGUI:
                     try:var.set(a if x<a+0.5 else a+1)
                     finally:_gm[0]=False
             self._tra(var,msnap,e);oc()
-        # flechas del teclado: clic en el deslizador y ← → (o ↑ ↓) lo mueven de uno en uno
+        # flechas del teclado: clic en el deslizador y ← → lo mueven de uno en uno; ↑ ↓ pasan al de arriba o al de abajo (Julián, 6-12)
         paso=step or (0.5 if isinstance(var,tk.DoubleVar) and ((b-a)<=40 or mute) else 1)
         e.configure(takefocus=1);e.bind("<Button-1>",lambda ev:e.focus_set(),add="+")
         def mv(ev,s):
@@ -4103,7 +4455,7 @@ class AudioProcessorGUI:
             elif mute and s>0 and self._raw(var)<=a+0.5:v=a+1   # de Mute hacia arriba: -30
             var.set(int(v) if float(paso).is_integer() else v)
             return "break"
-        for k_,s_ in (("<Left>",-1),("<Down>",-1),("<Right>",1),("<Up>",1)):e.bind(k_,lambda ev,s_=s_:mv(ev,s_))
+        for k_,s_ in (("<Left>",-1),("<Right>",1)):e.bind(k_,lambda ev,s_=s_:mv(ev,s_))   # (Julián, 6-12) ↑ ↓: _sl_vecino (bind_class en _estilo)
         e.configure(cursor="hand2");return e,en
     def _caja_auto(self,p,cmd):
         """(JMG, 14-11) «Auto» del mismo ancho y alto que las casillas de valor (una tk.Entry de 6): un marco de ese tamaño exacto con el
@@ -4199,7 +4551,7 @@ class AudioProcessorGUI:
         self._ayuda_flotante(cb,self._vt("Ningún pico pasará de este nivel. «Sin límite» puede saturar si subes mucho el efecto.","No peak will go above this level. «No limit» can clip if you raise the effect a lot."))
         return cb
     def _build(self):
-        self._cw={"FC":[],"LFE":[],"BL":[],"BR":[],"BMDB":[]};self._px={};self._gx={};self._eqr={}
+        self._cw={"FC":[],"LFE":[],"BL":[],"BR":[],"SL":[],"SR":[],"BMDB":[]};self._px={};self._gx={};self._eqr={}
         top=ttk.Frame(self.root)
         top.pack(side="top",fill="x",padx=10,pady=(10,5))
         ttk.Label(top,text=" Archivos / Files ",font=("",10,"bold")).pack(anchor="w",padx=5,pady=(0,4))
@@ -4289,7 +4641,7 @@ class AudioProcessorGUI:
         self.btn_agr=ttk.Button(row1,text="➕ "+self._vt("Agregar","Add to queue"),command=self._agregar_ap);self.btn_agr.pack(side="left",padx=(0,12))   # (JMG, 20-11) a la derecha, debajo de la lista, como en Jmg VideoEncoder
         self._ayuda_flotante(self.btn_agr,self._vt("Pasa los archivos seleccionados a la lista de pistas, con sus ajustes.\nLos archivos agregados llevan ✔ y son los que se procesan.",
                                           "Passes the selected files to the track list, with their settings.\nAdded files have a ✔ and are the ones that get processed."))
-        ttk.Label(row1,text=self._vt("Acciones:","Actions:"),font=("",9,"bold")).pack(side="left",padx=(0,6))
+        ttk.Label(row1,text=self._vt("Acciones","Actions"),font=("",9,"bold")).pack(side="left",padx=(0,6))
         self.btn_sel_all=ttk.Button(row1,text=self._vt("Seleccionar todas","Select all"),command=self._sel_todas)
         self.btn_sel_all.pack(side="left",padx=2)
         self.btn_del_pista=ttk.Button(row1,text=T("btn_del_orig"),command=self._eliminar_pista)
@@ -4319,6 +4671,12 @@ class AudioProcessorGUI:
         self.en_tit.bind("<Control-Button-1>",self._menu_titulo)
         self.en_tit.bind("<FocusOut>",self._guardar_titulo)
         self.en_tit.bind("<Return>",self._guardar_titulo)
+        ttk.Label(row2,text=self._vt("Idioma","Language"),font=("",9)).pack(side="left",padx=(0,4))   # (JMG, 4-12) se puede poner el idioma
+        self.cmb_idioma=ttk.Combobox(row2,textvariable=self.var_idioma_pista,values=["spa  Español","eng  English","cat  Català","fre  Français","ger  Deutsch","ita  Italiano","por  Português","jpn  日本語","chi  中文","rus  Русский","hin  हिन्दी","kor  한국어","und  —"],width=12)
+        self.cmb_idioma.pack(side="left",padx=(0,8))
+        for ev_ in ("<<ComboboxSelected>>","<FocusOut>","<Return>"):self.cmb_idioma.bind(ev_,self._guardar_idioma)
+        self._ayuda_flotante(self.cmb_idioma,self._vt("Idioma de la pista: se elige o se escribe el código de tres letras, como spa, eng o cat.\nVa a la lista, a la información de antes de procesar y al MKV.","Track language: pick it or type the three-letter code, like spa, eng or cat.\nIt goes to the list, to the information before processing and to the MKV."))
+        self._sin_arch.append(self.cmb_idioma)
         self.btn_cons=ttk.Button(row1,text="💾 "+self._vt("Conservar original","Keep original"),command=self._conservar_orig)   # (JMG, 28-11); (29-11) en «Acciones», detrás de «Aplicar a todas»
         self.btn_cons.pack(side="left",padx=2)
         self._sin_arch.append(self.btn_cons)
@@ -4336,7 +4694,7 @@ class AudioProcessorGUI:
         self._ayuda_flotante(self.btn_pausa,self._vt("Para el procesado sin perder nada;\n«▶ Continuar» lo sigue donde estaba.","Pauses the processing without losing anything;\n«▶ Resume» carries on where it was."))
         if not getattr(self,"_pausa_tick_on",False):self._pausa_tick_on=True;self.root.after(500,self._pausa_tick)
         self.btn_c=ttk.Button(bot,text=T("cancelar"),command=self._cancel,state="disabled");self.btn_c.pack(side="left",padx=4)
-        _br=ttk.Button(bot,text=T("resetear"),command=self._rst);_br.pack(side="left",padx=4)
+        _br=ttk.Button(bot,text=T("resetear"),command=self._rst);_br.pack(side="left",padx=4);self._btn_rst_=_br
         self.chk_rst_all=ttk.Checkbutton(bot,text=self._vt("Todo","All"),variable=self.var_reset_all,style="G.TCheckbutton")
         self.chk_rst_all.pack(side="left",padx=(0,4))
         self.btn_ud=ttk.Button(bot,text="↶ "+self._vt("Deshacer","Undo"),command=self._deshacer,state="disabled");self.btn_ud.pack(side="left",padx=(8,2))
@@ -4396,8 +4754,77 @@ class AudioProcessorGUI:
     def _tit_ne_g(self,*ks):
         vs=[getattr(self,"var_"+k) for k in ks if hasattr(self,"var_"+k)]
         return (vs,lambda vs=vs:any(not self._tit_ne(v.get(),0) for v in vs))
+    def _salida_verde_reg(self):
+        """(JMG, 5-12) pestaña Salida: el título de cada apartado en nuestro verde si algo suyo no está como al arrancar"""
+        vd=getattr(self,"var_destino_modo",None) or getattr(self,"var_dest_modo",None)
+        if vd is None or not hasattr(self,"nb"):return
+        INT=("TCheckbutton","TRadiobutton","TCombobox","TEntry","TSpinbox","TScale","Checkbutton","Radiobutton","Entry","Spinbox","Scale")
+        def hijos(w):
+            for c in w.winfo_children():
+                yield c;yield from hijos(c)
+        def vars_de(w,todas=False,solo=False):
+            out=[]
+            for x in ([w] if solo else [w]+list(hijos(w))):
+                try:
+                    if not todas and x.winfo_class() not in INT:continue
+                except Exception:continue
+                for o in ("variable","textvariable"):
+                    try:
+                        v=str(x.cget(o))
+                        if v:out.append(v)
+                    except Exception:pass
+            return out
+        def es_tit(x):
+            try:return x.winfo_class()=="TLabel" and "bold" in str(x.cget("font")) and bool(str(x.cget("text")).strip())
+            except Exception:return False
+        tab=None
+        try:
+            for tb in self.nb.tabs():
+                t_=self.root.nametowidget(tb)
+                if str(vd) in vars_de(t_,True):tab=t_;break
+        except Exception:return
+        if tab is None:return
+        ini=getattr(self,"_sal_ini",None)
+        if ini is None:ini=self._sal_ini={}
+        L=[]
+        for w in hijos(tab):
+            if not es_tit(w):continue
+            hs=w.master.winfo_children();vs=[]
+            for x in hs[hs.index(w)+1:]:
+                if es_tit(x):break
+                if any(es_tit(y) for y in hijos(x)):   # (Julián, 6-12) un marco con el título siguiente dentro (o uno oculto): lo de antes de ese título, y para
+                    for y in hijos(x):
+                        if es_tit(y):break
+                        vs+=vars_de(y,solo=True)
+                    break
+                vs+=vars_de(x)
+            if not vs and w.master is not tab:   # (VE) el título en su propio marco: lo que viene detrás del marco
+                p_=w.master;hs=p_.master.winfo_children()
+                for x in hs[hs.index(p_)+1:]:
+                    if es_tit(x) or any(es_tit(y) for y in hijos(x)):break
+                    vs+=vars_de(x)
+            for v in vs:
+                if v not in ini:
+                    try:ini[v]=str(self.root.globalgetvar(v))
+                    except Exception:pass
+            vs=[v for v in vs if v in ini]
+            if vs:L.append((w,vs,str(w.cget("foreground"))))
+        self._sal_tits=L
+        if not getattr(self,"_sal_tick_on",False):self._sal_tick_on=True;self.root.after(1000,self._salida_verde_tick)
+    def _salida_verde_tick(self):
+        for w,vs,fg0 in getattr(self,"_sal_tits",[]):
+            try:
+                if not w.winfo_exists():continue
+                on=any(str(self.root.globalgetvar(v))!=self._sal_ini.get(v) for v in vs)
+                fg=VERDE_JMG if on else fg0
+                if str(w.cget("foreground"))!=fg:w.configure(foreground=fg)
+            except Exception:pass
+        try:self.root.after(1000,self._salida_verde_tick)
+        except Exception:pass
     def _tit_registrar(self,raiz):
         """(JMG, 21-11) el título de cada efecto, en nuestro verde cuando está puesto"""
+        try:self._salida_verde_reg()   # (JMG, 5-12) y los apartados de la pestaña Salida
+        except Exception:pass
         try:G=self._tit_grupos()
         except Exception:return
         def hijos(w):
@@ -4480,8 +4907,8 @@ class AudioProcessorGUI:
         def tramos():
             try:return bool(self.pactual and self.ptramos.get(tuple(self.pactual)))
             except Exception:return False
-        ch=lambda:any(ne(getattr(self,"var_"+k)) for k in ("fl","fr","fc","lfe","bl","br"))
-        eq=lambda:any(ne(getattr(self,"var_"+k)) for k in ("eq_bass","eq_mids","eq_treble")) or any(ne(getattr(self,f"var_eq{a}_b{i}_g")) for a in ("front","tras","cent") for i in (1,2,3))
+        ch=lambda:any(ne(getattr(self,"var_"+k)) for k in ("fl","fr","fc","lfe","bl","br","sl","sr"))
+        eq=lambda:any(ne(getattr(self,"var_"+k)) for k in ("eq_bass","eq_mids","eq_treble")) or any(ne(getattr(self,f"var_eq{a}_b{i}_g")) for a in ("front","tras","lat","cent") for i in (1,2,3))
         return {T("master"):lambda:ne(self.var_master),T("escanear"):lambda:ne(self.var_master),T("norm_auto"):lambda:bool(self.var_master_auto.get()),
                 T("norm_ya"):lambda:bool(self.var_master_auto.get()),"🎯 "+V("Calcular delay","Calculate delay"):lambda:ne(self.var_delay_init),
                 "✂ "+V("Corregir por tramos","Fix by parts"):tramos,T("auto_vol"):ch,T("auto_ton"):eq}
@@ -4501,13 +4928,13 @@ class AudioProcessorGUI:
         z=lambda *ks:[(k,0) for k in ks]
         g[T("presencia")]=d(*z("voz","amb","efc","sub"),("techo_pres","techo"));g[V("Separación de canales","Channel separation")]=d(("separ",0))
         # (JMG, 28-11) el «EQ 3 bandas» ya no está: lo suyo pasa al EQ Avanzado
-        g[T("eq_adv")]=d(*[(f"eq{a}_b{i}_g",0) for a in ("front","tras","cent") for i in (1,2,3)],*[(f"eq{a}_b{i}_f",(100,1000,5000)[i-1]) for a in ("front","tras","cent") for i in (1,2,3)])
-        g[V("Suavizado digital","Digital smoothing")]=d(("suav",0));g[T("bm")]=d(("bm",0),("bm_corte",90));g[T("db")]=d(("db",0),("db_corte",90))
+        g[T("eq_adv")]=d(*[(f"eq{a}_b{i}_g",0) for a in ("front","tras","lat","cent") for i in (1,2,3)],*[(f"eq{a}_b{i}_f",(100,1000,5000)[i-1]) for a in ("front","tras","lat","cent") for i in (1,2,3)])
+        g[V("Suavizado digital","Digital smoothing")]=d(("suav",0));g[T("bm")]=d(("bm",0),("bm_corte",120));g[T("db")]=d(("db",0),("db_corte",90))
         g[T("gama")]=d(*z("gdin_front","gdin_tras","gdin_cent"),("techo_gd","techo"))
-        g[T("pd")]=d(("din_modo",0),("din_azid",0),("din_ft",0),("din_fc",0),("din_lfe",0),("techo_pd","techo"))
+        g[T("pd")]=d(("din_modo",0),("din_azid",0),("din_ft",0),("din_tr",0),("din_fc",0),("din_lfe",0),("techo_pd","techo"))
         g[T("limp_tit")]=d(*z("limp","declick","declip"));g[T("norm_alt")]=d(*z("dyn_norm","speech_norm"))
-        g[V("Volumen por canal","Volume per channel")]=d(*z("fl","fr","fc","lfe","bl","br"))
-        g[T("delay_tit")]=d(*z("delay_fl","delay_fr","delay_fc","delay_bl","delay_br"))
+        g[V("Volumen por canal","Volume per channel")]=d(*z("fl","fr","fc","lfe","bl","br","sl","sr"))
+        g[T("delay_tit")]=d(*z("delay_fl","delay_fr","delay_fc","delay_bl","delay_br","delay_sl","delay_sr"))
         g[T("sync_tit")]=([self.var_delay_init,self.var_fps_from,self.var_fps_to,self.var_fps_metodo],
                           lambda:not self._tit_ne(self.var_delay_init.get(),0) or str(self.var_fps_from.get())!=str(self.var_fps_to.get()) or str(self.var_fps_metodo.get())!="tono")
         for t_,e_ in self._adv_titulos().items():   # (JMG, 22-11) con un ajuste avanzado cambiado, también en verde
@@ -4624,7 +5051,7 @@ class AudioProcessorGUI:
         ops=[(V("Mostrar ","Show ")+T("titulo"),self._bandeja_volver)]
         if getattr(self,"procesando",False):
             ops+=[None,(V("Procesando: ","Processing: ")+f"{int(float(self.prog['value']))} %",None,G),(V("⏹ Cancelar el proceso","⏹ Cancel the process"),self._cancel)]
-        ops+=[None,(V("Al terminar:","When done:"),None,G)]
+        ops+=[None,(V("Al terminar","When done"),None,G)]
         a=self.var_al_terminar.get()
         for k,t in (("nada",T("al_nada")),("salir",T("al_salir")),("apagar",T("al_apagar")),("suspender",T("al_suspender"))):ops.append(("      "+t,lambda k=k:self._fin_poner(k),C if a==k else 0))
         ab=getattr(self,"var_abrir",None) or getattr(self,"var_abrir_dest",None)
@@ -4640,11 +5067,42 @@ class AudioProcessorGUI:
         if not hasattr(self,"_tip_fijo"):self._tip_fijo={}
         for ev,f in (("<Enter>",self._tip_entrar),("<Leave>",self._tip_quitar),("<ButtonPress>",self._tip_quitar),("<KeyPress>",self._tip_quitar)):
             self.root.bind_all(ev,f,add="+")
+    def _sl_vecino(self,e,d):
+        """(Julián, 6-12) ↑/↓ en un deslizador: pasa al de arriba (d=-1) o al de abajo (d=1) de la misma ventana; ← → mueven su valor"""
+        try:
+            w=e.widget;top=w.winfo_toplevel();x0=w.winfo_rootx()+w.winfo_width()//2;y0=w.winfo_rooty()+w.winfo_height()//2;cs=[];pila=[top]
+            while pila:
+                p=pila.pop()
+                for c in p.winfo_children():
+                    try:
+                        if c.winfo_toplevel() is not top:continue
+                        pila.append(c)
+                        if c is w or c.winfo_class()!="TScale" or not c.winfo_viewable() or c.instate(["disabled"]):continue
+                        dy=(c.winfo_rooty()+c.winfo_height()//2-y0)*d
+                        if dy>3:cs.append((dy,abs(c.winfo_rootx()+c.winfo_width()//2-x0),c))
+                    except Exception:pass
+            if cs:
+                m_=min(t[0] for t in cs)
+                min((t for t in cs if t[0]<=m_+6),key=lambda t:t[1])[2].focus_set()
+        except Exception:pass
+        return "break"
+    def _fin_bloq(self,on):
+        """(Julián, 7-12) con la ventana de combinar abierta, el «Al terminar» de la ventana principal, apagado: esa ventana tiene el suyo"""
+        self._fin_bloqueado=bool(on)
+        try:
+            w=self.cmb_fin
+            if on:w.configure(state="disabled")
+            else:w.configure(state="readonly" if (self.files or not hasattr(self,"_sin_arch")) else "disabled")
+        except Exception:pass
     def _tip_entrar(self,e):
         self._tip_quitar()
         try:
             w=e.widget
             if isinstance(w,str) or w is getattr(self,"_tip_visto",None):return   # (JMG, 26-11) ya se fue sola: hasta salir y volver a entrar
+            if getattr(self,"_bp_prev",None) is not None or getattr(self,"_combinando",False):   # (Julián, 6-12) procesando o combinando: lo apagado, sin descripción
+                try:
+                    if (w.instate(["disabled"]) if isinstance(w,ttk.Widget) else str(w.cget("state"))=="disabled"):return
+                except Exception:pass
             txt=self._tip_texto(w)
         except Exception:return
         if txt:self._tip_id=self.root.after(self._TIP_RETRASO,lambda:self._tip_mostrar(w,txt))
@@ -4727,6 +5185,7 @@ class AudioProcessorGUI:
                     c_,p=p[1:].split("@",1)
                     if c_!=cls:continue
                 if (n==p[1:]) if p.startswith("=") else n.startswith(p):return (a if es else b)+self._tip_rango(w)   # (JMG, 1-12) con su rango
+                if p.endswith(":") and n==p.lstrip("=")[:-1]:return (a if es else b)+self._tip_rango(w)   # (Julián, 7-12) etiquetas ya sin «:»
         return None
     def _tip_rango(self,w):
         """(JMG, 1-12) hasta dónde llega el deslizador (ya no va en su etiqueta): « Va de 0 a 15.»"""
@@ -4851,6 +5310,8 @@ class AudioProcessorGUI:
         (("subwoofer (lfe)","subwoofer (lfe)"),"Volumen del subwoofer, en dB.","Subwoofer volume, in dB."),
         (("trasero izq","surround left","surround izq"),"Volumen del altavoz trasero izquierdo, en dB.","Volume of the left surround speaker, in dB."),
         (("trasero der","surround right","surround der"),"Volumen del altavoz trasero derecho, en dB.","Volume of the right surround speaker, in dB."),
+        (("lateral izq","side left"),"Volumen del altavoz lateral izquierdo (solo con 7.1), en dB.","Volume of the left side speaker (7.1 only), in dB."),   # (JMG, 3-12)
+        (("lateral der","side right"),"Volumen del altavoz lateral derecho (solo con 7.1), en dB.","Volume of the right side speaker (7.1 only), in dB."),
         (("volumen por canal","volume per channel"),"El volumen de cada altavoz por separado. «Auto» los equilibra entre todos (el central no se toca; el subwoofer, un poco por debajo).","The volume of each speaker separately. «Auto» balances them all (the center is not touched; the subwoofer, a little below)."),
         # --- sincronización ---
         (("sincronización del subtítulo","sincronización","synchronization"),"Para que la pista vaya a la vez que la imagen: framerate y delay.","So the track goes with the picture: framerate and delay."),
@@ -4884,11 +5345,11 @@ class AudioProcessorGUI:
         (("gama dinámica / compresión","dynamic range / compression"),"A la izquierda, más contraste entre lo flojo y lo fuerte; a la derecha, compresión: suben los sonidos flojos (de noche).","To the left, more contrast between quiet and loud; to the right, compression: quiet sounds go up (at night)."),
         (("delanteros y traseros","fronts and surrounds"),"Gama dinámica o compresión de todos los altavoces menos el central.","Dynamic range or compression of all speakers except the center."),
         (("frontales (fl/fr)","front (fl/fr)"),"Gama dinámica de los delanteros: más contraste.","Dynamic range of the fronts: more contrast."),
-        (("traseros (bl/br)","surround (bl/br)"),"Gama dinámica de los traseros: más contraste.","Dynamic range of the surrounds: more contrast."),
+        (("traseros/laterales","surround/side"),"Gama dinámica de los traseros (BL/BR) y, con una pista 7.1, también de los laterales (SL/SR): más contraste.","Dynamic range of the surrounds (BL/BR) and, with a 7.1 track, the sides (SL/SR) too: more contrast."),
         (("gama dinámica","dynamic range"),"Aumenta el contraste: los sonidos flojos bajan y los fuertes se quedan igual. Esconde ruidos y eco.","Increases the contrast: quiet sounds go down and loud ones stay. Hides noise and echo."),
         (("procesado dinámico","dynamic processing"),"Elevación (sube lo flojo), Impacto (lo fuerte destaca) o las dos cosas, por grupos de altavoces.","Elevation (raises the quiet), Impact (the loud stands out) or both, per speaker group."),
         (("modo:","mode:"),"1 Elevación: sube lo flojo · 2 Impacto: lo fuerte destaca · 3 las dos cosas.","1 Elevation: raises the quiet · 2 Impact: the loud stands out · 3 both."),
-        (("front./traseros","front/rear"),"Intensidad para los delanteros y traseros (0 = sin efecto).","Strength for the fronts and surrounds (0 = no effect)."),
+        (("front./tras./lat.","front/rear/side"),"Intensidad para los delanteros, los traseros y, con una pista 7.1, los laterales (0 = sin efecto).","Strength for the fronts, the surrounds and, with a 7.1 track, the sides (0 = no effect)."),
         (("=central:","=center:","central 0-10","center 0-10"),"Intensidad para el central (0 = sin efecto).","Strength for the center (0 = no effect)."),
         (("=central","=center"),"Solo el canal central, el de los diálogos.","Only the center channel, the dialogue one."),
         (("=frontales","=front"),"El grupo de los altavoces delanteros.","The front speakers group."),
@@ -4935,7 +5396,7 @@ class AudioProcessorGUI:
         (("downmix","downmix"),"Convierte una pista 5.1 o 7.1 en estéreo (Dolby: los traseros quedan codificados para Pro Logic).","Turns a 5.1 or 7.1 track into stereo (Dolby: the surrounds stay encoded for Pro Logic)."),
         (("incluir subwoofer","include subwoofer"),"En el downmix, el subwoofer también se suma (-10 dB).","In the downmix, the subwoofer is added too (-10 dB)."),
         (("canales de salida","output channels"),"Cuántos canales tendrá el resultado; los que sobran se suman a los demás.","How many channels the result has; the extra ones are added to the others."),
-        (("formato de salida","output format"),"Formato del resultado: Aften Dolby Digital, AC3, E-AC3, DTS, AAC, FLAC, WAV...","Result format: Aften Dolby Digital, AC3, E-AC3, DTS, AAC, FLAC, WAV..."),
+        (("formato de salida","output format"),"Formato del resultado: Aften Dolby Digital, AC3, E-AC3, DTS, AAC, Opus, FLAC, WAV...","Result format: Aften Dolby Digital, AC3, E-AC3, DTS, AAC, Opus, FLAC, WAV..."),
         (("bitrate / modo","bitrate / mode"),"Calidad del formato elegido. Con Aften en VBR manda la calidad de su ventana.","Quality of the chosen format. With Aften in VBR its window's quality rules."),
         (("opciones...","options..."),"Opciones avanzadas del formato de esta pista (lo más importante; lo que no se toca queda en automático).","Advanced options of this track's format (the most important; whatever is not touched stays automatic)."),
         (("aften","aften"),"Ajustes de Aften de esta pista: CBR o VBR, ancho de banda, gama dinámica e información del flujo.","This track's Aften settings: CBR or VBR, bandwidth, dynamic range and bitstream information."),
@@ -5136,7 +5597,7 @@ class AudioProcessorGUI:
         try:top.update_idletasks();top.geometry(f"+{self.root.winfo_rootx()+120}+{self.root.winfo_rooty()+80}");top.grab_set()
         except Exception:pass
         self._opc_leer=leer;self._opc_poner=poner;self._opc_aceptar=aceptar;self._opc_cerrar=cerrar   # (para las pruebas)
-    _OPC_AP={"AC3":"ac3","EAC3":"eac3","AAC":"aac","FLAC":"flac","MP3":"mp3","DTS":"dts"}   # formato de salida -> sus opciones avanzadas
+    _OPC_AP={"AC3":"ac3","EAC3":"eac3","AAC":"aac","FLAC":"flac","MP3":"mp3","DTS":"dts","Opus":"opus"}   # (JMG, 3-12) Opus   # formato de salida -> sus opciones avanzadas
     def _opc_ap_cod(self,fmt=None):
         return self._OPC_AP.get(fmt or self.var_formato.get())
     def _opc_ap_args(self,fmt,cfg):
@@ -5284,9 +5745,9 @@ class AudioProcessorGUI:
         self._tmdb_top=top
         cab=ttk.Frame(top);cab.pack(fill="x",padx=12,pady=(12,6))
         vt=tk.StringVar(value=t0);va=tk.StringVar(value=a0)
-        ttk.Label(cab,text=V_("Película:","Movie:")).pack(side="left")
+        ttk.Label(cab,text=V_("Película","Movie")).pack(side="left")
         e1=self._tmdb_entrada(cab,vt,38);e1.pack(side="left",padx=6,ipady=3)
-        ttk.Label(cab,text=V_("Año:","Year:")).pack(side="left",padx=(8,0))
+        ttk.Label(cab,text=V_("Año","Year")).pack(side="left",padx=(8,0))
         e2=self._tmdb_entrada(cab,va,6);e2.pack(side="left",padx=6,ipady=3)
         bb=ttk.Button(cab,text="🔍 "+V_("Buscar","Search"));bb.pack(side="left",padx=6)
         pie=ttk.Frame(top);pie.pack(side="bottom",fill="x",padx=12,pady=(6,12))
@@ -5307,7 +5768,14 @@ class AudioProcessorGUI:
         def rueda(e_):
             try:cv.yview_scroll(int(-e_.delta/120) or (-1 if e_.delta>0 else 1),"units")
             except Exception:pass
-        cv.bind("<Enter>",lambda e_:cv.bind_all("<MouseWheel>",rueda));cv.bind("<Leave>",lambda e_:cv.unbind_all("<MouseWheel>"))
+        def _rd_fuera(e_):   # (JMG, 5-12) al pasar del fondo a un póster también llega «Leave»: solo se suelta si sale de verdad
+            try:
+                w_=cv.winfo_containing(e_.x_root,e_.y_root)
+                if w_ is not None and str(w_).startswith(str(cv)):return
+            except Exception:pass
+            cv.unbind_all("<MouseWheel>")
+        cv.bind("<Enter>",lambda e_:cv.bind_all("<MouseWheel>",rueda));cv.bind("<Leave>",_rd_fuera)
+        top.bind("<Destroy>",lambda e_:e_.widget is top and cv.unbind_all("<MouseWheel>"),add="+")
         res=[];sel={"p":None,"w":None};fotos=[];gen=[0]
         def hilo(f,ok):
             def run():
@@ -5442,7 +5910,7 @@ class AudioProcessorGUI:
         try:top.iconbitmap(self.root.iconbitmap())
         except Exception:pass
         cab=ttk.Frame(top);cab.pack(fill="x",padx=14,pady=(12,6))
-        ttk.Label(cab,text="🌐 "+self._vt("Idioma de la ayuda:","Help language:")).pack(side="left",padx=(0,8))
+        ttk.Label(cab,text="🌐 "+self._vt("Idioma de la ayuda","Help language")).pack(side="left",padx=(0,8))
         nombres=[n for _,n in AYUDA_IDIOMAS];cods=[c for c,_ in AYUDA_IDIOMAS]
         si_=_idioma_sistema()   # (JMG, 13-11) con la interfaz en inglés, la ayuda en el idioma de Windows si lo tiene (ruso, hindi...)
         lg=getattr(self,"_ayuda_lg",None) or ("es" if IDIOMA=="es" else (si_ if (si_ in cods and si_ not in ("es","en")) else (IDIOMA if IDIOMA in cods else "es")))
@@ -5490,7 +5958,20 @@ class AudioProcessorGUI:
         pintar(lg)
         ttk.Button(top,text=T("cerrar"),command=top.destroy).pack(pady=(0,12))
     def _cfgd(self):
-        return {"separ":self.var_separ.get(),"master":self.var_master.get(),"master_auto":self.var_master_auto.get(),"loudnorm_target":self.var_loudnorm_target.get(),"loudnorm_passes":self.var_loudnorm_passes.get(),"dyn_norm":self.var_dyn_norm.get(),"speech_norm":self.var_speech_norm.get(),"norm_vol":self.var_norm_vol.get(),"loudnorm_vol":self.var_loudnorm_vol.get(),"gdin_vol":self.var_gdin_vol.get(),"din_vol":self.var_din_vol.get(),"fps_from":self.var_fps_from.get(),"fps_to":self.var_fps_to.get(),"fps_metodo":self.var_fps_metodo.get(),"delay_init":self.var_delay_init.get(),"remux":self.var_remux.get(),"remux_subs":self.var_remux_subs.get(),"remux_caps":self.var_remux_caps.get(),"remux_adj":self.var_remux_adj.get(),"remux_meta":self.var_remux_meta.get(),"remux_nucleo":self.var_remux_nucleo.get(),"fl":self.var_fl.get(),"fr":self.var_fr.get(),"fc":self.var_fc.get(),"lfe":self.var_lfe.get(),"bl":self.var_bl.get(),"br":self.var_br.get(),"voz":self.var_voz.get(),"amb":self.var_amb.get(),"efc":self.var_efc.get(),"sub":self.var_sub.get(),"eq_bass":self.var_eq_bass.get(),"eq_mids":self.var_eq_mids.get(),"eq_treble":self.var_eq_treble.get(),"eqfront_b1_f":self.var_eqfront_b1_f.get(),"eqfront_b1_g":self.var_eqfront_b1_g.get(),"eqfront_b2_f":self.var_eqfront_b2_f.get(),"eqfront_b2_g":self.var_eqfront_b2_g.get(),"eqfront_b3_f":self.var_eqfront_b3_f.get(),"eqfront_b3_g":self.var_eqfront_b3_g.get(),"eqtras_b1_f":self.var_eqtras_b1_f.get(),"eqtras_b1_g":self.var_eqtras_b1_g.get(),"eqtras_b2_f":self.var_eqtras_b2_f.get(),"eqtras_b2_g":self.var_eqtras_b2_g.get(),"eqtras_b3_f":self.var_eqtras_b3_f.get(),"eqtras_b3_g":self.var_eqtras_b3_g.get(),"eqcent_b1_f":self.var_eqcent_b1_f.get(),"eqcent_b1_g":self.var_eqcent_b1_g.get(),"eqcent_b2_f":self.var_eqcent_b2_f.get(),"eqcent_b2_g":self.var_eqcent_b2_g.get(),"eqcent_b3_f":self.var_eqcent_b3_f.get(),"eqcent_b3_g":self.var_eqcent_b3_g.get(),"delay_fl":self.var_delay_fl.get(),"delay_fr":self.var_delay_fr.get(),"delay_fc":self.var_delay_fc.get(),"delay_bl":self.var_delay_bl.get(),"delay_br":self.var_delay_br.get(),"bm":self.var_bm.get(),"bm_corte":self.var_bm_corte.get(),"db":self.var_db.get(),"db_corte":self.var_db_corte.get(),"gdin_front":self.var_gdin_front.get(),"gdin_tras":self.var_gdin_tras.get(),"gdin_cent":self.var_gdin_cent.get(),"din_modo":self.var_din_modo.get(),"din_modo_c":self.var_din_modo_c.get(),"din_azid":self.var_din_azid.get(),"din_val":self.var_din_val.get(),"din_fc":self.var_din_fc.get(),"din_ft":self.var_din_ft.get(),"din_lfe":self.var_din_lfe.get(),"limp":self.var_limp.get(),"declick":self.var_declick.get(),"declip":self.var_declip.get(),"suav":self.var_suav.get(),"upmix":self.var_upmix.get(),"upmix_central":self.var_upmix_central.get(),"upmix_voz":self.var_upmix_voz.get(),"formato":self.var_formato.get(),"bitrate":self.var_bitrate.get(),"dup_modo":self.var_dup_modo.get(),"downmix":self.var_downmix.get(),"layout":self.var_layout_sal.get(),"downmix_modo":self.var_downmix_modo.get(),"downmix_lfe":self.var_downmix_lfe.get(),"destino_modo":self.var_destino_modo.get(),"destino_carpeta":self.var_destino_carpeta.get(),"al_terminar":self.var_al_terminar.get(),"techo_pres":self.var_techo_pres.get(),"techo_gd":self.var_techo_gd.get(),"techo_pd":self.var_techo_pd.get()}
+        return {"sl":self.var_sl.get(),"sr":self.var_sr.get(),"delay_sl":self.var_delay_sl.get(),"delay_sr":self.var_delay_sr.get(),"separ":self.var_separ.get(),"master":self.var_master.get(),"master_auto":self.var_master_auto.get(),"loudnorm_target":self.var_loudnorm_target.get(),"loudnorm_passes":self.var_loudnorm_passes.get(),"dyn_norm":self.var_dyn_norm.get(),"speech_norm":self.var_speech_norm.get(),"norm_vol":self.var_norm_vol.get(),"loudnorm_vol":self.var_loudnorm_vol.get(),"gdin_vol":self.var_gdin_vol.get(),"din_vol":self.var_din_vol.get(),"fps_from":self.var_fps_from.get(),"fps_to":self.var_fps_to.get(),"fps_metodo":self.var_fps_metodo.get(),"delay_init":self.var_delay_init.get(),"remux":self.var_remux.get(),"remux_subs":self.var_remux_subs.get(),"remux_caps":self.var_remux_caps.get(),"remux_adj":self.var_remux_adj.get(),"remux_meta":self.var_remux_meta.get(),"remux_nucleo":self.var_remux_nucleo.get(),"fl":self.var_fl.get(),"fr":self.var_fr.get(),"fc":self.var_fc.get(),"lfe":self.var_lfe.get(),"bl":self.var_bl.get(),"br":self.var_br.get(),"voz":self.var_voz.get(),"amb":self.var_amb.get(),"efc":self.var_efc.get(),"sub":self.var_sub.get(),"eq_bass":self.var_eq_bass.get(),"eq_mids":self.var_eq_mids.get(),"eq_treble":self.var_eq_treble.get(),"eqfront_b1_f":self.var_eqfront_b1_f.get(),"eqfront_b1_g":self.var_eqfront_b1_g.get(),"eqfront_b2_f":self.var_eqfront_b2_f.get(),"eqfront_b2_g":self.var_eqfront_b2_g.get(),"eqfront_b3_f":self.var_eqfront_b3_f.get(),"eqfront_b3_g":self.var_eqfront_b3_g.get(),"eqtras_b1_f":self.var_eqtras_b1_f.get(),"eqtras_b1_g":self.var_eqtras_b1_g.get(),"eqtras_b2_f":self.var_eqtras_b2_f.get(),"eqtras_b2_g":self.var_eqtras_b2_g.get(),"eqtras_b3_f":self.var_eqtras_b3_f.get(),"eqtras_b3_g":self.var_eqtras_b3_g.get(),"eqcent_b1_f":self.var_eqcent_b1_f.get(),"eqcent_b1_g":self.var_eqcent_b1_g.get(),"eqcent_b2_f":self.var_eqcent_b2_f.get(),"eqcent_b2_g":self.var_eqcent_b2_g.get(),"eqcent_b3_f":self.var_eqcent_b3_f.get(),"eqcent_b3_g":self.var_eqcent_b3_g.get(),**{f"eqlat_b{i}_{x}":getattr(self,f"var_eqlat_b{i}_{x}").get() for i in (1,2,3) for x in ("f","g")},"delay_fl":self.var_delay_fl.get(),"delay_fr":self.var_delay_fr.get(),"delay_fc":self.var_delay_fc.get(),"delay_bl":self.var_delay_bl.get(),"delay_br":self.var_delay_br.get(),"bm":self.var_bm.get(),"bm_corte":self.var_bm_corte.get(),"db":self.var_db.get(),"db_corte":self.var_db_corte.get(),"gdin_front":self.var_gdin_front.get(),"gdin_tras":self.var_gdin_tras.get(),"gdin_cent":self.var_gdin_cent.get(),"din_modo":self.var_din_modo.get(),"din_modo_c":self.var_din_modo_c.get(),"din_modo_t":self.var_din_modo_t.get(),"din_azid":self.var_din_azid.get(),"din_val":self.var_din_val.get(),"din_fc":self.var_din_fc.get(),"din_ft":self.var_din_ft.get(),"din_tr":self.var_din_tr.get(),"din_lfe":self.var_din_lfe.get(),"limp":self.var_limp.get(),"declick":self.var_declick.get(),"declip":self.var_declip.get(),"suav":self.var_suav.get(),"upmix":self.var_upmix.get(),"upmix_central":self.var_upmix_central.get(),"upmix_voz":self.var_upmix_voz.get(),"formato":self.var_formato.get(),"bitrate":self.var_bitrate.get(),"dup_modo":self.var_dup_modo.get(),"downmix":self.var_downmix.get(),"layout":self.var_layout_sal.get(),"downmix_modo":self.var_downmix_modo.get(),"downmix_lfe":self.var_downmix_lfe.get(),"destino_modo":self.var_destino_modo.get(),"destino_carpeta":self.var_destino_carpeta.get(),"al_terminar":self.var_al_terminar.get(),"techo_pres":self.var_techo_pres.get(),"techo_gd":self.var_techo_gd.get(),"techo_pd":self.var_techo_pd.get()}
+    def _din_t_sync(self,de):
+        """(JMG, 4-12) el modo de traseros/laterales (desplegable propio): din_modo_t; 0 = el 2"""
+        if getattr(self,"_dts_on",False):return
+        self._dts_on=True
+        try:
+            if de=="ui":
+                v=int(self.var_din_ui_t.get() or 2)
+                if int(self.var_din_modo_t.get() or 0)!=v:self.var_din_modo_t.set(v)
+            else:
+                v=int(self.var_din_modo_t.get() or 0) or 2
+                if int(self.var_din_ui_t.get() or 0)!=v:self.var_din_ui_t.set(v)
+        except Exception:pass
+        finally:self._dts_on=False
     def _din_c_sync(self,de):
         """(JMG, 28-11) el modo del central (desplegable propio): din_modo_c; 0 = el de frontales y traseros"""
         if getattr(self,"_dcs_on",False):return
@@ -5518,7 +5999,7 @@ class AudioProcessorGUI:
             return
         self._din_sync_on=True
         try:
-            sl=(self.var_din_ft,self.var_din_fc,self.var_din_lfe);hay=any(abs(float(v.get() or 0))>1e-9 for v in sl)
+            sl=(self.var_din_ft,self.var_din_tr,self.var_din_fc,self.var_din_lfe);hay=any(abs(float(v.get() or 0))>1e-9 for v in sl)
             if de=="modo":
                 m=int(self.var_din_modo.get() or 0)
                 if m:self.var_din_ui.set(m)
@@ -5553,18 +6034,28 @@ class AudioProcessorGUI:
                 except (ValueError,tk.TclError):v.set(dd)
         for k,v in [("separ",self.var_separ),("master",self.var_master),("fl",self.var_fl),("fr",self.var_fr),("fc",self.var_fc),("lfe",self.var_lfe),("bl",self.var_bl),("br",self.var_br),("voz",self.var_voz),("amb",self.var_amb),("efc",self.var_efc),("sub",self.var_sub),("eq_bass",self.var_eq_bass),("eq_mids",self.var_eq_mids),("eq_treble",self.var_eq_treble),("eqfront_b1_f",self.var_eqfront_b1_f),("eqfront_b1_g",self.var_eqfront_b1_g),("eqfront_b2_f",self.var_eqfront_b2_f),("eqfront_b2_g",self.var_eqfront_b2_g),("eqfront_b3_f",self.var_eqfront_b3_f),("eqfront_b3_g",self.var_eqfront_b3_g),("eqtras_b1_f",self.var_eqtras_b1_f),("eqtras_b1_g",self.var_eqtras_b1_g),("eqtras_b2_f",self.var_eqtras_b2_f),("eqtras_b2_g",self.var_eqtras_b2_g),("eqtras_b3_f",self.var_eqtras_b3_f),("eqtras_b3_g",self.var_eqtras_b3_g),("eqcent_b1_f",self.var_eqcent_b1_f),("eqcent_b1_g",self.var_eqcent_b1_g),("eqcent_b2_f",self.var_eqcent_b2_f),("eqcent_b2_g",self.var_eqcent_b2_g),("eqcent_b3_f",self.var_eqcent_b3_f),("eqcent_b3_g",self.var_eqcent_b3_g),("delay_fl",self.var_delay_fl),("delay_fr",self.var_delay_fr),("delay_fc",self.var_delay_fc),("delay_bl",self.var_delay_bl),("delay_br",self.var_delay_br),("bm",self.var_bm),("db",self.var_db),("gdin_front",self.var_gdin_front),("gdin_tras",self.var_gdin_tras),("gdin_cent",self.var_gdin_cent),("din_modo",self.var_din_modo),("din_azid",self.var_din_azid),("gdin_vol",self.var_gdin_vol),("din_vol",self.var_din_vol)]:
             s(v,k)
+        for k_,v_ in (("sl",self.var_sl),("sr",self.var_sr),("delay_sl",self.var_delay_sl),("delay_sr",self.var_delay_sr)):   # (JMG, 1-12) sin ellos (ajustes de antes): a 0
+            try:v_.set(float(d.get(k_,0) or 0))
+            except (TypeError,ValueError,tk.TclError):v_.set(0)
         s(self.var_master_auto,"master_auto",False)
         try:   # (JMG, 28-11) sin «EQ 3 bandas»: lo suyo pasa al EQ Avanzado de los tres grupos (si estaba a 0; no iban juntos)
             e3=[float(d.get(k) or 0) for k in ("eq_bass","eq_mids","eq_treble")]
             if any(e3):
                 ad=(d.get("adv") or {}).get("eq3") or (getattr(self,"_adv",{}) or {}).get("eq3") or {}
                 fq=[int(round(float(ad.get(k_,f0)))) for k_,f0 in (("f_bass",100),("f_mids",1000),("f_treble",5000))]
-                if not any(float(getattr(self,f"var_eq{a_}_b{i_}_g").get() or 0) for a_ in ("front","tras","cent") for i_ in (1,2,3)):
-                    for a_ in ("front","tras","cent"):
+                if not any(float(getattr(self,f"var_eq{a_}_b{i_}_g").get() or 0) for a_ in ("front","tras","lat","cent") for i_ in (1,2,3)):
+                    for a_ in ("front","tras","lat","cent"):
                         for i_ in (1,2,3):
                             getattr(self,f"var_eq{a_}_b{i_}_g").set(int(round(e3[i_-1])));getattr(self,f"var_eq{a_}_b{i_}_f").set(fq[i_-1])
                 for v_ in (self.var_eq_bass,self.var_eq_mids,self.var_eq_treble):v_.set(0)
         except Exception:pass
+        try:   # (JMG, 3-12) los laterales tienen su EQ; en los ajustes de antes llevaban el de los traseros
+            _q=d if "eqlat_b1_g" in d else _eq_lat(d)
+            for i_ in (1,2,3):
+                for x_ in ("f","g"):
+                    k_=f"eqlat_b{i_}_{x_}"
+                    if k_ in _q:getattr(self,"var_"+k_).set(_q[k_])
+        except (TypeError,ValueError,tk.TclError):pass
         # Loading loudnorm_target safely
         tk_ = d.get("loudnorm_target", list(LNT.keys())[2])
         if tk_ not in LNT:
@@ -5588,9 +6079,9 @@ class AudioProcessorGUI:
         s(self.var_remux_adj,"remux_adj",True)
         s(self.var_remux_meta,"remux_meta",True)
         s(self.var_remux_nucleo,"remux_nucleo",False)
-        s(self.var_bm_corte,"bm_corte",90);s(self.var_db_corte,"db_corte",90)
-        self.var_din_modo_c.set(int(d.get("din_modo_c") or 0) if str(d.get("din_modo_c") or 0).isdigit() else 0);self.var_din_lfe.set(0)   # (JMG, 28-11) el modo del central; el subwoofer, sin Procesado dinámico
-        s(self.var_din_val,"din_val",1);s(self.var_din_fc,"din_fc",0);s(self.var_din_ft,"din_ft",0);s(self.var_din_lfe,"din_lfe",0);s(self.var_limp,"limp",0);s(self.var_declick,"declick",False);s(self.var_declip,"declip",False);s(self.var_upmix,"upmix","N")
+        s(self.var_bm_corte,"bm_corte",120);s(self.var_db_corte,"db_corte",90)
+        self.var_din_modo_c.set(int(d.get("din_modo_c") or 0) if str(d.get("din_modo_c") or 0).isdigit() else 0);self.var_din_modo_t.set(int(d.get("din_modo_t")) if str(d.get("din_modo_t","x")).isdigit() else (int(d.get("din_modo") or 0) if str(d.get("din_modo") or 0).isdigit() else 0));self.var_din_lfe.set(0)   # (JMG, 28-11) el modo del central; el subwoofer, sin Procesado dinámico
+        s(self.var_din_val,"din_val",1);s(self.var_din_fc,"din_fc",0);s(self.var_din_ft,"din_ft",0);s(self.var_din_tr,"din_tr",self.var_din_ft.get());s(self.var_din_lfe,"din_lfe",0);s(self.var_limp,"limp",0);s(self.var_declick,"declick",False);s(self.var_declip,"declip",False);s(self.var_upmix,"upmix","N")
         try:self.var_suav.set(int(d.get("suav",0) or 0))   # los ajustes de antes de la 7.0 no lo tienen
         except (TypeError,ValueError,tk.TclError):self.var_suav.set(0)
         s(self.var_techo_pres,"techo_pres","Sin límite");s(self.var_techo_gd,"techo_gd","Sin límite");s(self.var_techo_pd,"techo_pd","Sin límite")
@@ -5668,7 +6159,7 @@ class AudioProcessorGUI:
         var=tk.StringVar()
         if guardar:
             fn=ttk.Frame(f);fn.pack(fill="x",pady=(8,0))
-            ttk.Label(fn,text=V_("Nombre:","Name:")).pack(side="left")
+            ttk.Label(fn,text=V_("Nombre","Name")).pack(side="left")
             en=tk.Entry(fn,textvariable=var,bg=CDN,fg=CT,insertbackground=CT,relief="flat",highlightthickness=1,highlightbackground=CSB,highlightcolor=CID,borderwidth=0)
             en.pack(side="left",fill="x",expand=True,padx=(6,0),ipady=3);en.focus_set()
             lb.bind("<<ListboxSelect>>",lambda e:var.set(lb.get(lb.curselection()[0])) if lb.curselection() else None)
@@ -5676,7 +6167,7 @@ class AudioProcessorGUI:
             lb.selection_set(0);lb.activate(0);lb.focus_set()
         def ok(e=None):
             if guardar:
-                nf="".join(c_ for c_ in var.get().strip() if c_.isalnum() or c_ in " -_()").strip()
+                nf="".join(c_ for c_ in var.get().strip() if c_.isalnum() or c_ in " -_().").strip().rstrip(".").strip()   # (árbitro, 7-12) con el punto: «combinada 5.1»
                 if not nf:
                     self._toast(T("info_tit"),V_("Escribe un nombre para el preset.","Type a name for the preset."),seg=3);return
                 r_=os.path.join(pdir,nf+".json")
@@ -5691,6 +6182,33 @@ class AudioProcessorGUI:
         ttk.Button(bf,text=V_("Cancelar","Cancel"),command=top.destroy).pack(side="right")
         ttk.Button(bf,text=V_("Aceptar","OK"),command=ok).pack(side="right",padx=(0,6))
         lb.bind("<Double-Button-1>",ok);top.bind("<Return>",ok);top.bind("<Escape>",lambda e:top.destroy())
+        def menu_lb(e):   # (Julián, 7-12) botón derecho en la lista: copiar el nombre, pegarlo y eliminar el preset
+            i_=lb.nearest(e.y)
+            if i_<0 or i_>=lb.size():return "break"
+            lb.selection_clear(0,"end");lb.selection_set(i_);lb.activate(i_);n_=lb.get(i_)
+            if guardar:var.set(n_)
+            m=tk.Menu(top,tearoff=0)
+            def copiar():
+                try:top.clipboard_clear();top.clipboard_append(n_)
+                except Exception:pass
+            def pegar():
+                try:t_=str(top.clipboard_get()).strip()
+                except Exception:t_=""
+                if t_:var.set(t_[:120])
+            def eliminar():
+                if not messagebox.askyesno(top.title(),V_("¿Elimino el preset «%s»? No se puede deshacer.","Delete the preset «%s»? It cannot be undone.")%n_,parent=top):return
+                try:os.remove(os.path.join(pdir,n_+".json"))
+                except OSError as e_:messagebox.showerror(top.title(),str(e_),parent=top);return
+                lb.delete(i_)
+                if guardar and var.get()==n_:var.set("")
+            m.add_command(label=V_("Copiar nombre","Copy name"),command=copiar)
+            m.add_command(label=V_("Pegar nombre","Paste name"),command=pegar,state="normal" if guardar else "disabled")
+            m.add_separator()
+            m.add_command(label=V_("Eliminar preset","Delete preset"),command=eliminar)
+            try:m.tk_popup(e.x_root,e.y_root)
+            finally:m.grab_release()
+            return "break"
+        lb.bind("<Button-3>",menu_lb)
         try:
             self.root.update_idletasks();top.update_idletasks()
             x=self.root.winfo_rootx()+(self.root.winfo_width()-top.winfo_reqwidth())//2;y=self.root.winfo_rooty()+(self.root.winfo_height()-top.winfo_reqheight())//2
@@ -5849,9 +6367,9 @@ class AudioProcessorGUI:
                   self.var_master_auto,self.var_dyn_norm,self.var_speech_norm,
                   self.var_din_modo,self.var_din_azid,self.var_limp,self.var_declick,self.var_declip):
             v.trace_add("write",lambda *a:self._ex())
-        for _v in (self.var_din_val,self.var_din_ft,self.var_din_fc,self.var_din_lfe):_v.trace_add("write",lambda *a:self._din_lbl())
-        for _v in [self.var_eq_bass,self.var_eq_mids,self.var_eq_treble,self.var_suav,self.var_master,self.var_fl,self.var_fr,self.var_fc,self.var_lfe,self.var_bl,self.var_br]+\
-                  [getattr(self,f"var_eq{g}_b{i}_g") for g in ("front","tras","cent") for i in (1,2,3)]:
+        for _v in (self.var_din_val,self.var_din_ft,self.var_din_tr,self.var_din_fc,self.var_din_lfe):_v.trace_add("write",lambda *a:self._din_lbl())
+        for _v in [self.var_eq_bass,self.var_eq_mids,self.var_eq_treble,self.var_suav,self.var_master,self.var_fl,self.var_fr,self.var_fc,self.var_lfe,self.var_bl,self.var_br,self.var_sl,self.var_sr]+\
+                  [getattr(self,f"var_eq{g}_b{i}_g") for g in ("front","tras","lat","cent") for i in (1,2,3)]:
             _v.trace_add("write",lambda *a:self._ex_eqvol())
         self.var_din_modo.trace_add("write",lambda *a:self._din_lbl())
     def _ex(self):
@@ -5873,7 +6391,7 @@ class AudioProcessorGUI:
                 except (tk.TclError,ValueError):pass
             return False
         e3=no0(self.var_eq_bass,self.var_eq_mids,self.var_eq_treble)
-        ea=no0(*[getattr(self,f"var_eq{g}_b{i}_g") for g in ("front","tras","cent") for i in (1,2,3)])
+        ea=no0(*[getattr(self,f"var_eq{g}_b{i}_g") for g in ("front","tras","lat","cent") for i in (1,2,3)])
         su=no0(self.var_suav);li=no0(self.var_limp) or bool(self.var_declick.get()) or bool(self.var_declip.get())
         ga=no0(self.var_gdin_front,self.var_gdin_tras,self.var_gdin_cent);di=no0(self.var_din_modo)
         # Suavizado: ni con los ecualizadores ni con la Limpieza. Limpieza: ni con los ecualizadores, ni con Gama ni con Procesado
@@ -5883,7 +6401,7 @@ class AudioProcessorGUI:
         # con Upmix, ni Suavizado ni Limpieza
         if hasattr(self,"_w_suav"):self._cw_set(self._w_suav,not up and (su or not (e3 or ea or li)))
         if hasattr(self,"_w_limp"):self._cw_set(self._w_limp,not up and (li or not (e3 or ea or su or ga or di)))
-        ma=no0(self.var_master);ca=no0(self.var_fl,self.var_fr,self.var_fc,self.var_lfe,self.var_bl,self.var_br)
+        ma=no0(self.var_master);ca=no0(self.var_fl,self.var_fr,self.var_fc,self.var_lfe,self.var_bl,self.var_br,self.var_sl,self.var_sr)
         act=self._out_act()
         self._cw_set([self.sl_m,self.en_m],ma or not ca)
         for c,ws in self._w_vch.items():self._cw_set(ws,(ca or not ma) and (c in ("FL","FR") or c in act))
@@ -5918,7 +6436,7 @@ class AudioProcessorGUI:
             try:
                 self._cfgw(self.chk_ln,state="disabled")
                 self._cfgw(self.sl_dn,state="disabled");self._cfgw(self.sl_sn,state="disabled")
-                self._cfgw(self.cmb_din_modo,state="disabled");self._cfgw(self.cmb_din_modo_c,state="disabled")
+                self._cfgw(self.cmb_din_modo,state="disabled");self._cfgw(self.cmb_din_modo_c,state="disabled");self._cfgw(self.cmb_din_modo_t,state="disabled")
                 self._cfgw(self.sl_din_val,state="disabled")
                 self._cfgw(self.sl_din_lfe,state="disabled")
                 self._cfgw(self.sl_gv_vol,state="disabled"); self._cfgw(self.en_gv_vol,state="readonly",readonlybackground=CDN,bg=CDN,fg=CA)
@@ -5953,17 +6471,18 @@ class AudioProcessorGUI:
             activos = [("gama",gama_on),("din",din_on),("limp",limp_on)]
             n_act = sum(1 for _,v in activos if v)
 
-            def editable(mi_activo):
-                if n_act==0: return True
-                if mi_activo: return True
-                return False
+            def editable(mi_activo,k=None):
+                if mi_activo or n_act==0: return True
+                otros=[n_ for n_,v_ in activos if v_]
+                if k in ("gama","din"):otros=[n_ for n_ in otros if n_ not in ("gama","din")]   # (JMG, 1-12) la Gama y el Procesado, juntos sí
+                return not otros
 
             st_p="normal"   # Presencia es compatible con todos los efectos
             try:self._setp(st_p)
             except Exception:pass
 
             # Lógica Gama Dinámica
-            ed=editable(gama_on)
+            ed=editable(gama_on,"gama")
             st_g="normal" if (ed and not norm_on) else "disabled"
             for w in self._wg:
                 try:
@@ -5974,10 +6493,10 @@ class AudioProcessorGUI:
 
             self._auto_gd_estado()   # (JMG, 27-11) el «Auto» de Gama y el de Procesado, apagados cuando no se pueden usar
             # Lógica Procesado Dinámico
-            ed=editable(din_on)
+            ed=editable(din_on,"din")
             st_d="normal" if (ed and not norm_on) else "disabled"
             try:
-                self._cfgw(self.cmb_din_modo,state="readonly" if st_d=="normal" else "disabled");self._cfgw(self.cmb_din_modo_c,state="readonly" if st_d=="normal" else "disabled")
+                self._cfgw(self.cmb_din_modo,state="readonly" if st_d=="normal" else "disabled");self._cfgw(self.cmb_din_modo_c,state="readonly" if st_d=="normal" else "disabled");self._cfgw(self.cmb_din_modo_t,state="readonly" if st_d=="normal" else "disabled")
                 st_d_val = st_d   # (JMG, 27-11) con el efecto a 0 también se pueden mover (es como se pone)
                 self._cfgw(self.sl_din_val,state=st_d_val)
                 self._cfgw(self.en_din_val,state=st_d_val)
@@ -6133,6 +6652,7 @@ class AudioProcessorGUI:
             self._bp_prev={};self._bp_tags=[]
             self._bp_pestanas(True);self._bp_aplicar();self._bp_atenuar(True)   # (JMG, 1-12) la primera pestaña, no se cambia, y lo demás atenuado
             r.after(700,self._bp_vigilar)
+            for ms_ in (0,60,250):r.after(ms_,self._pausa_boton)   # (JMG, 4-12) «Pausa» encendida desde el primer momento
         else:
             prev=getattr(self,"_bp_prev",None)
             if prev is None:return
@@ -6542,6 +7062,7 @@ class AudioProcessorGUI:
                 malos.append(os.path.basename(rn));self.pc.pop(rn,None);continue
             self.pc[rn]=ps
             self.files.append(rn)
+            if os.path.splitext(rn)[1].lower() in (".thd",".mlp",".dtshd",".ec3",".eac3",".dts",".ac3"):self._dur(rn)   # (JMG, 3-12) si no trae la duración, se empieza a leer ya
             if agregar or (agregar is None and _AGR_AUTO):self.agregados.add(rn)   # (JMG, 20-11) lo que crea el programa entra agregado
             self.la.insert("end",self._la_txt(rn))
             if rn not in self.ppa:self.ppa[rn]=0
@@ -6578,13 +7099,13 @@ class AudioProcessorGUI:
     def _olvidar_pistas(self,r):
         """archivo quitado: fuera sus ajustes por pista (si se vuelve a añadir, empieza con los canales de su entrada)"""
         self.pmark.pop(r,None)
-        for d in (self.pconf,self.ptitulo,self.ptramos,getattr(self,"_tiempos",{})):
+        for d in (self.pconf,self.ptitulo,self.ptramos,getattr(self,"_tiempos",{}),self.pidioma):
             for k in [k for k in d if k[0]==r]:d.pop(k,None)
         if self.pactual and self.pactual[0]==r:self.pactual=None
     def _clr(self):
         if self._bloq():return
         self.la.delete(0,"end");self.files.clear();self.agregados.clear();self.ppa.clear();self.pc.clear();self.usp.clear();self.lnc.clear();self.excluir_pistas.clear();self.conservar_pistas.clear();self.borrar_pistas.clear();self.ext_subs.clear();self.ext_cover.clear()
-        self.pconf.clear();self.pnombre.clear();self.pmark.clear();self.ptitulo.clear();self.ptramos.clear();self.sel_por_archivo.clear();self.pactual=None
+        self.pconf.clear();self.pnombre.clear();self.pmark.clear();self.ptitulo.clear();self.pidioma.clear();self.ptramos.clear();self.sel_por_archivo.clear();self.pactual=None;self._orden_usr=[]
         getattr(self,"_tiempos",{}).clear();self.var_tiempo.set("")
         self.aa=None;self._cnt();self._multi_cp()
         try:self._vis_chk_files()     # sin archivos no queda visualizacion (Limpiar, Resetear «Todo»...)
@@ -6610,7 +7131,7 @@ class AudioProcessorGUI:
         # Fuera de las pestañas: Quitar, Limpiar, presets, acciones de pista, titulo, Resetear, Todo y Al terminar
         for w in getattr(self,"_sin_arch",[]):
             try:
-                if w.winfo_class()=="TCombobox":w.configure(state="readonly" if activo else "disabled")
+                if w.winfo_class()=="TCombobox":w.configure(state="readonly" if (activo and not (w is getattr(self,"cmb_fin",None) and getattr(self,"_fin_bloqueado",False))) else "disabled")
                 elif w.winfo_class()=="Entry":
                     if activo:w.configure(state="normal",bg=CDN,fg=CT,insertbackground=CT)
                     else:w.configure(state="disabled",disabledbackground=CDN,disabledforeground=CA)
@@ -6659,12 +7180,21 @@ class AudioProcessorGUI:
         self._tab_cv.append((canvas,inner,inner_id))   # (JMG, 29-11) a la altura de la pestaña
         _sf=ttk.Separator(inner,orient="horizontal");_sf.place(relx=0,rely=1.0,relwidth=1.0,anchor="sw")   # (JMG, 29-11) la raya del final
         self.root.after(1200,lambda w=_sf:w.winfo_exists() and w.lift())   # (árbitro, 1-12) por encima del contenido (si llega abajo, la tapaba)
+        _sb_id=[None]
+        def _sb_ver():
+            _sb_id[0]=None
+            try:
+                if getattr(canvas.winfo_toplevel(),"_gs_id",None):_sb_id[0]=canvas.after(200,_sb_ver);return   # (JMG, 3-12) la ventana aún está creciendo
+                bbox=canvas.bbox("all")
+                if bbox and bbox[3]-bbox[1]>canvas.winfo_height():sb.pack(side="right",fill="y")
+            except tk.TclError:pass
         def _on_conf(e=None):
             canvas.configure(scrollregion=canvas.bbox("all"))
             bbox=canvas.bbox("all")
             if bbox:
                 ch=bbox[3]-bbox[1];vh=canvas.winfo_height()
-                if ch>vh:sb.pack(side="right",fill="y")
+                if ch>vh:
+                    if not sb.winfo_ismapped() and _sb_id[0] is None:_sb_id[0]=canvas.after(400,_sb_ver)   # (JMG, 3-12) sin parpadeo: solo si sigue sin caber (la ventana crece sola)
                 else:sb.pack_forget()
         inner.bind("<Configure>",_on_conf)
         if not hasattr(self,"_tab_in"):self._tab_in={}
@@ -6819,9 +7349,9 @@ class AudioProcessorGUI:
         ttk.Separator(L,orient="horizontal").grid(row=12,column=0,columnspan=3,sticky="ew",pady=12)
         self._tit_auto(L,13,self._vt("Volumen por canal","Volume per channel"),"vol")   # su «Auto» (antes «Ajustar canales»), alineado con los demas
         self._w_vch={}
-        for _c,_k,_r in (("FL","fl",14),("FR","fr",15),("FC","fc",16),("LFE","lfe",17),("BL","bl",18),("BR","br",19)):
+        for _c,_k,_r in (("FL","fl",14),("FR","fr",15),("FC","fc",16),("LFE","lfe",17),("BL","bl",18),("BR","br",19),("SL","sl",20),("SR","sr",21)):
             _w=self._sl(L,T(_k),getattr(self,"var_"+_k),-31,20,_r,mute=True);self._w_vch[_c]=list(_w)   # (JMG, 19-11) hasta -30 y Mute
-            if _c in ("FC","LFE","BL","BR"):self._cw[_c].extend(_w)
+            if _c in ("FC","LFE","BL","BR","SL","SR"):self._cw[_c].extend(_w)
 
         # ─── Columna derecha: Sincronizacion ───
         ttk.Label(R,text=T("sync_tit"),font=("",10,"bold")).grid(row=0,column=0,columnspan=3,sticky="w",pady=(4,6))
@@ -6839,7 +7369,7 @@ class AudioProcessorGUI:
         ttk.Radiobutton(R,text=T("fps_sintono"),variable=self.var_fps_metodo,value="atempo",style="G.TRadiobutton").grid(row=6,column=0,columnspan=3,sticky="w",padx=2)
         ttk.Separator(R,orient="horizontal").grid(row=7,column=0,columnspan=3,sticky="ew",pady=10)
         ttk.Label(R,text=T("delay_init_tit"),font=("",9,"bold")).grid(row=8,column=0,columnspan=3,sticky="w",pady=(4,2))
-        e_di,en_di=self._sl(R,"",self.var_delay_init,-6000,6000,9,d=0,cl=0,cs=0,cv=1,lw=0,sl=200)
+        e_di,en_di=self._sl(R,"",self.var_delay_init,-6000,6000,9,d=0,cl=0,cs=0,cv=1,lw=0,sl=280)
         ttk.Label(R,text="ms",foreground=CA).grid(row=9,column=2,sticky="w",padx=(3,0))
         ttk.Label(R,text=T("delay_init_info"),foreground=CA,font=("",8,"italic"),wraplength=G_RW-30,justify="left").grid(row=10,column=0,columnspan=3,sticky="w",pady=(4,0))
         self.sl_di,self.en_di=e_di,en_di
@@ -6850,7 +7380,7 @@ class AudioProcessorGUI:
         fs=ttk.Frame(R);fs.grid(row=11,column=0,columnspan=3,sticky="ew",pady=(10,0))
         ttk.Label(fs,text=V("Delay automático","Automatic delay"),font=("",9,"bold")).pack(anchor="w")
         f1=ttk.Frame(fs);f1.pack(anchor="w",pady=(4,2))
-        ttk.Label(f1,text=V("Comparar con:","Compare with:")).pack(side="left",padx=(0,5))
+        ttk.Label(f1,text=V("Comparar con","Compare with")).pack(side="left",padx=(0,5))
         self.cmb_sinc=ttk.Combobox(f1,textvariable=self.var_sinc_ref,state="readonly",width=32,postcommand=self._sinc_lista);self.cmb_sinc.pack(side="left")
         f2=ttk.Frame(fs);f2.pack(anchor="w",pady=(4,2));self._sinc_f2=f2
         b1=ttk.Button(f2,text="🎯 "+V("Calcular delay","Calculate delay"),command=self._sinc_calc);b1.pack(side="left")
@@ -6879,17 +7409,19 @@ class AudioProcessorGUI:
         self._unif_r(R)
 
     def _sinc_lista(self):
-        """pistas con las que comparar la activa. Si no hay ninguna elegida, sale otra del mismo archivo"""
-        m_={}
+        """pistas con las que comparar la activa: todas (también las marcadas para quitar del MKV). Si no hay ninguna elegida, la del
+        idioma original (JMG, 5-12): la marcada «original» en el MKV; si no, la inglesa; si no, la primera del mismo archivo"""
+        m_={};cands=[]
         for ruta in self.files:
             for p in self.pc.get(ruta) or []:
                 k=(ruta,p["orden"])
-                if k!=self.pactual and p["orden"] not in self.borrar_pistas.get(ruta,()):
-                    m_[f"{os.path.basename(ruta)} · #{p['orden']} [{p['lang']}] {p['layout']}"]=k
+                if k!=self.pactual:
+                    e_=f"{os.path.basename(ruta)} · #{p['orden']} [{p['lang']}] {p['layout']}";m_[e_]=k
+                    cands.append((e_,p.get("lang"),bool(p.get("original")),bool(self.pactual and ruta==self.pactual[0])))
         self._sinc_map=m_;self.cmb_sinc.configure(values=list(m_))
         if self.var_sinc_ref.get() not in m_:
-            mis=[e for e,k in m_.items() if self.pactual and k[0]==self.pactual[0]]
-            self.var_sinc_ref.set((mis or list(m_) or [""])[0])
+            cands.sort(key=lambda x:0 if x[3] else 1)   # las del mismo archivo, antes
+            self.var_sinc_ref.set(_ref_pref([(e,l,o) for e,l,o,_ in cands]) or "")
     def _sinc_txt(self):
         """lo que hay puesto en la pista activa"""
         V=self._vt;t_=self.ptramos.get(self.pactual) if self.pactual else None
@@ -6996,7 +7528,7 @@ class AudioProcessorGUI:
                   foreground=CA,font=("",8,"italic"),wraplength=540,justify="left").grid(row=1,column=0,columnspan=4,sticky="w",pady=(2,8))
         D=max(1,int(dur or 0))
         pos=tk.IntVar(value=max(0,min(D-1,int(getattr(self,"_rev_pos",0) or min(600,D//3)))))
-        self._sl(f,V("Desde (s):","From (s):"),pos,0,D,2,sl=380)
+        self._sl(f,V("Desde (s)","From (s)"),pos,0,D,2,sl=380)
         lh=ttk.Label(f,text=hm(pos.get()),font=("",10,"bold"));lh.grid(row=2,column=3,sticky="w",padx=(4,0))
         def _pos_cambio(*a):
             try:lh.configure(text=hm(pos.get()));self._rev_pos=pos.get()
@@ -7006,12 +7538,12 @@ class AudioProcessorGUI:
         for s_ in (-60,-10,10,60):
             ttk.Button(fi,text=("%+d s"%s_) if abs(s_)<60 else ("%+d min"%(s_//60)),width=7,command=lambda s_=s_:pos.set(max(0,min(D,pos.get()+s_)))).pack(side="left",padx=(0,4))
         if tl:
-            ttk.Label(fi,text="   "+V("Ir al tramo:","Go to part:")).pack(side="left",padx=(4,4))
+            ttk.Label(fi,text="   "+V("Ir al tramo","Go to part")).pack(side="left",padx=(4,4))
             ops=[f"{i+1} · {hm(c0)} · {dl-v0:+.0f} ms" for i,(c0,c1,v0,v1) in enumerate(tl)]
             cb=ttk.Combobox(fi,values=ops,state="readonly",width=26);cb.pack(side="left")
             cb.bind("<<ComboboxSelected>>",lambda e:pos.set(max(0,int(tl[cb.current()][0])-3)))   # 3 s antes del corte: se ve el cambio
         modo=tk.StringVar(value="corr")
-        ttk.Label(f,text=V("Se oye:","You hear:"),font=("",9,"bold")).grid(row=4,column=0,columnspan=4,sticky="w",pady=(8,2))
+        ttk.Label(f,text=V("Se oye","You hear"),font=("",9,"bold")).grid(row=4,column=0,columnspan=4,sticky="w",pady=(8,2))
         for i,(v_,t_) in enumerate((("corr",V("La pista corregida (como saldrá)","The corrected track (as it will come out)")),
                                     ("sin",V("La pista sin corregir","The track without correction")),
                                     ("ref",V("La de referencia: ","The reference one: ")+(ref_txt or V("(ninguna)","(none)"))))):
@@ -7019,7 +7551,7 @@ class AudioProcessorGUI:
             if v_=="ref" and not ref_txt:rb.state(["disabled"])
         sal=tk.StringVar(value=sal0 if sal0 in ("mc","st") else "mc")
         fs=ttk.Frame(f);fs.grid(row=8,column=0,columnspan=4,sticky="w",pady=(8,2))
-        ttk.Label(fs,text=V("Salida:","Output:"),font=("",9,"bold")).pack(side="left",padx=(0,6))
+        ttk.Label(fs,text=V("Salida","Output"),font=("",9,"bold")).pack(side="left",padx=(0,6))
         ttk.Radiobutton(fs,text=V("Multicanal (5.1 / 7.1)","Multichannel (5.1 / 7.1)"),variable=sal,value="mc").pack(side="left",padx=(0,8))
         ttk.Radiobutton(fs,text=V("Estéreo","Stereo"),variable=sal,value="st").pack(side="left")
         fb=ttk.Frame(f);fb.grid(row=9,column=0,columnspan=4,sticky="ew",pady=(12,0))
@@ -7317,7 +7849,7 @@ class AudioProcessorGUI:
     _VOL_OBJ={"FL":0.0,"FR":0.0,"BL":0.0,"BR":0.0,"LFE":-6.0}   # dB respecto al central (JMG, 27-11: todos al nivel del central, equilibrado entre todos)
     # objetivos de los botones «Auto»: vol = dB respecto al central de frontales, traseros y subwoofer · voz, amb, efc = dB de Presencia ·
     # lra = rango dinamico deseado (LU) · gama, bm = topes de Gama dinamica y Bass Management · corte en Hz
-    _AUTO_OBJ={"vol":(0.0,0.0,-6.0),"voz":2.0,"lra":17.0,"gama":6,"bm":3,"corte":90,"db":3,"db_corte":90}
+    _AUTO_OBJ={"vol":(0.0,0.0,-6.0),"voz":2.0,"lra":17.0,"gama":4,"bm":2,"corte":120,"db":2,"db_corte":90}   # (JMG, 4-12) más prudente: topes de Gama, BM y Double Bass más bajos
     _AUTO_TXT="Auto"
     def _auto_pista(self,ruta,idx):
         """(pista de FFmpeg, {canal: indice}) de una pista de la lista"""
@@ -7364,11 +7896,11 @@ class AudioProcessorGUI:
         res={};lv=[fc]
         for c,obj in self._VOL_OBJ.items():
             if c not in med or c=="LFE":continue
-            g=0.0 if med[c]<=-60 else max(-6.0,min(6.0,fc+obj-med[c]))   # (JMG, 27-11) más equilibrado entre todos: suben o bajan hasta 6 dB
+            g=0.0 if med[c]<=-60 else max(-4.0,min(4.0,0.7*(fc+obj-med[c])))   # (JMG, 4-12) más prudente: el 70 % de la diferencia, hasta 4 dB   # (JMG, 27-11) más equilibrado entre todos: suben o bajan hasta 6 dB
             res[c.lower()]=round(g*2)/2.0
             if med[c]>-60:lv.append(med[c]+res[c.lower()])
         if "LFE" in med:   # (JMG, 27-11) el subwoofer, siempre un poco por debajo de los demás (2 dB por debajo del más flojo)
-            g=0.0 if med["LFE"]<=-60 else max(-6.0,min(3.0,min(lv)-2.0-med["LFE"]))
+            g=0.0 if med["LFE"]<=-60 else max(-4.0,min(2.0,0.7*(min(lv)-2.0-med["LFE"])))   # (JMG, 4-12) más prudente
             res["lfe"]=math.floor(g*2)/2.0
         return res
     @staticmethod
@@ -7389,13 +7921,13 @@ class AudioProcessorGUI:
         res={}
         for g,v in S.items():
             c=self._tono_curva(v,ref)
-            if c:res[g]=[max(-3.0,min(3.0,m(a))) for a in (c[1:3],c[4:7],c[7:9])]
+            if c:res[g]=[max(-2.0,min(2.0,0.6*m(a))) for a in (c[1:3],c[4:7],c[7:9])]   # (JMG, 4-12) más prudente: el 60 %, hasta 2 dB
         return res
     # lo que pone cada «Auto»: con la segunda pulsacion vuelve a como sale de fabrica
     _AUTO_PROPIAS={"pres":("voz","amb","efc","sub"),"eq3":("eq_bass","eq_mids","eq_treble"),
-                   "tono":tuple(f"eq{g}_b{i}_{x}" for g in ("front","tras","cent") for i in (1,2,3) for x in ("g","f")),
-                   "suav":("suav",),"limp":("limp",),"gama":("gdin_front","gdin_tras","gdin_cent"),"din":("din_modo","din_ft","din_fc","din_lfe"),
-                   "bm":("bm","bm_corte"),"db":("db","db_corte"),"vol":("fl","fr","fc","lfe","bl","br"),"norm":("master_auto","dyn_norm","speech_norm"),"separ":("separ",)}
+                   "tono":tuple(f"eq{g}_b{i}_{x}" for g in ("front","tras","lat","cent") for i in (1,2,3) for x in ("g","f")),
+                   "suav":("suav",),"limp":("limp",),"gama":("gdin_front","gdin_tras","gdin_cent"),"din":("din_modo","din_ft","din_tr","din_fc","din_lfe"),
+                   "bm":("bm","bm_corte"),"db":("db","db_corte"),"vol":("fl","fr","fc","lfe","bl","br","sl","sr"),"norm":("master_auto","dyn_norm","speech_norm"),"separ":("separ",)}
     @staticmethod
     def _igual_v(a,b):
         try:return abs(float(a)-float(b))<1e-6
@@ -7473,7 +8005,7 @@ class AudioProcessorGUI:
                         self._ls("[CANALES] "+nom+": "+" ".join(f"{c} {v:.1f}" for c,v in med.items())+" LUFS")
                         res.append((ruta,idx,aj));inf.append(nom+":\n  "+" · ".join(f"{c.upper()} {v:+.1f}" for c,v in aj.items())+" dB")
                     else:
-                        lista=[(g,c) for g,cc in (("front",("FL","FR")),("tras",("BL","BR")),("cent",("FC",))) for c in cc if c in chs]
+                        lista=[(g,c) for g,cc in (("front",("FL","FR")),("tras",("BL","BR")),("lat",("SL","SR")),("cent",("FC",))) for c in cc if c in chs]   # (JMG, 3-12) los laterales, su grupo
                         if len({g for g,c in lista})<2:
                             inf.append("⚠ "+nom+": "+V("hacen falta frontales y central o traseros para equilibrar el tono.","fronts plus center or surrounds are needed to balance the tone."));continue
                         med={}
@@ -7491,7 +8023,7 @@ class AudioProcessorGUI:
                                 aj[f"eq{g}_b{i+1}_f"]=[100,1000,5000][i];aj[f"eq{g}_b{i+1}_g"]=self._eff_inv(db,10,14)
                         res.append((ruta,idx,aj));inf.append(nom+":")
                         for g,dbs in gr.items():
-                            nm={"front":T("eq_g_front"),"tras":T("eq_g_tras"),"cent":T("eq_g_cent")}[g]
+                            nm={"front":T("eq_g_front"),"tras":T("eq_g_tras"),"lat":T("eq_g_lat"),"cent":T("eq_g_cent")}[g]
                             self._ls(f"[TONO] {nom} {nm}: "+" ".join(f"{v:+.1f}" for v in dbs)+" dB")
                             inf.append(f"  {nm}: "+V("graves ","bass ")+"%+.1f · "%dbs[0]+V("medios ","mids ")+"%+.1f · "%dbs[1]+V("agudos ","treble ")+"%+.1f dB"%dbs[2])
             except Exception as e:
@@ -7526,7 +8058,7 @@ class AudioProcessorGUI:
         if self._cancelar.is_set():
             self._set_prog(0);self._st("");self._toast(T("cancelado_tit"),V("Medida cancelada.","Measurement cancelled."),tipo="info",seg=3);return
         for ruta,idx,aj in res:
-            if modo=="vol":aj={**{k:0 for k in ("fl","fr","fc","lfe","bl","br")},**aj}   # (JMG, 19-11) los seis: el que no se mide (un subwoofer callado) a 0, no se queda en Mute
+            if modo=="vol":aj={**{k:0 for k in ("fl","fr","fc","lfe","bl","br","sl","sr")},**aj}   # (JMG, 19-11) los seis: el que no se mide (un subwoofer callado) a 0, no se queda en Mute
             c0=self.pconf.get((ruta,idx)) or {}
             # los dos ecualizadores no van juntos, ni el Master con el volumen por canal
             if modo=="tono" and any(v for k,v in aj.items() if k.endswith("_g")):   # el EQ avanzado no va con el de 3 bandas, el Suavizado ni la Limpieza
@@ -7535,7 +8067,7 @@ class AudioProcessorGUI:
                         aj={**aj,**{k:(False if k in ("declick","declip") else 0) for k in ks}}
                         m_=V(f"Se apaga {nm}: no va junto con el EQ avanzado.",f"{nm} switched off: it does not go together with the advanced EQ.")
                         if m_ not in inf:inf.append(m_)
-            if modo=="vol" and c0.get("master") and any(aj.get(k) for k in ("fl","fr","fc","lfe","bl","br")):
+            if modo=="vol" and c0.get("master") and any(aj.get(k) for k in ("fl","fr","fc","lfe","bl","br","sl","sr")):
                 aj={**aj,"master":0};m_=V("El Master se pone a 0: no va junto con el volumen por canal.","Master set to 0: it does not go together with the volume per channel.")
                 if m_ not in inf:inf.append(m_)
             if (ruta,idx) not in self.pconf:self.pconf[(ruta,idx)]=self._snap_pista()
@@ -7608,7 +8140,7 @@ class AudioProcessorGUI:
             ga=any(f_(v)>0 for v in (self.var_gdin_front,self.var_gdin_tras,self.var_gdin_cent));di=int(f_(self.var_din_modo))!=0
             li=f_(self.var_limp)>0 or bool(self.var_declick.get()) or bool(self.var_declip.get())
             no=bool(self.var_master_auto.get()) or f_(self.var_dyn_norm)>0 or f_(self.var_speech_norm)>0
-            for k_,on_ in (("gama",ga or not (di or li or no)),("din",di or not (ga or li or no))):
+            for k_,on_ in (("gama",ga or not (li or no)),("din",di or not (li or no))):   # (JMG, 1-12) la Gama y el Procesado, juntos sí
                 b_=getattr(self,"_auto_bts",{}).get(k_)
                 if b_ is not None:self._cfgw(b_,state="normal" if on_ else "disabled")
         except Exception:pass
@@ -7617,16 +8149,16 @@ class AudioProcessorGUI:
         tiene puesto lo que no va con el efecto, su «Auto» no lo pone -> el motivo, o None"""
         if ef not in ("gama","din"):return None
         V=self._vt;f_=lambda k:float(c.get(k) or 0)
-        if ef=="gama" and int(f_("din_modo")):return V("incompatible con el Procesado dinámico, que está puesto: quítalo para usar la Gama dinámica.","incompatible with Dynamic processing, which is on: remove it to use Dynamic range.")
-        if ef=="din" and any(f_(k)>0 for k in ("gdin_front","gdin_tras","gdin_cent")):return V("incompatible con la Gama dinámica, que está puesta: quítala para usar el Procesado dinámico.","incompatible with Dynamic range, which is on: remove it to use Dynamic processing.")
+        if False and ef=="gama" and int(f_("din_modo")):return V("incompatible con el Procesado dinámico, que está puesto: quítalo para usar la Gama dinámica.","incompatible with Dynamic processing, which is on: remove it to use Dynamic range.")
+        if False and ef=="din" and any(f_(k)>0 for k in ("gdin_front","gdin_tras","gdin_cent")):return V("incompatible con la Gama dinámica, que está puesta: quítala para usar el Procesado dinámico.","incompatible with Dynamic range, which is on: remove it to use Dynamic processing.")
         if f_("limp")>0 or c.get("declick") or c.get("declip"):return V("incompatible con la Limpieza de audio, que está puesta.","incompatible with Audio cleanup, which is on.")
         if c.get("master_auto") or f_("dyn_norm")>0 or f_("speech_norm")>0:return V("incompatible con las normalizaciones (Loudnorm, Dynaudnorm, Speechnorm), que están puestas.","incompatible with the normalizations (Loudnorm, Dynaudnorm, Speechnorm), which are on.")
         return None
     # lo que cada «Auto» deja sin aplicar al medir (es lo que va a calcular); todo lo demas de la pista se aplica a la muestra
-    _AUTO_NEUTRO={"vol":{"fl":0,"fr":0,"fc":0,"lfe":0,"bl":0,"br":0},
+    _AUTO_NEUTRO={"vol":{"fl":0,"fr":0,"fc":0,"lfe":0,"bl":0,"br":0,"sl":0,"sr":0},
                   "pres":{"voz":0,"amb":0,"efc":0,"sub":0},
                   "eq3":{"eq_bass":0,"eq_mids":0,"eq_treble":0},
-                  "tono":{f"eq{g}_b{i}_g":0 for g in ("front","tras","cent") for i in (1,2,3)},
+                  "tono":{f"eq{g}_b{i}_g":0 for g in ("front","tras","lat","cent") for i in (1,2,3)},
                   "suav":{"suav":0},
                   "gama":{"gdin_front":0,"gdin_tras":0,"gdin_cent":0,"gdin_vol":0},
                   "din":{"din_modo":0,"din_vol":0},
@@ -7716,18 +8248,18 @@ class AudioProcessorGUI:
                     if k_ in aj and aj[k_]>0:
                         p_=come(cs)
                         if p_>=0.3:
-                            nv[k_]=int(cl(self._eff_inv(self._eff(aj[k_],tp,tn)+p_,tp,tn),-15,15))
+                            nv[k_]=int(cl(self._eff_inv(self._eff(aj[k_],tp,tn)+0.5*p_,tp,tn),-15,15))   # (JMG, 4-12) más prudente: se compensa la mitad
                             if nv[k_]!=aj[k_]:cam.append(f"{nom} {aj[k_]:+d}→{nv[k_]:+d}")
                 pe=max([come(cs) for cs in (("FC",),("FL","FR"),("BL","BR"),("LFE",))]+[0.0])
             else:
                 P=self._AUTO_OBJ
                 gr=(("gdin_front",("FL","FR"),P["gama"],T("gd_front")),("gdin_tras",("BL","BR"),P["gama"],T("gd_tras")),("gdin_cent",("FC",),3,T("gd_cent"))) if ef=="gama" else \
-                   (("din_ft",("FL","FR","BL","BR"),9,V("F/T","F/R")),("din_fc",("FC",),4,"C"))
+                   (("din_ft",("FL","FR"),6,V("F","F")),("din_tr",("BL","BR"),6,V("T/L","R/S")),("din_fc",("FC",),4,"C"))
                 for k_,cs,mx,nom in gr:
                     if aj.get(k_):
                         q_=cont(cs)
                         if abs(q_)>=0.75:
-                            nv[k_]=int(cl(aj[k_]+(1 if ef=="gama" else -1)*round(q_),1 if ef=="din" else 0,mx))
+                            nv[k_]=int(cl(aj[k_]+(1 if ef=="gama" else -1)*round(0.5*q_),1 if ef=="din" else 0,mx))   # (JMG, 4-12) más prudente: la mitad
                             if nv[k_]!=aj[k_]:cam.append(f"{nom} {aj[k_]}→{nv[k_]}")
                 pe=max([cont(cs) for k_,cs,_,_ in gr if aj.get(k_)]+[0.0])   # (árbitro) solo lo que se compensa (el central ya no)
             u_=("dB" if ef=="pres" else "LU")
@@ -7799,12 +8331,12 @@ class AudioProcessorGUI:
         aj={};txt=""
         if ef=="pres":
             # (JMG, 27-11) el central es la referencia: la voz no se sube; si el central va bajo frente a los frontales, se bajan los demás
-            baja=max(0.0,min(6.0,(-vF)-(fc-med(fr)))) if (fc is not None and fr) else 0.0
+            baja=max(0.0,min(4.0,(-vF)-(fc-med(fr)))) if (fc is not None and fr) else 0.0   # (JMG, 4-12) más prudente
             if fc is not None and fr:aj["voz"]=0
-            if fr:aj["amb"]=self._eff_inv(cl((cl((med(fr)-med(tr)-(vF-vT))*0.25,-1.0,1.5) if tr else 0.0)-0.6*baja,-6.0,1.5),7,14)
+            if fr:aj["amb"]=self._eff_inv(cl((cl((med(fr)-med(tr)-(vF-vT))*0.25,-1.0,1.0) if tr else 0.0)-0.6*baja,-6.0,1.0),7,14)
             a=banda(("FL","FR"),(4000,8000));b=banda(("FC",),(4000,8000))
-            if fr:aj["efc"]=self._eff_inv(cl((cl((-6.0-(a-b))*0.2,-1.0,1.5) if (a is not None and b is not None) else 0.0)-0.6*baja,-6.0,1.5),7,14)
-            if ok("LFE") and fc is not None:aj["sub"]=self._eff_inv(cl(vS-(niv("LFE")-fc),-6.0,6.0),9,20)
+            if fr:aj["efc"]=self._eff_inv(cl((cl((-6.0-(a-b))*0.2,-1.0,1.0) if (a is not None and b is not None) else 0.0)-0.6*baja,-6.0,1.0),7,14)
+            if ok("LFE") and fc is not None:aj["sub"]=self._eff_inv(cl(0.7*(vS-(niv("LFE")-fc)),-4.0,3.0),9,20)   # (JMG, 4-12) más prudente
             if not aj:return None,no
             txt=" · ".join(f"{n} {aj[k]:+d}" for k,n in (("voz",V("Voz","Voice")),("amb",V("Ambiente","Ambience")),("efc",V("Efectos","Effects")),("sub","Subwoofer")) if k in aj)
             if baja>=0.5:txt+=V(f"\n  El central va {baja:.1f} dB bajo frente a los frontales: se bajan los demás (la voz no se sube).",f"\n  The center is {baja:.1f} dB low against the fronts: the others are lowered (the voice is not raised).")
@@ -7813,8 +8345,8 @@ class AudioProcessorGUI:
             cs=[c for c in ("FL","FR","FC","BL","BR") if ok(c)]
             g,me,a=banda(cs,(125,)),banda(cs,(1000,)),banda(cs,(4000,8000))
             if None in (g,me,a):return None,V("no se ha podido medir el tono.","could not measure the tone.")
-            dg=cl(0.5*(-2.0-(g-me)),-3.0,3.0)
-            da=0.0 if int(cfg.get("suav",0) or 0)>0 else cl(0.5*(-9.0-(a-me)),-2.0,3.0)   # con Suavizado no se devuelven los agudos que quita
+            dg=cl(0.35*(-2.0-(g-me)),-2.0,2.0)   # (JMG, 4-12) más prudente
+            da=0.0 if int(cfg.get("suav",0) or 0)>0 else cl(0.35*(-9.0-(a-me)),-1.5,2.0)   # con Suavizado no se devuelven los agudos que quita
             aj={"eq_bass":self._eff_inv(dg,10,14),"eq_mids":0,"eq_treble":self._eff_inv(da,10,14)}
             txt=V("graves ","bass ")+f"{aj['eq_bass']:+d} · "+V("medios ","mids ")+f"{aj['eq_mids']:+d} · "+V("agudos ","treble ")+f"{aj['eq_treble']:+d}"
         elif ef in ("bm","db"):
@@ -7839,8 +8371,8 @@ class AudioProcessorGUI:
             lr=lambda cs:[R[c] for c in cs if ok(c) and c in R]
             T_=P["lra"];res=[]
             a=lr(("FL","FR"));b=lr(("BL","BR"));c=lr(("FC",))
-            if a:aj["gdin_front"]=int(cl(round(T_-med(a)),0,P["gama"]));res.append(T("gd_front")+f" {aj['gdin_front']}")
-            if b:aj["gdin_tras"]=int(cl(round(T_-med(b)),0,P["gama"]));res.append(T("gd_tras")+f" {aj['gdin_tras']}")
+            if a:aj["gdin_front"]=int(cl(round(0.7*(T_-med(a))),0,P["gama"]));res.append(T("gd_front")+f" {aj['gdin_front']}")   # (JMG, 4-12) más prudente: el 70 %
+            if b:aj["gdin_tras"]=int(cl(round(0.7*(T_-med(b))),0,P["gama"]));res.append(T("gd_tras")+f" {aj['gdin_tras']}")
             if c:aj["gdin_cent"]=0   # (JMG, 28-11) el central es la referencia: la Gama no lo toca (a mano sí)
             if not a and not b:return None,V("solo hay central, y el central es la referencia: la Gama no lo toca.","there is only a center, and the center is the reference: the Range does not touch it.")
             if not aj:return None,no
@@ -7852,10 +8384,10 @@ class AudioProcessorGUI:
             if not a:return None,no
             ex=med(a)-P["lra"]
             mm=int(cfg.get("din_modo") or getattr(self,"_din_ui_val",2) or 2)   # (JMG, 27-11) el modo es el del usuario: el «Auto» solo pone la cantidad
-            if ex<=3.0:aj={"din_ft":0,"din_fc":0,"din_lfe":0,"din_modo":0};txt=V(f"rango dinámico {med(a):.0f} LU: no hace falta, apagado.",f"dynamic range {med(a):.0f} LU: not needed, off.")
+            if ex<=4.0:aj={"din_ft":0,"din_tr":0,"din_fc":0,"din_lfe":0,"din_modo":0};txt=V(f"rango dinámico {med(a):.0f} LU: no hace falta, apagado.",f"dynamic range {med(a):.0f} LU: not needed, off.")
             else:   # demasiado contraste: Elevacion sube lo flojo (el central no se toca: es la referencia)
-                v=int(cl(round(ex+3),2,9))   # (JMG, 20-11) de 0 a 15
-                aj={"din_modo":mm,"din_ft":v,"din_fc":0,"din_lfe":0}   # (JMG, 27-11) el modo del usuario; (28-11) el central es la referencia: Gama y Procesado no lo tocan
+                v=int(cl(round(0.6*ex+1),1,6))   # (JMG, 20-11) de 0 a 15; (4-12) más prudente: empieza más tarde y hasta 6
+                aj={"din_modo":mm,"din_ft":v,"din_tr":v,"din_fc":0,"din_lfe":0}   # (JMG, 27-11) el modo del usuario; (28-11) el central es la referencia: Gama y Procesado no lo tocan
                 txt=V(f"rango dinámico {med(a):.0f} LU · ",f"dynamic range {med(a):.0f} LU · ")+self._din_nom(mm)+f" · "+V("F/T ","F/R ")+f"{v} · C {aj['din_fc']} · Sub 0"
         elif ef=="separ":   # (JMG, 28-11) la que le va a la película: más en las de acción, menos en las tranquilas; el central no se toca
             s_,txt=_separ_auto(m.get("sep") or {},L,R,V)
@@ -7863,7 +8395,7 @@ class AudioProcessorGUI:
             aj={"separ":s_}
         elif ef=="limp":
             nf=m.get("nf",-90.0)
-            aj={"limp":next((i for i,x in enumerate((-72.0,-64.0,-58.0,-54.0)) if nf<=x),4)}
+            aj={"limp":next((i for i,x in enumerate((-70.0,-62.0,-56.0)) if nf<=x),3)}   # (JMG, 4-12) más prudente: hasta 3
             txt=(V("ruido de fondo ","background noise ")+f"{nf:.0f} dBFS · "+V("intensidad ","amount ")+f"{aj['limp']}") if aj["limp"] else \
                 V("no tiene ruido de fondo que quitar: este archivo no necesita corrección (0).","it has no background noise to remove: this file needs no correction (0).")
         elif ef=="norm":
@@ -7873,10 +8405,10 @@ class AudioProcessorGUI:
             if not a:return None,no
             lra=max(a);dif=(fc-med(fr)) if (fc is not None and fr) else None
             if lra>=20.0 and dif is not None and dif<3.0:
-                n=int(cl(round((lra-14.0)/2.0),2,6));aj={"master_auto":False,"dyn_norm":0,"speech_norm":n}
+                n=int(cl(round((lra-16.0)/2.0),1,4));aj={"master_auto":False,"dyn_norm":0,"speech_norm":n}   # (JMG, 4-12) más prudente
                 txt=f"SpeechNorm {n}: "+V(f"mucho contraste ({lra:.0f} LU) y diálogos flojos frente a los efectos.",f"high contrast ({lra:.0f} LU) and quiet dialogue against the effects.")
             elif lra>=16.0:
-                n=int(cl(round((lra-12.0)/2.0),2,5));aj={"master_auto":False,"dyn_norm":n,"speech_norm":0}
+                n=int(cl(round((lra-14.0)/2.0),1,3));aj={"master_auto":False,"dyn_norm":n,"speech_norm":0}   # (JMG, 4-12) más prudente
                 txt=f"DynAudNorm {n}: "+V(f"mucho contraste ({lra:.0f} LU).",f"high contrast ({lra:.0f} LU).")
             else:
                 aj={"master_auto":True,"dyn_norm":0,"speech_norm":0}
@@ -7885,22 +8417,19 @@ class AudioProcessorGUI:
             c="FC" if E.get("FC") else ("FL" if E.get("FL") else "FR")
             a=banda((c,),(4000,8000));b=banda((c,),(500,1000,2000))
             if a is None or b is None:return None,V("no se ha podido medir el tono.","could not measure the tone.")
-            ex=a-b+18.0;aj={"suav":int(cl(round((ex-2.0)/4.0),0,5))}   # voz normal: los agudos, unos 18 dB por debajo de los medios. Escala de oido (JMG): +10 dB de mas = 2
+            ex=a-b+18.0;aj={"suav":int(cl(round((ex-3.0)/5.0),0,3))}   # (JMG, 4-12) más prudente: hasta 3   # voz normal: los agudos, unos 18 dB por debajo de los medios. Escala de oido (JMG): +10 dB de mas = 2
             txt=V("agudos ","treble ")+f"{ex:+.0f} dB "+V("respecto a lo normal","against normal")+f" · "+V("intensidad ","amount ")+f"{aj['suav']}"
         # Gama y Procesado van de uno en uno, y las normalizaciones los apagan: el que se pide es el que se queda. Presencia va con todo
         pre={}
-        activo=(ef=="gama" and any(aj.values())) or (ef=="din" and (aj.get("din_modo") or aj.get("din_ft")))
+        activo=(ef=="gama" and any(aj.values())) or (ef=="din" and (aj.get("din_modo") or aj.get("din_ft") or aj.get("din_tr")))
         if activo:
             otros=[]
             for k,z in (("master_auto",False),("dyn_norm",0),("speech_norm",0)):
                 if cfg.get(k):pre[k]=z;otros.append(V("Normalización","Normalization"))
-            if ef!="gama" and any(cfg.get(k) for k in ("gdin_front","gdin_tras","gdin_cent")):
-                pre.update(gdin_front=0,gdin_tras=0,gdin_cent=0);otros.append(T("gama"))
-            if ef!="din" and cfg.get("din_modo"):
-                pre["din_modo"]=0;otros.append(T("pd"))
-            if otros:txt+=V("\n  Se apaga ","\n  Switched off: ")+", ".join(dict.fromkeys(otros))+V(": van de uno en uno.",": they work one at a time.")
+            # (JMG, 1-12) la Gama y el Procesado van juntos: el «Auto» de uno ya no apaga el otro
+            if otros:txt+=V("\n  Se apaga ","\n  Switched off: ")+", ".join(dict.fromkeys(otros))+V(": no van con la Gama ni con el Procesado.",": they do not go with Dynamic range or Dynamic processing.")
         # lo que no va junto se apaga: el que se pide es el que se queda
-        _adv=[f"eq{g}_b{i}_g" for g in ("front","tras","cent") for i in (1,2,3)]
+        _adv=[f"eq{g}_b{i}_g" for g in ("front","tras","lat","cent") for i in (1,2,3)]
         GR={"norm":(["master_auto","dyn_norm","speech_norm"],V("Normalización","Normalization")),
             "eq3":(["eq_bass","eq_mids","eq_treble"],T("eq3")),"tono":(_adv,T("eq_adv")),"suav":(["suav"],V("Suavizado digital","Digital smoothing")),
             "limp":(["limp","declick","declip"],T("limp_tit")),"gama":(["gdin_front","gdin_tras","gdin_cent"],T("gama")),"din":(["din_modo"],T("pd"))}
@@ -7934,7 +8463,7 @@ class AudioProcessorGUI:
         e,en=self._sl(f,T("sub"),self.var_sub,-15,15,5,step=1);self._wp.extend([e,en]);self._px['sub']=[e,en]
         self.lbl_pa=ttk.Label(f,textvariable=self.var_pres_aviso,foreground=CAV,font=("",8,"italic"))
         self.lbl_pa.grid(row=6,column=0,columnspan=3,sticky="w",padx=5,pady=(2,0))
-        sp_=ttk.Frame(f);sp_.grid(row=1,column=3,rowspan=6,sticky="nw",padx=(40,0));sp_.columnconfigure(0,minsize=110);sp_.columnconfigure(1,minsize=G_COLS[1])   # (JMG, 29-11) el mismo hueco hasta la casilla que a la izquierda   # (JMG, 28-11) alineado con el Suavizado   # (JMG, 27-11) a la derecha de la Presencia
+        sp_=ttk.Frame(f);sp_.grid(row=1,column=3,rowspan=6,sticky="nw",padx=(40,0));sp_.columnconfigure(0,minsize=80);sp_.columnconfigure(1,minsize=G_COLS[1]-74);sp_.columnconfigure(2,minsize=G_COLS[2])   # (JMG, 29-11) el mismo hueco hasta la casilla que a la izquierda   # (JMG, 28-11) alineado con el Suavizado   # (JMG, 27-11) a la derecha de la Presencia
         ttk.Separator(f,orient="vertical").grid(row=1,column=3,rowspan=7,sticky="nsw",padx=(18,0),pady=(0,15))   # (JMG, 21-11) con raya; (29-11) hasta la de abajo
         self._tit_auto(sp_,0,self._vt("Separación de canales","Channel separation"),"separ")   # (JMG, 28-11) con su «Auto»
         self._w_separ=list(self._sl(sp_,self._vt("Separación","Separation"),self.var_separ,-15,15,1,step=1))
@@ -7943,7 +8472,7 @@ class AudioProcessorGUI:
         ttk.Separator(f, orient="horizontal").grid(row=7, column=0, columnspan=3, sticky="ew", pady=15)
 
         self._w_eq3=[]   # (JMG, 28-11) sin el «EQ 3 bandas»: el EQ Avanzado ocupa su sitio
-        sv_=ttk.Frame(f);sv_.grid(row=8,column=3,rowspan=4,sticky="nw",padx=(40,0));sv_.columnconfigure(0,minsize=110);sv_.columnconfigure(1,minsize=G_COLS[1])   # (JMG, 21-11) Suavizado: a la derecha del EQ de 3 bandas, con raya
+        sv_=ttk.Frame(f);sv_.grid(row=8,column=3,rowspan=4,sticky="nw",padx=(40,0));sv_.columnconfigure(0,minsize=80);sv_.columnconfigure(1,minsize=G_COLS[1]-74);sv_.columnconfigure(2,minsize=G_COLS[2])   # (JMG, 21-11) Suavizado: a la derecha del EQ de 3 bandas, con raya
         ttk.Separator(f,orient="vertical").grid(row=8,column=3,rowspan=16,sticky="nsw",padx=(18,0),pady=(0,15))   # (JMG, 29-11) hasta la de abajo
         self._tit_auto(sv_,0,self._vt("Suavizado digital","Digital smoothing"),"suav")
         self._w_suav=list(self._sl(sv_,self._vt("Intensidad","Amount"),self.var_suav,0,5,1,step=1))
@@ -7956,24 +8485,28 @@ class AudioProcessorGUI:
         rb1.pack(side="left",padx=(0,8))
         rb2=ttk.Radiobutton(rf_,text=T("eq_g_tras"),variable=self.var_eq_group,value="tras",command=self._eqshow,style="G.TRadiobutton")
         rb2.pack(side="left",padx=(0,8))
+        rbl=ttk.Radiobutton(rf_,text=T("eq_g_lat"),variable=self.var_eq_group,value="lat",command=self._eqshow,style="G.TRadiobutton")   # (JMG, 3-12) solo con 7.1
+        rbl.pack(side="left",padx=(0,8))
         rb3=ttk.Radiobutton(rf_,text=T("eq_g_cent"),variable=self.var_eq_group,value="cent",command=self._eqshow,style="G.TRadiobutton")
         rb3.pack(side="left")
-        self._eqr={"tras":rb2,"cent":rb3}
+        self._eqr={"tras":rb2,"lat":rbl,"cent":rb3}
 
         self._eq_groups={};self._w_eqa=[]
-        for gkey in ("front","tras","cent"):
+        for gkey in ("front","tras","lat","cent"):
             gf=ttk.Frame(f)
             for _i in range(3):gf.columnconfigure(_i,minsize=G_COLS[_i])
             for i in (1,2,3):
                 fv=getattr(self,f"var_eq{gkey}_b{i}_f")
                 gv=getattr(self,f"var_eq{gkey}_b{i}_g")
-                fq_=ttk.Frame(gf);fq_.grid(row=i,column=0,sticky="w",padx=5,pady=3)   # (JMG, 28-11) la frecuencia, en su casilla, donde ponía «Banda»
+                fq_=ttk.Frame(gf);fq_.grid(row=i,column=0,sticky="e",padx=5,pady=3)   # (Julián, 7-12) junto a su deslizador   # (JMG, 28-11) la frecuencia, en su casilla, donde ponía «Banda»
                 fe=tk.Entry(fq_,textvariable=fv,width=6,justify="center",bg=CDN,fg=CT,insertbackground=CT,relief="flat",highlightthickness=1,highlightbackground=CSB,highlightcolor=CID,borderwidth=0,readonlybackground=CDN,disabledbackground=CDN)
+                ttk.Label(fq_,text=(self._vt("Graves","Bass"),self._vt("Medios","Mids"),self._vt("Agudos","Treble"))[i-1]).pack(side="left",padx=(0,6))   # (Julián, 7-12) el nombre de la banda, junto a su casilla
                 fe.pack(side="left");self._w_eqa.append(fe)
                 fe.bind("<Return>", lambda e: self.root.focus_set())
                 ttk.Label(fq_,text="Hz",foreground=CA).pack(side="left",padx=(3,0))
-                self._w_eqa.extend(self._sl(gf,None,gv,-15,15,i,cl=0,cs=1,cv=2,lw=22,sl=200,step=1))
-            self._eq_groups[gkey]=gf
+                _s=self._sl(gf,None,gv,-15,15,i,cl=0,cs=1,cv=2,lw=22,sl=200,step=1);self._w_eqa.extend(_s)
+                self.__dict__.setdefault("_eq_filas",{}).setdefault(gkey,[]).append((fq_,_s[0],_s[1]))   # (Julián, 7-12) para la casilla de Hz
+            self._eq_groups[gkey]=gf;gf.bind("<Map>",lambda e:self.root.after(30,self._eq_alinear),add="+")   # (JMG, 3-12)
 
         ttk.Label(f,text=T("eq_adv_info"),foreground=CA,font=("",8,"italic")).grid(row=11,column=0,columnspan=3,sticky="w",padx=5,pady=(4,0))
         self._eq_row=9
@@ -7986,21 +8519,24 @@ class AudioProcessorGUI:
 
         # ─── Columna Derecha (Delays) ───
         ttk.Label(right,text=T("delay_tit"),font=("",10,"bold")).grid(row=0,column=0,columnspan=3,sticky="w",pady=(4,6))
-        for r,(lbl,var) in enumerate([("FL",self.var_delay_fl),("FR",self.var_delay_fr),("FC",self.var_delay_fc),("BL",self.var_delay_bl),("BR",self.var_delay_br)],start=1):
+        for r,(lbl,var) in enumerate([("FL",self.var_delay_fl),("FR",self.var_delay_fr),("FC",self.var_delay_fc),("BL",self.var_delay_bl),("BR",self.var_delay_br),("SL",self.var_delay_sl),("SR",self.var_delay_sr)],start=1):
             # pasos de 5 ms (0, 5, 10 ... 100)
-            e,en=self._sl(right,f"{lbl}:",var,0,100,r,d=0,cl=0,cs=1,cv=2,lw=20,sl=140,step=5)
+            e,en=self._sl(right,f"{lbl}:",var,0,100,r,d=0,cl=0,cs=1,cv=2,lw=20,sl=200,step=5)
             if lbl in self._cw:self._cw[lbl].extend([e,en])
-        ttk.Label(right,text=T("delay_info"),foreground=CA,font=("",8,"italic"),wraplength=G_RW-30,justify="left").grid(row=6,column=0,columnspan=3,sticky="w",padx=5,pady=(8,0))
+        ttk.Label(right,text=T("delay_info"),foreground=CA,font=("",8,"italic"),wraplength=G_RW-30,justify="left").grid(row=8,column=0,columnspan=3,sticky="w",padx=5,pady=(8,0))
 
         # ─── Limpieza de audio (columna derecha, debajo del Delay por canal) ───
-        ttk.Separator(right, orient="horizontal").grid(row=7, column=0, columnspan=3, sticky="ew", pady=15)
+        ttk.Separator(right, orient="horizontal").grid(row=9, column=0, columnspan=3, sticky="ew", pady=15)
         # misma rejilla que el Delay: etiqueta | deslizador | valor (todo alineado)
-        self._tit_auto(right,8,T("limp_tit"),"limp",pady=(4,6),padx=0,col=2)
-        self._w_limp=list(self._sl(right,T("limp_nr"),self.var_limp,0,10,9,d=0,cl=0,cs=1,cv=2,lw=20,sl=140,step=1))
-        for _t,_v,_r,_p in ((T("limp_clic"),self.var_declick,10,(6,2)),(T("limp_clip"),self.var_declip,11,(2,2))):
+        self._tit_auto(right,10,T("limp_tit"),"limp",pady=(4,6),padx=0,col=2)
+        self._w_limp=list(self._sl(right,T("limp_nr"),self.var_limp,0,10,11,d=0,cl=0,cs=1,cv=2,lw=20,sl=200,step=1))
+        for _t,_v,_r,_p in ((T("limp_clic"),self.var_declick,12,(6,2)),(T("limp_clip"),self.var_declip,13,(2,2))):
             _c=ttk.Checkbutton(right,text=_t,variable=_v,style="G.TCheckbutton");_c.grid(row=_r,column=0,columnspan=3,sticky="w",padx=5,pady=_p);self._w_limp.append(_c)
-        ttk.Label(right,text=T("limp_info"),foreground=CA,font=("",8,"italic"),wraplength=G_RW-30,justify="left").grid(row=12,column=0,columnspan=3,sticky="w",padx=5,pady=(6,4))
+        ttk.Label(right,text=T("limp_info"),foreground=CA,font=("",8,"italic"),wraplength=G_RW-30,justify="left").grid(row=14,column=0,columnspan=3,sticky="w",padx=5,pady=(6,4))
         self._unif_r(right)
+        right.columnconfigure(2,weight=0);right.columnconfigure(3,weight=1)   # (Julián, 7-12) la casilla, junto a su deslizador
+        for _w in right.grid_slaves():
+            if _w.winfo_class()=="TSeparator":_w.grid_configure(columnspan=4)
 
         self._eqshow()
     def _eqshow(self):
@@ -8008,6 +8544,21 @@ class AudioProcessorGUI:
             for k,f in self._eq_groups.items():
                 f.grid_forget()
             self._eq_groups[self.var_eq_group.get()].grid(row=self._eq_row,column=0,columnspan=4,sticky="w",padx=0,pady=(2,4))
+            for ms in (30,300):self.root.after(ms,self._eq_alinear)   # (JMG, 3-12) las casillas, en la columna del «Auto»
+        except Exception:pass
+    def _eq_alinear(self):
+        """(JMG, 3-12) las casillas de valor del EQ Avanzado, debajo del «Auto» (como los demás efectos): las columnas del marco del
+        grupo, tan anchas como las de la pestaña en la fila del título"""
+        try:
+            gf=self._eq_groups[self.var_eq_group.get()];f=gf.master
+            for c in (0,1,2):
+                w=f.grid_bbox(c,self._eq_row-1)[2]
+                if w>0 and int(gf.grid_columnconfigure(c,"minsize"))!=w:gf.columnconfigure(c,minsize=w)
+            gf.update_idletasks()
+            for fq_,s_,en_ in getattr(self,"_eq_filas",{}).get(self.var_eq_group.get(),[]):   # (Julián, 7-12) la de Hz, tan junta como la del valor
+                g_=en_.winfo_x()-(s_.winfo_x()+s_.winfo_width());x_=s_.winfo_x()-max(4,g_)-fq_.winfo_reqwidth()
+                if x_>5 and abs(int(fq_.grid_info().get("padx",0) if not isinstance(fq_.grid_info().get("padx"),tuple) else fq_.grid_info()["padx"][0])-x_)>1:
+                    fq_.grid_configure(column=0,columnspan=2,sticky="w",padx=(x_,0))
         except Exception:pass
     def _tdin(self):
         outer=ttk.Frame(self.nb);self.nb.add(outer,text=T("din"))
@@ -8020,7 +8571,7 @@ class AudioProcessorGUI:
         # ─── Bass Management ───
         self._tit_auto(f,1,T("bm"),"bm",pady=(4,4))
         self._cw["BMDB"].extend(self._sl(f,T("int_0_10"),self.var_bm,0,6,2,cl=0,cs=1,cv=2,lw=22,sl=200,step=1))
-        self._cw["BMDB"].extend(self._sl(f,T("corte_hz"),self.var_bm_corte,20,200,3,d=90,cl=0,cs=1,cv=2,lw=22,sl=200,step=10))
+        self._cw["BMDB"].extend(self._sl(f,T("corte_hz"),self.var_bm_corte,20,200,3,d=120,cl=0,cs=1,cv=2,lw=22,sl=200,step=10))
         ttk.Label(f,text=T("bm_info"),foreground=CA,font=("",8,"italic")).grid(row=4,column=0,columnspan=4,sticky="w",padx=5,pady=(0,4))
 
         self._s_bm=ttk.Separator(f, orient="horizontal");self._s_bm.grid(row=5, column=0, columnspan=3, sticky="ew", pady=15)
@@ -8056,11 +8607,11 @@ class AudioProcessorGUI:
         if not hasattr(self,"var_din_ui"):self.var_din_ui=tk.IntVar(value=2)   # (JMG, 1-12) por defecto: frontales y traseros en el modo 2 (el central, en el 3)   # (JMG, 26-11) sin el 0: por defecto el 2 (a 0 lo dejan los deslizadores)
         self.cmb_din_modo=ttk.Combobox(f,textvariable=self.var_din_ui,values=[1,2,3],width=6,state="readonly")
         self.var_din_ui.trace_add("write",lambda *a:self._din_sync("ui"));self.var_din_modo.trace_add("write",lambda *a:self._din_sync("modo"))
-        for _v in (self.var_din_ft,self.var_din_fc,self.var_din_lfe):_v.trace_add("write",lambda *a:self._din_sync("sl"))
+        for _v in (self.var_din_ft,self.var_din_tr,self.var_din_fc,self.var_din_lfe):_v.trace_add("write",lambda *a:self._din_sync("sl"))
         self.cmb_din_modo.configure(width=4);self.cmb_din_modo.grid(row=22,column=3,sticky="w",padx=(8,0),pady=3)   # (JMG, 28-11) el de frontales y traseros, en su fila
         self._ayuda_flotante(self.cmb_din_modo,self._vt('Modo de frontales y traseros: 1 Elevación · 2 Impacto · 3 las dos cosas','Front and rear mode: 1 Lift · 2 Impact · 3 both'))
         _faz=ttk.Frame(f);_faz.grid(row=19,column=3,sticky="nw",padx=(6,0),pady=(16,4))   # (JMG, 20-11) los modos de Azid (BeLight, DSPguru)
-        ttk.Label(_faz,text=self._vt("Modo Azid:","Azid mode:")).grid(row=0,column=0,sticky="w",padx=(0,4))
+        ttk.Label(_faz,text=self._vt("Modo Azid","Azid mode")).grid(row=0,column=0,sticky="w",padx=(0,4))
         self._azid_noms=[self._vt("Original","Original"),self._vt("Ligera","Light"),"Normal",self._vt("Fuerte","Heavy"),self._vt("Inversa","Inverse")]   # (JMG, 29-11) todas: din_azid 0-4
         self.cmb_din_azid=ttk.Combobox(_faz,values=self._azid_noms,width=9,state="readonly");self.cmb_din_azid.grid(row=0,column=1,sticky="w")
         self.cmb_din_azid.bind("<<ComboboxSelected>>",self._azid_elegido)
@@ -8079,11 +8630,16 @@ class AudioProcessorGUI:
             "Light: half that compression · Normal: all of it · Heavy: the «heavy» one · Inverse: turned around, loud sounds go up and quiet ones go down (more dynamics) · Original: untouched.\n"
             "Recommended for DVD movies; with DTS, TrueHD, FLAC... it changes nothing (the log says so)."))
         ttk.Label(f,text=T("pd_info"),foreground=CA,font=("",8,"italic")).grid(row=21,column=0,columnspan=4,sticky="w",padx=5,pady=(2,4))
-        e_dv,en_dv=self._sl(f,T("pd_ft"),self.var_din_ft,0,15,22,d=8,cl=0,cs=1,cv=2,lw=22,sl=200,step=1)
+        e_dv,en_dv=self._sl(f,T("gd_front"),self.var_din_ft,0,15,22,d=8,cl=0,cs=1,cv=2,lw=22,sl=290,step=1)   # (JMG, 4-12) como la Gama dinámica: frontales,
         self.sl_din_val=e_dv;self.en_din_val=en_dv
-        e_dv_vol,en_dv_vol=self._sl(f,T("pd_fc"),self.var_din_fc,0,15,23,d=0,cl=0,cs=1,cv=2,lw=22,sl=200,step=1)
+        e_dtr,en_dtr=self._sl(f,T("gd_tras"),self.var_din_tr,0,15,23,d=8,cl=0,cs=1,cv=2,lw=22,sl=290,step=1)   # traseros/laterales
+        self._gx["dintr"]=[e_dtr,en_dtr]
+        e_dv_vol,en_dv_vol=self._sl(f,T("gd_cent"),self.var_din_fc,0,15,24,d=0,cl=0,cs=1,cv=2,lw=22,sl=290,step=1)   # y central
         self._gx["dinfc"]=[e_dv_vol,en_dv_vol]
-        self.cmb_din_modo_c=ttk.Combobox(f,textvariable=self.var_din_ui_c,values=[1,2,3],width=4,state="readonly");self.cmb_din_modo_c.grid(row=23,column=3,sticky="w",padx=(8,0),pady=3)   # (JMG, 28-11) el del central
+        self.cmb_din_modo_t=ttk.Combobox(f,textvariable=self.var_din_ui_t,values=[1,2,3],width=4,state="readonly");self.cmb_din_modo_t.grid(row=23,column=3,sticky="w",padx=(8,0),pady=3)   # (JMG, 4-12) el de traseros/laterales
+        self._ayuda_flotante(self.cmb_din_modo_t,self._vt('Modo de traseros y laterales: 1 Elevación · 2 Impacto · 3 las dos cosas','Surround and side mode: 1 Lift · 2 Impact · 3 both'))
+        self.var_din_ui_t.trace_add("write",lambda *a:self._din_t_sync("ui"));self.var_din_modo_t.trace_add("write",lambda *a:(self._din_t_sync("modo"),self._din_lbl()));self._din_t_sync("modo")
+        self.cmb_din_modo_c=ttk.Combobox(f,textvariable=self.var_din_ui_c,values=[1,2,3],width=4,state="readonly");self.cmb_din_modo_c.grid(row=24,column=3,sticky="w",padx=(8,0),pady=3)   # (JMG, 28-11) el del central
         self._ayuda_flotante(self.cmb_din_modo_c,self._vt('Modo del central: 1 Elevación · 2 Impacto · 3 las dos cosas','Center mode: 1 Lift · 2 Impact · 3 both'))
         self.var_din_ui_c.trace_add("write",lambda *a:self._din_c_sync("ui"));self.var_din_modo_c.trace_add("write",lambda *a:(self._din_c_sync("modo"),self._din_lbl()))
         self.var_din_ui.trace_add("write",lambda *a:self._din_c_sync("modo"));self.var_din_modo_c.trace_add("write",lambda *a:self._azid_excl("ef"))
@@ -8091,10 +8647,10 @@ class AudioProcessorGUI:
         e_dl,en_dl=self._sl(self._hid(f),T("pd_lfe"),self.var_din_lfe,0,15,24,d=0,cl=0,cs=1,cv=2,lw=22,sl=200,step=1)   # (JMG, 28-11) el subwoofer, sin Procesado dinámico
         self._gx["dinlfe"]=[e_dl,en_dl]
         self.sl_din_lfe,self.en_din_lfe=e_dl,en_dl
-        ttk.Separator(f,orient="horizontal").grid(row=24,column=0,columnspan=4,sticky="ew",pady=15)   # (JMG, 29-11) cierra el Procesado dinámico
-        ttk.Label(f,text=T("pd_grp_info"),foreground=CA,font=("",8,"italic")).grid(row=25,column=0,columnspan=4,sticky="w",padx=5,pady=(2,2))
+        ttk.Separator(f,orient="horizontal").grid(row=25,column=0,columnspan=4,sticky="ew",pady=15)   # (JMG, 29-11) cierra el Procesado dinámico
+        ttk.Label(f,text=T("pd_grp_info"),foreground=CA,font=("",8,"italic")).grid(row=26,column=0,columnspan=4,sticky="w",padx=5,pady=(2,2))
         self.lbl_dd=ttk.Label(f,textvariable=self.var_din_desc,foreground=CID,font=("",9,"italic"),width=58,justify="left")
-        self.lbl_dd.grid(row=26,column=0,columnspan=4,sticky="w",padx=5,pady=(2,4))
+        self.lbl_dd.grid(row=27,column=0,columnspan=4,sticky="w",padx=5,pady=(2,4))
         ttk.Label(f, text=T("desc_din"), foreground=CA, font=("", 9, "italic"), justify="left").grid(row=28, column=0, columnspan=4, sticky="w", padx=5, pady=(10, 20))
         self._unif(f0_);self._s_bm.grid_configure(columnspan=3);self._s_db.grid_configure(columnspan=3);self._s_gd.grid_configure(columnspan=3)   # la raya entre BM y DB no cruza el Procesado dinámico
     def _tsal(self):
@@ -8214,7 +8770,7 @@ class AudioProcessorGUI:
         fn=ttk.Frame(R);fn.grid(row=6,column=0,columnspan=3,sticky="w",pady=(6,0))   # (JMG, 25-11) el nombre de lo que sale, como en Jmg VideoEncoder
         ttk.Label(fn,text=self._vt("Nombre","Name"),font=("",10,"bold")).pack(anchor="w")
         fr_=ttk.Frame(fn);fr_.pack(anchor="w",pady=(4,0));self._fr_nom=fr_   # (JMG, 29-11) su ancho manda en «Se guardará como»
-        ttk.Label(fr_,text=self._vt("Nombre del archivo:","File name:")).pack(side="left")
+        ttk.Label(fr_,text=self._vt("Nombre del archivo","File name")).pack(side="left")
         if not hasattr(self,"var_nombre_sal"):self.var_nombre_sal=tk.StringVar(value="")
         self.en_nom=tk.Entry(fr_,textvariable=self.var_nombre_sal,width=40,bg=CDN,fg=CT,insertbackground=CT,relief="flat",highlightthickness=1,highlightbackground=CSB,highlightcolor=CID,borderwidth=0)
         self._ayuda_flotante(self.en_nom,self._vt("El nombre de lo que sale de cada archivo (sin la extensión).","The name of what comes out of each file (without the extension)."))
@@ -8316,6 +8872,7 @@ class AudioProcessorGUI:
         """(JMG, 28-11) ¿la pista lleva efectos? (solo otro formato o bitrate, no: se recomprime en su sitio)"""
         try:
             ls_=self._re_cfg(c_,ch_)
+            if ch_>2 and self._LAY_N.get(str(c_.get("layout") or ""),ch_)<ch_:return True   # (árbitro 7.1) bajar canales (7.1 -> 5.1) es perder algo: la original se conserva
             if c_.get("downmix") and 0<ch_<=2 and ch_=={"1.0":1}.get(str(c_.get("layout")),2):   # (árbitro) 2.0 a 2.0 (o 1.0 a 1.0): eso no es un efecto
                 ls_=[x for x in ls_ if not x.startswith((self._vt("Salida 1.0","Output 1.0"),self._vt("Salida 2.0","Output 2.0")))]
             return bool(ls_)
@@ -8340,6 +8897,11 @@ class AudioProcessorGUI:
             if fmt=="Passthrough":s="Passthrough"
             else:   # (JMG, 26-11) corto: «Aften 5.1 640 kbps»
                 lay="5.1 (upmix)" if cfg.get("upmix")=="S" else str(cfg.get("layout") or "")
+                try:   # (JMG, 1-12) si se bajan canales, de dónde a dónde: «7.1 → 5.1»
+                    p0=next((x for x in (self.pc.get(ruta) or []) if x.get("orden")==idx),{}) or {}
+                    n0=int(p0.get("channels") or 0);l0=str(p0.get("layout") or "").split("(")[0].strip()
+                    if l0 and n0>self._LAY_N.get(lay,99):lay=f"{l0} → {lay}"
+                except Exception:pass
                 s=" ".join(x for x in ("Aften AC3" if fmt==AF_FMT else fmt,lay,self._br_cfg(cfg).replace(" (Aften)","")) if x)   # (JMG, 28-11) Aften: AC3
             if cfg.get("remux_nucleo") and self.var_remux.get():
                 p=next((x for x in (self.pc.get(ruta) or []) if x.get("orden")==idx),None)
@@ -8379,6 +8941,7 @@ class AudioProcessorGUI:
         if not ops:return ""
         n=n or self._lay_nch()
         q="768 kbps" if fmt=="DTS" else ({1:"128 kbps",2:"192 kbps"}.get(n,"640 kbps") if fmt in ("AC3",AF_FMT,"EAC3") else None)
+        if fmt=="Opus":q={1:"96 kbps",2:"160 kbps"}.get(n,"512 kbps" if n>=7 else "384 kbps")   # (JMG, 2-12) Opus
         if q and q in ops:return q
         return otro if (otro is not None and otro in ops) else ops[0]
     @staticmethod
@@ -8467,6 +9030,8 @@ class AudioProcessorGUI:
         return lt not in ("—","") and not self._es_m(lt)
     def _out_act(self):
         lay=self.var_layout_sal.get()
+        if lay in ("7.1","7.0","6.1","6.0") and self._ch_pactual()>=7:   # (árbitro 7.1) se procesa en 7.1: los controles de sus canales (7.0 / 6.0, sin LFE)
+            return set(LAY_ACT["7.1"])-({"LFE"} if lay in ("7.0","6.0") else set())
         if lay not in LAY_ACT:lay="5.1"   # 2.0: se procesan los 6 canales y luego se mezclan a estereo
         if self._ent_est() and lay=="5.1" and self.var_upmix.get()!="S":return {"FL","FR"}
         return set(LAY_ACT[lay])
@@ -8479,6 +9044,7 @@ class AudioProcessorGUI:
         ok=LAY_FMT.get(lay)
         if ok:ks=[k for k in ks if k in ok]
         if self.var_remux.get() and lay=="4.1":ks=["FLAC","WAV Split"]
+        if self.var_remux.get() and lay=="7.0":ks=[k for k in ks if k in ("AAC","FLAC")]   # (árbitro 7.1) en MKV, el 7.0 sin PCM
         if self._azid_on():ks=[k for k in ks if k!="Passthrough"]   # (JMG, 20-11) Azid: copiar sin procesar no lo llevaría
         return ks
     def _fmt_refresh(self):
@@ -8487,7 +9053,7 @@ class AudioProcessorGUI:
             ops=self._fmt_keys()
             self.cmb_f.configure(values=ops)
             if self.var_formato.get() not in ops:
-                self.var_formato.set(DEF_FMT if DEF_FMT in ops else ("AC3" if "AC3" in ops else ops[0]))
+                self.var_formato.set(DEF_FMT if DEF_FMT in ops else ("AC3" if "AC3" in ops else ("FLAC" if "FLAC" in ops else ops[0])))
                 self._fc()
         except Exception:pass
     def _lay_estado(self):
@@ -8498,7 +9064,8 @@ class AudioProcessorGUI:
         try:
             est=self._ent_est();ch=self._ch_pactual()
             estereo=(ch==2) if ch else est
-            vals=["5.1","4.1","4.0","3.1","2.1","2.0","1.0"]
+            vals=(["7.1","7.0","6.1","6.0"] if ch>=8 else (["6.1","6.0"] if ch==7 else []))+["5.1","5.0","4.1","4.0","3.1","2.1","2.0","1.0"]   # (JMG, 1-12) según la pista
+            if self.var_remux.get():vals=[v for v in vals if v!="6.0"]   # (árbitro 7.1) en MKV el PCM no lleva mapa de canales: el 6.0 solo iría en PCM
             self._cfgw(self.cmb_lay,values=vals,state="readonly" if (self.files and not estereo) else "disabled")
             if self.var_layout_sal.get() not in vals:self.var_layout_sal.set("5.1")
             lay=self.var_layout_sal.get();up=self.var_upmix.get()
@@ -8525,6 +9092,8 @@ class AudioProcessorGUI:
             if lay!="5.1" and not est:
                 self._cfgw(self.rb_no,state="disabled");self._cfgw(self.rb_si,state="disabled")
                 self._cfgw(self.sl_uc,state="disabled");self._cfgw(self.en_uc,state="readonly",readonlybackground=CDN,bg=CDN,fg=CA)
+            if getattr(self,"_comb_top",None) is not None and getattr(self,"pactual",None) not in getattr(self,"_comb_up_vistas",set()):   # (Julián, 6-12) con «Combinar pistas» abierta, en No la primera vez; sus botones, activos
+                if self.var_upmix.get()!="N":self.var_upmix.set("N")
             self._lay_prev=lay
             self._dm_ui_sync()
         except AttributeError:pass
@@ -8582,10 +9151,10 @@ class AudioProcessorGUI:
         if not self.files:return
         self._uv_sync()
         act=self._out_act()
-        for ch in ("FC","LFE","BL","BR"):
+        for ch in ("FC","LFE","BL","BR","SL","SR"):
             self._cw_set(self._cw.get(ch,[]),ch in act)
         self._cw_set(self._cw.get("BMDB",[]),("LFE" in act))
-        for k,ch in (("tras",("BL","BR")),("cent",("FC",))):
+        for k,ch in (("tras",("BL","BR")),("lat",("SL","SR")),("cent",("FC",))):
             r=self._eqr.get(k)
             if r is not None:
                 try:self._cfgw(r,state="normal" if any(c in act for c in ch) else "disabled")
@@ -8594,6 +9163,7 @@ class AudioProcessorGUI:
             g=self.var_eq_group.get()
             if g=="tras" and not ("BL" in act or "BR" in act):self.var_eq_group.set("front");self._eqshow()
             elif g=="cent" and "FC" not in act:self.var_eq_group.set("front");self._eqshow()
+            elif g=="lat" and not ("SL" in act or "SR" in act):self.var_eq_group.set("front");self._eqshow()
         except Exception:pass
         self._ex()
     def _canales_ex(self):
@@ -8603,8 +9173,13 @@ class AudioProcessorGUI:
         if "FC" not in act and self._gx.get("dinfc"):self._cw_set(self._gx["dinfc"],False)
         if "LFE" not in act and self._gx.get("dinlfe"):self._cw_set(self._gx["dinlfe"],False)
         for key,var,ok in (("voz",self.var_voz,"FC" in act),("sub",self.var_sub,"LFE" in act),
-                           ("tras",self.var_gdin_tras,("BL" in act or "BR" in act)),("cent",self.var_gdin_cent,"FC" in act)):
+                           ("tras",self.var_gdin_tras,("BL" in act or "BR" in act)),("cent",self.var_gdin_cent,"FC" in act),
+                           ("dintr",self.var_din_tr,any(c_ in act for c_ in ("BL","BR","SL","SR")))):
             ws=self._px.get(key) if key in ("voz","sub") else self._gx.get(key)
+            if ok and ws and key=="dintr":   # (JMG, 4-12) de estéreo a 5.1 (una combinada): se quedaba apagado
+                try:
+                    if not self.cmb_din_modo.instate(["disabled"]):self._cw_set(ws,True);self.cmb_din_modo_t.configure(state="readonly")
+                except Exception:pass
             if ok or not ws:continue
             try:
                 if var.get()!=0:var.set(0)
@@ -8615,7 +9190,7 @@ class AudioProcessorGUI:
         c=dict(cfg) if cfg else self._snap()
         try:ch=int((self.pc.get(a) or [])[idx].get("channels",6))
         except Exception:ch=6
-        c["ent_estereo"]=ch<=2;c["ent_mono"]=ch<=1
+        c["ent_estereo"]=ch<=2;c["ent_mono"]=ch<=1;c["_nch_in"]=ch   # (JMG, 1-12) 7.1: se procesa con sus 8 canales
         try:   # (JMG, 20-11) «Modo Azid»: la compresión que trae el AC3/E-AC3, a la medida del modo
             az=max(0,min(4,int(c.get("din_azid",0) or 0)));c["_azid_env"]=self._azid_env(a,idx,az) if az else None   # (JMG, 29-11) todas las opciones
             if az:
@@ -8641,7 +9216,7 @@ class AudioProcessorGUI:
                 if hasattr(self,"_fase"):self._fase[a]=self._vt("procesando","processing")
         except Exception:pass
         try:
-            if (int(c.get("din_modo",0)) in (2,3) or (int(c.get("din_modo",0)) and int(c.get("din_modo_c") or 0) in (2,3))) and "_din_med" not in c:
+            if (int(c.get("din_modo",0)) in (2,3) or (int(c.get("din_modo",0)) and int(c.get("din_modo_c") or 0) in (2,3)) or (int(c.get("din_modo",0)) and (int(c.get("din_modo_t") or 0) or 2) in (2,3))) and "_din_med" not in c:
                 self._ls("    Midiendo nivel y picos para Impacto...")
                 if seg is not None:self._ui(self._vis_est,self._vt("Midiendo nivel y picos para Impacto...","Measuring level and peaks for Impact..."))
                 if hasattr(self,"_fase"):self._fase[a]=self._vt("midiendo nivel para Impacto","measuring level for Impact")
@@ -8659,11 +9234,14 @@ class AudioProcessorGUI:
         except Exception:return "5.1"
         if ch<=1:return "1.0"
         if ch==2:return "2.0"
+        if lt.startswith("5.0"):return "5.0"   # (árbitro 7.1) un 5.0 sale en 5.0
         for k in ("4.1","4.0","3.1","2.1"):
             if lt.startswith(k):return k
         if ch==3:return "2.1"
         if ch==4:return "4.0"
         if ch==5:return "4.1"
+        if ch>=8:return "7.1"   # (JMG, 2-12) un 7.1 sale en 7.1 (FLAC, AAC u Opus)
+        if ch==7:return "7.0" if lt.startswith("7.0") else "6.1"
         return "5.1"
     def _cfg_limpia(self):
         """ajustes de una pista recien añadida: los de Resetear (sin ningun efecto), con el formato de salida que este elegido"""
@@ -8688,7 +9266,7 @@ class AudioProcessorGUI:
             ok=LAY_FMT.get(lay) or list(self.formatos.keys())
         n_={"1.0":1,"2.0":2}.get(lay,6)
         if c.get("formato") not in ok:
-            c["formato"]=DEF_FMT if DEF_FMT in ok else ("AC3" if "AC3" in ok else ok[0])
+            c["formato"]=DEF_FMT if DEF_FMT in ok else ("AC3" if "AC3" in ok else ("FLAC" if "FLAC" in ok else ok[0]))   # (JMG, 2-12) un 7.1: FLAC
             c["bitrate"]=self._br_defecto(c["formato"],(fd or self.formatos).get(c["formato"]) or ["640 kbps"],None,n_)
         if c.get("formato") in ("AC3",AF_FMT,"EAC3"):   # (revisión, 17-11; JMG: «en estéreo 192 por defecto») con otros canales que lo que hay en pantalla: su bitrate de partida
             ops_=(fd or self.formatos).get(c["formato"]) or []
@@ -8750,7 +9328,7 @@ class AudioProcessorGUI:
                 ops=self._fmt_keys()
                 self._cfgw(self.cmb_f,values=ops)
                 if self.var_formato.get() not in ops:
-                    self.var_formato.set(DEF_FMT if DEF_FMT in ops else ("AC3" if "AC3" in ops else ops[0]))
+                    self.var_formato.set(DEF_FMT if DEF_FMT in ops else ("AC3" if "AC3" in ops else ("FLAC" if "FLAC" in ops else ops[0])))
                 sub_ops=self.formatos.get(self.var_formato.get(),["640 kbps"])
                 self._cfgw(self.cmb_b,values=sub_ops)
                 if not self._br_valido(self.var_formato.get(),self.var_bitrate.get(),sub_ops):
@@ -8792,7 +9370,9 @@ class AudioProcessorGUI:
         return self._vis_nombres(n)
     # disposiciones de ENTRADA con menos de 6 canales: el orden real de FFmpeg (un 2.1 es FL FR LFE, no FL FR FC)
     _VIS_LAY_ENT={"2.1":["FL","FR","LFE"],"3.0":["FL","FR","FC"],"3.1":["FL","FR","FC","LFE"],"quad":["FL","FR","BL","BR"],
-                  "4.0":["FL","FR","FC","BC"],"4.1":["FL","FR","FC","LFE","BC"],"5.0":["FL","FR","FC","BL","BR"]}
+                  "4.0":["FL","FR","FC","BC"],"4.1":["FL","FR","FC","LFE","BC"],"5.0":["FL","FR","FC","BL","BR"],
+                  "5.0(side)":["FL","FR","FC","SL","SR"],"6.0":["FL","FR","FC","BC","SL","SR"],"6.1":["FL","FR","FC","LFE","BC","SL","SR"],
+                  "7.0":["FL","FR","FC","BL","BR","SL","SR"],"7.1(wide)":["FL","FR","FC","LFE","BL","BR","FLC","FRC"]}   # (árbitro 7.1)
     def _vis_nom_ent(self,n,lay):
         l=self._VIS_LAY_ENT.get(str(lay or "").lower())
         if l and len(l)==n:return list(l)
@@ -8839,19 +9419,19 @@ class AudioProcessorGUI:
         self.btn_vis.pack(side="left")
         self.btn_vis_c=ttk.Button(top,text=self._vt("Cancelar","Cancel"),command=self._vis_cancelar,state="disabled")
         self.btn_vis_c.pack(side="left",padx=(6,16))
-        ttk.Label(top,text=self._vt("Tramo:","Segment:")).pack(side="left",padx=(0,4))
+        ttk.Label(top,text=self._vt("Tramo","Segment")).pack(side="left",padx=(0,4))
         tramos=[self._vt("Todo el archivo","Whole file"),self._vt("Primeros 5 min","First 5 min"),
                 self._vt("Primeros 10 min","First 10 min"),self._vt("Primeros 30 min","First 30 min")]
         self.cmb_vis_tramo=ttk.Combobox(top,values=tramos,state="readonly",width=16)
         self.cmb_vis_tramo.current(max(0,min(3,self.var_vis_tramo_i.get())))
         self.cmb_vis_tramo.pack(side="left",padx=(0,16))
         self.cmb_vis_tramo.bind("<<ComboboxSelected>>",lambda e:(self.var_vis_tramo_i.set(self.cmb_vis_tramo.current()),self.root.after(100,lambda:self._vis_auto() if self._vis_run else None)))   # (JMG, 25-11) solo si se está generando: empieza el tramo nuevo sin esperar
-        ttk.Label(top,text=self._vt("Vista:","View:")).pack(side="left",padx=(0,4))
+        ttk.Label(top,text=self._vt("Vista","View")).pack(side="left",padx=(0,4))
         self.cmb_vis_modo=ttk.Combobox(top,values=[self._vt("Antes / Después","Before / After"),self._vt("Canal por canal","Channel by channel")],state="readonly",width=22)
         self.cmb_vis_modo.current(max(0,min(1,self.var_vis_modo_i.get())))
         self.cmb_vis_modo.pack(side="left",padx=(0,16))
         self.cmb_vis_modo.bind("<<ComboboxSelected>>",lambda e:(self.var_vis_modo_i.set(self.cmb_vis_modo.current()),self._vis_dibujar()))
-        ttk.Label(top,text=self._vt("Zoom:","Zoom:")).pack(side="left",padx=(0,4))
+        ttk.Label(top,text=self._vt("Zoom","Zoom")).pack(side="left",padx=(0,4))
         _rzh=ttk.Radiobutton(top,text="↔",variable=self.var_vis_ztipo,value="h");_rzh.pack(side="left")
         self._ayuda_flotante(_rzh,self._vt("Zoom horizontal: estira el tiempo (un trozo más de cerca).","Horizontal zoom: stretches time (a closer look at a part)."))
         self.cmb_vis_zh=ttk.Combobox(top,textvariable=self.var_vis_zh,values=["x1","x2","x4","x8","x16","x32","x64","x128","x256","x512","x1024","x2048","x4096"],state="readonly",width=5)
@@ -8877,7 +9457,7 @@ class AudioProcessorGUI:
         self._verde_reg(self.btn_vis,lambda:getattr(self,"_vis_run",False));self._verde_reg(self.btn_vis_pa,lambda:getattr(self,"_vis_play",None)=="antes");self._verde_reg(self.btn_vis_pd,lambda:getattr(self,"_vis_play",None)=="despues");self._verde_reg(self.btn_vis_pz,lambda:str(self.btn_vis_pz.cget("text")).startswith("▶"))   # (JMG, 25-11) lo que está en marcha, en verde; (26-11) en pausa, «Continuar»
         self.btn_vis_st.pack(side="left",padx=(6,12))
         # conmutador de salida: Estereo / Multicanal (5.1 / 7.1)
-        ttk.Label(ra,text=self._vt("Salida:","Output:")).pack(side="left",padx=(0,4))
+        ttk.Label(ra,text=self._vt("Salida","Output")).pack(side="left",padx=(0,4))
         _vso=[self._vt("Estéreo","Stereo"),self._vt("Multicanal (5.1 / 7.1)","Multichannel (5.1 / 7.1)")]
         self.cmb_vis_sal=ttk.Combobox(ra,values=_vso,state="readonly",width=22)
         self.cmb_vis_sal.current(1 if self.var_vis_sal.get()=="mc" else 0)
@@ -8895,9 +9475,9 @@ class AudioProcessorGUI:
         fe=ttk.Frame(outer);self.fr_ed=fe
         def _ent(v,an):
             return tk.Entry(fe,textvariable=v,width=an,justify="center",bg=CDN,fg=CT,insertbackground=CT,relief="flat",highlightthickness=1,highlightbackground=CSB,highlightcolor=CID,borderwidth=0)
-        ttk.Label(fe,text=self._vt("De:","From:")).pack(side="left",padx=(0,3));_ent(self.var_ed_de,11).pack(side="left",ipady=2)
-        ttk.Label(fe,text=self._vt("a:","to:")).pack(side="left",padx=(8,3));_ent(self.var_ed_a,11).pack(side="left",ipady=2)
-        ttk.Label(fe,text="dB:").pack(side="left",padx=(12,3));_e=_ent(self.var_ed_db,6);_e.pack(side="left",ipady=2);_e.bind("<Return>",lambda e:self._ed_aplicar())
+        ttk.Label(fe,text=self._vt("De","From")).pack(side="left",padx=(0,3));_ent(self.var_ed_de,11).pack(side="left",ipady=2)
+        ttk.Label(fe,text=self._vt("a","to")).pack(side="left",padx=(8,3));_ent(self.var_ed_a,11).pack(side="left",ipady=2)
+        ttk.Label(fe,text="dB").pack(side="left",padx=(12,3));_e=_ent(self.var_ed_db,6);_e.pack(side="left",ipady=2);_e.bind("<Return>",lambda e:self._ed_aplicar())
         for txt,fn,px in ((self._vt("Aplicar","Apply"),self._ed_aplicar,(10,0)),("↶ "+self._vt("Deshacer","Undo"),self._ed_deshacer,(6,0)),("↷ "+self._vt("Rehacer","Redo"),self._ed_rehacer,(6,0)),
                           ("▶ "+self._vt("Oír la selección","Hear the selection"),self._ed_oir,(14,0)),("💾 "+self._vt("Guardar","Save"),self._ed_guardar,(14,0))):
             ttk.Button(fe,text=txt,command=fn).pack(side="left",padx=px)
@@ -8933,9 +9513,10 @@ class AudioProcessorGUI:
         self.cv_vis.bind("<Leave>",lambda e:self._rueda_off(self.cv_vis))
         self._vis_botones()
         self._vis_outer=outer;self._vis_prev=None
-        self.nb.bind("<<NotebookTabChanged>>",self._vis_tab,add="+")
+        self.nb.bind("<<NotebookTabChanged>>",self._vis_tab,add="+");self.root.after(800,self._vis_bloq_tick)
         self.nb.bind("<<NotebookTabChanged>>",self._vpan_tab,add="+")
         self.vpan.bind("<ButtonRelease-1>",self._vpan_soltar,add="+")
+        self.vpan.bind("<ButtonPress-1>",self._sash_parar,add="+")   # (JMG, 4-12) cogido a mano: nada lo mueve por debajo
         self.root.after(50,self._vis_dibujar)
         self.root.after(60,self._ed_barra)
         self.root.after(4000,lambda:threading.Thread(target=self._limpia_viejos,daemon=True).start())   # los restos de un cierre a las malas
@@ -9341,7 +9922,7 @@ class AudioProcessorGUI:
             self._ed_detno=True;return
         self._ed_det=(a,b,dat);self._vis_dibujar()
 
-    _LAY_N={"7.1":8,"5.1":6,"4.1":5,"4.0":4,"3.1":4,"2.1":3,"2.0":2,"1.0":1}
+    _LAY_N={"7.1":8,"7.0":7,"6.1":7,"6.0":6,"5.1":6,"5.0":5,"4.1":5,"4.0":4,"3.1":4,"2.1":3,"2.0":2,"1.0":1}
     @staticmethod
     def _vis_gan(n,mc):
         """subida de la escucha, nunca del resultado. La mezcla a estereo se hace en coma flotante para que FFmpeg no la baje (7,6 dB en 5.1, en enteros):
@@ -9363,7 +9944,7 @@ class AudioProcessorGUI:
         try:
             if not self._comb_rec_sel()[1]:return
         except Exception:return
-        self._vis_callar();self._combinar()
+        self._vis_callar();self._comb_volver=True;self._combinar()
     def _verde_reg(self,b,activo):
         """(JMG, 25-11) lo que está en marcha, en verde (generar, escuchar, reproducir, previsualizar): b, mientras activo() sea verdad"""
         if not hasattr(self,"_verdes"):self._verdes=[];self.root.after(300,self._verde_tick)
@@ -9415,7 +9996,7 @@ class AudioProcessorGUI:
                 ax,ay,aw,ah=_area_trabajo(r)
                 w=max(r.winfo_width(),min(1500,aw-20));h=ah-_MARCO          # todo el alto util, sin tapar la barra de tareas
                 w=min(w,aw-10);x=ax+max(0,(aw-w)//2);y=ay
-                r.geometry("%dx%d+%d+%d"%(w,h,x,y))
+                _geo_suave(r,w,h,x,y)   # (JMG, 3-12) poco a poco, no de golpe
             elif (not dentro) and self._vis_prev:
                 self._vis_restaurar()
             if dentro:
@@ -9483,7 +10064,10 @@ class AudioProcessorGUI:
         p=getattr(self,"_vis_prev",None)
         if not p:return
         self._vis_prev=None
-        try:self.root.geometry(p)
+        try:
+            g_=re.match(r"(\d+)x(\d+)\+(-?\d+)\+(-?\d+)",p)
+            if g_ and str(self.root.state())=="normal":_geo_suave(self.root,*map(int,g_.groups()))   # (JMG, 3-12) poco a poco
+            else:self.root.geometry(p)
         except Exception:pass
         try:
             if getattr(self,"_vis_prev_n",None):self._geom_normal=self._vis_prev_n
@@ -10088,7 +10672,7 @@ class AudioProcessorGUI:
             # (JMG, 27-11) más rápido: del DTS-HD solo su núcleo (como al procesar) y el ANTES y el DESPUÉS van a la vez
             try:_pi=(self.pc.get(ruta) or [])[idx]
             except Exception:_pi={}
-            nuc=["-core_only","1"] if ("DTS-HD" in str(_pi.get("perfil","")) and (cfg.get("formato") or self._opt("formato")) in (AF_FMT,"AC3","EAC3","DTS","AAC","MP3","OPUS","Opus")) else []   # (árbitro) como al procesar: solo a un formato con pérdida
+            nuc=["-core_only","1"] if ("DTS-HD" in str(_pi.get("perfil","")) and (cfg.get("formato") or self._opt("formato")) in (AF_FMT,"AC3","EAC3","DTS","AAC","MP3","OPUS","Opus") and self._LAY_N.get(str(cfg.get("layout") or "5.1"),6)<=6) else []   # (árbitro) como al procesar: solo a un formato con pérdida
             src,si=ruta,idx;ext=os.path.join(tmp,"pista.mka")
             # (sacar antes la pista costaba más que lo que ahorraba: leer el MKV es lo caro; las dos pasadas a la vez lo leen juntas)
             K=max(1,min(8,(os.cpu_count() or 2)//2,int(d//60)))   # (JMG, 28-11) trozos a la vez: uno por núcleo (hasta 8), de 1 min como poco
@@ -10171,7 +10755,7 @@ class AudioProcessorGUI:
             p=s-(max(0,((s-PRE)//G)*G) if s>0 else 0)
             tr="atrim=start_sample=%d%s,asetpts=PTS-STARTPTS,"%(p,(":end_sample=%d"%(p+e-s)) if e is not None else "")
             tr3="atrim=start_sample=%d%s,asetpts=PTS-STARTPTS,"%(p*2//3,(":end_sample=%d"%((p+e-s)*2//3)) if e is not None else "")
-            g=("%s;[outfinal]asplit=3[o48][o32][o6];[o48]%s%s;%s;[pd]aformat=sample_fmts=s16[pdd];[o32]%s;[o6]%s%saformat=sample_fmts=s16[pm]"
+            g=("%s;[outfinal]asplit=3[o48][o32][o6];[o48]%s%s;%s;[pd]asetnsamples=n=4096:p=0,aformat=sample_fmts=s16[pdd];[o32]%s;[o6]%s%sasetnsamples=n=4096:p=0,aformat=sample_fmts=s16[pm]"   # (JMG, 3-12) bloques fijos: el FLAC no admite el de 1 muestra con que empiezan algunas pistas (TrueHD)
                %(fc,tr,pre4,vis_,cpd.replace("{TR}",tr3),g6,tr))
             c=([FFMPEG,"-hide_banner","-loglevel","error","-nostats","-y"]+(["-ss","%.6f"%((s-p)/float(SR))] if s>p else [])+["-i",src]+self._fc_arg(g)
                +["-map","[vis]","-f","null","-","-map","[pdd]","-c:a","flac","-compression_level","0",piezas[i],
@@ -10427,6 +11011,10 @@ class AudioProcessorGUI:
             cv.configure(scrollregion=(0,0,W,140))
             return
         ML,MR,RH=92,0,22   # (JMG, 19-11 noche) sin margen: la onda llega al último píxel; (JMG, 19-11) los carriles llegan al borde derecho (antes quedaban 12 px sin pintar; 2 px para el cursor y los marcos)
+        try:   # (JMG, 4-12) el margen, a la medida de la etiqueta «pico -12.3 dBFS»: con la pantalla al 125-150 % no cabía
+            import tkinter.font as tkf
+            ML=max(92,tkf.Font(root=cv,font=("",8)).measure(self._vt("pico","peak")+" -99.9 dBFS")+16)
+        except Exception:pass
         try:zoom=float(str(self.var_vis_zoom.get()).lstrip("x"))
         except ValueError:zoom=1.0
         ant=data["antes"] or [];des=data["despues"] or []
@@ -10683,7 +11271,7 @@ class AudioProcessorGUI:
         self.txt_log.bind("<Button-3>",_log_menu)
         self._log("[GUI v"+VERSION_PROG+"]")
         self.nb.bind("<<NotebookTabChanged>>", self._on_tab_change,add="+")
-        self.nb.bind("<<NotebookTabChanged>>",self._ajustar_pestana_luego,add="+")
+        self.nb.bind("<<NotebookTabChanged>>",lambda e:(setattr(self,"_sash_mano",False),self._ajustar_pestana_luego()),add="+")   # (JMG, 4-12) al salir de la pestaña, otra vez automático
 
         # Traces seguros para actualizacion en vivo (aqui el widget ya existe)
         def _upd(*args):
@@ -10825,8 +11413,8 @@ class AudioProcessorGUI:
             if fmt=="MP3":
                 b=b if b.isdigit() else "192"
                 return f"-c:a libmp3lame -b:a {b}k -ac {n_}","mp3",f"{p_}_mp3_{b}"
-            if fmt in (AF_FMT,"AC3","EAC3","DTS","AAC","FLAC","WAV","RF64","W64"):
-                if not (b.isdigit() or "bit" in (br or "") or "float" in (br or "")):br="256 kbps" if fmt!="DTS" else "768 kbps"
+            if fmt in (AF_FMT,"AC3","EAC3","DTS","AAC","Opus","FLAC","WAV","RF64","W64"):   # (JMG, 3-12) Opus también
+                if not (b.isdigit() or "bit" in (br or "") or "float" in (br or "")):br={"DTS":"768 kbps","Opus":("96 kbps" if _mn else "160 kbps")}.get(fmt,"256 kbps")
                 c2=dict(cfg or {});c2.update({"downmix":False,"layout":"5.1","formato":fmt,"bitrate":br,"_nch":n_})
                 cs_,ex_,tg_=self._ccc(c2)
                 return f"{cs_} -ac {n_}",ex_,f"{p_}_{tg_}"
@@ -10834,7 +11422,7 @@ class AudioProcessorGUI:
         _ly=self._cfg_lay(cfg)
         _ok=LAY_FMT.get(_ly)
         if _ok and fmt not in _ok:
-            fmt=(DEF_FMT if DEF_FMT in _ok else "AC3") if "AC3" in _ok else "FLAC"
+            fmt=(DEF_FMT if DEF_FMT in _ok else "AC3") if "AC3" in _ok else ("FLAC" if "FLAC" in _ok else _ok[0])   # (árbitro 7.1) el primero que vale (6.0: WAV)
             br="448 kbps" if fmt in ("AC3",AF_FMT) else "16 bits"
         b=br.split()[0]
         if fmt=="Passthrough":return "-c:a copy","mka","passthrough"
@@ -10846,6 +11434,7 @@ class AudioProcessorGUI:
             b="1536" if (b.isdigit() and int(b)>=1024) else "768"   # (JMG, 14-11) solo los estándar (un ajuste guardado con otro, al más cercano)
             return f"-c:a dca -b:a {b}k -strict -2","dts",f"dts_{b}"
         if fmt=="AAC":return f"-c:a aac -b:a {b}k","m4a",f"aac_{b}"
+        if fmt=="Opus":return f"-c:a libopus -b:a {b}k -mapping_family 1","opus",f"opus_{b}"   # (JMG, 2-12) Opus, también 7.1
         if fmt=="FLAC":
             bits="s16" if "16" in br else "s32";tg="flac16" if "16" in br else "flac24"
             return f"-c:a flac -sample_fmt {bits} -compression_level 5","flac",tg
@@ -10883,7 +11472,7 @@ class AudioProcessorGUI:
         return (cfg or {})["layout"] if "layout" in (cfg or {}) else self.var_layout_sal.get()
     def _snap(self):
         # con todo lo de _cfgd: sin ello, las bandas del EQ avanzado y el delay por canal no llegaban a cada pista ni al procesar
-        return {"aften":dict(getattr(self,"_aften",AFTEN_DEF)),"opc_aud":{k:dict(v) for k,v in (getattr(self,"_opc_aud",{}) or {}).items()},"adv":{k:dict(v) for k,v in (getattr(self,"_adv",{}) or {}).items() if v},"fc_mano":getattr(self,"_fc_mano",None),**self._cfgd(),"master":self.var_master.get(),"master_auto":self.var_master_auto.get(),"loudnorm_target":self.var_loudnorm_target.get(),"loudnorm_passes":self.var_loudnorm_passes.get(),"dyn_norm":self.var_dyn_norm.get(),"speech_norm":self.var_speech_norm.get(),"norm_vol":self.var_norm_vol.get(),"fl":self.var_fl.get(),"fr":self.var_fr.get(),"fc":self.var_fc.get(),"lfe":self.var_lfe.get(),"bl":self.var_bl.get(),"br":self.var_br.get(),"voz":self.var_voz.get(),"amb":self.var_amb.get(),"efc":self.var_efc.get(),"sub":self.var_sub.get(),"eq_bass":self.var_eq_bass.get(),"eq_mids":self.var_eq_mids.get(),"eq_treble":self.var_eq_treble.get(),"bm":self.var_bm.get(),"bm_corte":self.var_bm_corte.get(),"db":self.var_db.get(),"db_corte":self.var_db_corte.get(),"gdin_front":self.var_gdin_front.get(),"gdin_tras":self.var_gdin_tras.get(),"gdin_cent":self.var_gdin_cent.get(),"din_modo":self.var_din_modo.get(),"din_modo_c":self.var_din_modo_c.get(),"din_azid":self.var_din_azid.get(),"din_val":self.var_din_val.get(),"din_fc":self.var_din_fc.get(),"din_ft":self.var_din_ft.get(),"din_lfe":self.var_din_lfe.get(),"limp":self.var_limp.get(),"declick":self.var_declick.get(),"declip":self.var_declip.get(),"suav":self.var_suav.get(),"gdin_vol":self.var_gdin_vol.get(),"din_vol":self.var_din_vol.get(),"upmix":self.var_upmix.get(),"upmix_central":self.var_upmix_central.get(),"upmix_voz":self.var_upmix_voz.get(),"formato":self.var_formato.get(),"bitrate":self.var_bitrate.get(),"dup_modo":self.var_dup_modo.get(),"downmix":self.var_downmix.get(),"layout":self.var_layout_sal.get(),"downmix_modo":self.var_downmix_modo.get(),"downmix_lfe":self.var_downmix_lfe.get(),"fps_from":self.var_fps_from.get(),"fps_to":self.var_fps_to.get(),"fps_metodo":self.var_fps_metodo.get(),"delay_init":self.var_delay_init.get(),"techo_pres":self.var_techo_pres.get(),"techo_gd":self.var_techo_gd.get(),"techo_pd":self.var_techo_pd.get()}
+        return {"aften":dict(getattr(self,"_aften",AFTEN_DEF)),"opc_aud":{k:dict(v) for k,v in (getattr(self,"_opc_aud",{}) or {}).items()},"adv":{k:dict(v) for k,v in (getattr(self,"_adv",{}) or {}).items() if v},"fc_mano":getattr(self,"_fc_mano",None),**self._cfgd(),"master":self.var_master.get(),"master_auto":self.var_master_auto.get(),"loudnorm_target":self.var_loudnorm_target.get(),"loudnorm_passes":self.var_loudnorm_passes.get(),"dyn_norm":self.var_dyn_norm.get(),"speech_norm":self.var_speech_norm.get(),"norm_vol":self.var_norm_vol.get(),"fl":self.var_fl.get(),"fr":self.var_fr.get(),"fc":self.var_fc.get(),"lfe":self.var_lfe.get(),"bl":self.var_bl.get(),"br":self.var_br.get(),"voz":self.var_voz.get(),"amb":self.var_amb.get(),"efc":self.var_efc.get(),"sub":self.var_sub.get(),"eq_bass":self.var_eq_bass.get(),"eq_mids":self.var_eq_mids.get(),"eq_treble":self.var_eq_treble.get(),"bm":self.var_bm.get(),"bm_corte":self.var_bm_corte.get(),"db":self.var_db.get(),"db_corte":self.var_db_corte.get(),"gdin_front":self.var_gdin_front.get(),"gdin_tras":self.var_gdin_tras.get(),"gdin_cent":self.var_gdin_cent.get(),"din_modo":self.var_din_modo.get(),"din_modo_c":self.var_din_modo_c.get(),"din_modo_t":self.var_din_modo_t.get(),"din_azid":self.var_din_azid.get(),"din_val":self.var_din_val.get(),"din_fc":self.var_din_fc.get(),"din_ft":self.var_din_ft.get(),"din_tr":self.var_din_tr.get(),"din_lfe":self.var_din_lfe.get(),"limp":self.var_limp.get(),"declick":self.var_declick.get(),"declip":self.var_declip.get(),"suav":self.var_suav.get(),"gdin_vol":self.var_gdin_vol.get(),"din_vol":self.var_din_vol.get(),"upmix":self.var_upmix.get(),"upmix_central":self.var_upmix_central.get(),"upmix_voz":self.var_upmix_voz.get(),"formato":self.var_formato.get(),"bitrate":self.var_bitrate.get(),"dup_modo":self.var_dup_modo.get(),"downmix":self.var_downmix.get(),"layout":self.var_layout_sal.get(),"downmix_modo":self.var_downmix_modo.get(),"downmix_lfe":self.var_downmix_lfe.get(),"fps_from":self.var_fps_from.get(),"fps_to":self.var_fps_to.get(),"fps_metodo":self.var_fps_metodo.get(),"delay_init":self.var_delay_init.get(),"techo_pres":self.var_techo_pres.get(),"techo_gd":self.var_techo_gd.get(),"techo_pd":self.var_techo_pd.get()}
     def _ln_fc(self,arch,pista,cfg,seg=None):
         """cadena de filtros SIN loudnorm: la senal tal como llega al loudnorm (con EQ, volumenes, disposicion...)"""
         c=dict(self._cfe(arch,pista,cfg or self._snap(),seg))
@@ -10994,12 +11583,13 @@ class AudioProcessorGUI:
         """espectro de octavas del canal c como queda con los otros ajustes de tono que ya tiene la pista (no el del propio «Auto»):
         EQ de 3 bandas, EQ avanzado de su grupo y Suavizado digital (que no toca el subwoofer)"""
         if not v or not cfg:return v
+        cfg=_eq_lat(cfg)
         fl=[]
         if ef!="eq3":
             for f0,k in ((100,"eq_bass"),(1000,"eq_mids"),(5000,"eq_treble")):
                 g=self._eff(cfg.get(k,0) or 0,10,14)
                 if g:fl.append(("peq",f0,g))
-        gk={"FL":"front","FR":"front","FC":"cent","BL":"tras","BR":"tras","SL":"tras","SR":"tras"}.get(c)
+        gk={"FL":"front","FR":"front","FC":"cent","BL":"tras","BR":"tras","SL":"lat","SR":"lat"}.get(c)
         if ef!="tono" and gk:
             for i in (1,2,3):
                 g=self._eff(cfg.get(f"eq{gk}_b{i}_g",0) or 0,10,14)
@@ -11038,7 +11628,7 @@ class AudioProcessorGUI:
         """(JMG, 22-11) título de cada efecto -> su clave de ADV_EF (Bass Management y Double Bass no llevan)"""
         V=self._vt
         return {T("gama"):"gama",T("pd"):"pd",   # (JMG, 24-11) solo estas dos (y las dos de Combinar)
-                V("Quitar el eco del idioma original (gama dinámica)","Remove the original-language echo (dynamic range)"):"comb_gama",
+                V("Quitar el eco del idioma original","Remove the original-language echo"):"comb_gama",
                 V("Silenciar voces del original","Silence voices of the original"):"comb_silv"}
     def _adv_ruedas(self,raiz):
         """(JMG, 22-11) «⚙» a la izquierda del título de cada efecto: abre sus ajustes avanzados"""
@@ -11085,7 +11675,7 @@ class AudioProcessorGUI:
                     if float(getattr(self,n_).get() or 0)>0:return True
                 except Exception:pass
             return False
-        act={"gama":on("var_gdin_front","var_gdin_tras","var_gdin_cent"),"pd":on("var_din_ft","var_din_fc")}
+        act={"gama":on("var_gdin_front","var_gdin_tras","var_gdin_cent"),"pd":on("var_din_ft","var_din_tr","var_din_fc")}
         vivos=[];bp=getattr(self,"_bloq_prev",None) or []
         for ef,b in getattr(self,"_ruedas",[]):
             try:
@@ -11133,7 +11723,7 @@ class AudioProcessorGUI:
             except Exception:pass
         for r,(k,es,en,a,b_,st,d0,u,lo,hi) in enumerate(spec,start=2):
             auto=isinstance(d0,tuple);dv=d0[1] if auto else d0
-            ttk.Label(f,text=V(es,en)+(f" ({u})" if u else "")+":").grid(row=r,column=0,sticky="w",padx=(0,10),pady=4)
+            ttk.Label(f,text=V(es,en)+(f" ({u})" if u else "")).grid(row=r,column=0,sticky="w",padx=(0,10),pady=4)   # (Julián, 7-12) AP entero sin «:»
             ttk.Label(f,text=V(*lo),foreground=CA,font=("",8)).grid(row=r,column=1,sticky="e")
             var=tk.DoubleVar(value=float(dest.get(k,dv)));vs[k]=(var,dv,auto)
             sc=ttk.Scale(f,from_=a,to=b_,variable=var,orient="horizontal",length=260);sc.grid(row=r,column=2,padx=6)
@@ -11150,7 +11740,7 @@ class AudioProcessorGUI:
             def doble(_e=None,k=k,var=var,dv=dv,sc=sc):   # (JMG, 25-11) doble clic: el valor inicial
                 sc._dbl=True;dest.pop(k,None);var.set(dv);cambio();return "break"
             sc.configure(takefocus=1);sc.bind("<Button-1>",lambda e,sc=sc:sc.focus_set(),add="+")
-            for ky,s_ in (("<Left>",-1),("<Down>",-1),("<Right>",1),("<Up>",1)):sc.bind(ky,lambda e,s_=s_,f_=flecha:f_(s_))
+            for ky,s_ in (("<Left>",-1),("<Right>",1)):sc.bind(ky,lambda e,s_=s_,f_=flecha:f_(s_))   # (Julián, 6-12) ↑ ↓: al de arriba o al de abajo
             sc.bind("<Double-1>",doble);en_.bind("<Double-1>",doble)
             def escribe(_e=None,k=k,var=var,ve=ve,st=st,a=a,b_=b_):
                 try:x=float(ve.get().replace(",",".").replace("auto","").strip())
@@ -11167,7 +11757,7 @@ class AudioProcessorGUI:
         ttk.Button(fb,text="↺ "+V("Por defecto","Default"),command=defecto).pack(side="left")
         if _SUB:
             fs_=ttk.Frame(fb);fs_.pack(side="left",padx=(24,0))
-            ttk.Label(fs_,text=V("Modo:","Mode:") if ef=="pd" else V("Grupo:","Group:")).pack(side="left",padx=(0,6))
+            ttk.Label(fs_,text=V("Modo","Mode") if ef=="pd" else V("Grupo","Group")).pack(side="left",padx=(0,6))
             def _cambia_sub(*_a):
                 nonlocal dest
                 dest=_dsub(var_sub.get())
@@ -11412,7 +12002,7 @@ class AudioProcessorGUI:
             ops=list(self._fd().keys()) if self.var_downmix.get() else self._fmt_keys()
             self._cfgw(self.cmb_f,values=ops)
             if self.var_formato.get() not in ops:
-                self.var_formato.set(DEF_FMT if DEF_FMT in ops else ("AC3" if "AC3" in ops else ops[0]));self._fc()
+                self.var_formato.set(DEF_FMT if DEF_FMT in ops else ("AC3" if "AC3" in ops else ("FLAC" if "FLAC" in ops else ops[0])));self._fc()
         except Exception:pass
     def _azid_elegido(self,e=None):
         """(JMG, 20-11) al elegir un modo de «Modo Azid»: se guarda (el Procesado dinámico se apaga, la salida no ofrece «Passthrough»)
@@ -11552,20 +12142,20 @@ class AudioProcessorGUI:
             if m==0:self.var_din_desc.set("\n\n\n");return   # (JMG, 29-11) siempre 4 líneas: lo de debajo no se mueve al cambiar de pista o de modo
             mc=int(self.var_din_modo_c.get() or 0) or 3   # (JMG, 28-11) cada grupo con su modo; el subwoofer, nada; (1-12) el central, por defecto el 3
             par=[]
-            for et,var,m_ in ((self._vt("Frontales/traseros","Front/rear"),self.var_din_ft,m),(self._vt("Central","Center"),self.var_din_fc,mc)):
+            for et,var,m_ in ((self._vt("Frontales","Front"),self.var_din_ft,m),(self._vt("Traseros/laterales","Surround/side"),self.var_din_tr,int(self.var_din_modo_t.get() or 0) or 2),(self._vt("Central","Center"),self.var_din_fc,mc)):   # (JMG, 4-12)
                 p=self._dp(m_,var.get())
                 par.append(f"   {et} {self._fv(var.get())} · {self._din_nom(m_)}: "+(p['d'] if p["f"] else self._vt("sin efecto","no effect")))
-            self.var_din_desc.set(self._vt("Procesado dinámico (el subwoofer no se toca)","Dynamic processing (the subwoofer is not touched)")+"\n"+"\n".join(par)+"\n")
+            self.var_din_desc.set(self._vt("Procesado dinámico (el subwoofer no se toca)","Dynamic processing (the subwoofer is not touched)")+"\n"+"\n".join(par))   # siempre 4 líneas
         except Exception:pass
 
     def _cf(self,pista,cfg=None,ln_med=None):
         if cfg is None:cfg=self._snap()
-        cfg=dict(cfg)
+        cfg=_eq_lat(dict(cfg))
         _A=cfg.get("adv") if isinstance(cfg.get("adv"),dict) else {}   # (JMG, 22-11) los ajustes avanzados («⚙») de cada efecto
         try:   # (JMG, 29-11) los del modo de cada grupo (Procesado dinámico) y los de cada grupo (Gama dinámica); si no los hay, los de antes
             _sa=lambda e_,s_:(_A[e_+"_"+s_] if isinstance(_A.get(e_+"_"+s_),dict) else _A.get(e_))
             _m_=str(int(cfg.get("din_modo") or 0) or 2);_A=dict(_A)
-            _A["_pd_c"]=_sa("pd",str(int(cfg.get("din_modo_c") or 0) or 3));_A["pd"]=_sa("pd",_m_)
+            _A["_pd_c"]=_sa("pd",str(int(cfg.get("din_modo_c") or 0) or 3));_A["pd"]=_sa("pd",_m_);_A["_pd_t"]=_sa("pd",str(int(cfg.get("din_modo_t") or 0) or 2) if "din_modo_t" in cfg else _m_)
             for g_ in ("front","tras","cent"):_A["_gama_"+g_]=_sa("gama",g_)
             _A["gama"]=_A["_gama_front"]
         except Exception:pass
@@ -11581,14 +12171,22 @@ class AudioProcessorGUI:
         din_act = int(cfg.get("din_modo",0))!=0
         _lay=str(cfg.get("layout","5.1"))
         _mono=(_lay=="1.0")   # 1.0: se procesa como 5.1 (o estereo) y al final se suma todo en un canal
-        if _lay not in ("5.1","3.1","2.1","4.0","4.1"):_lay="5.1"
+        if _lay not in ("7.1","7.0","6.1","6.0","5.1","5.0","3.1","2.1","4.0","4.1"):_lay="5.1"
         _est=bool(cfg.get("ent_estereo"))
         # estereo de origen: Upmix 5.1 O una disposicion 2.1/3.1/4.0/4.1 (ambas crean los canales con el motor de Upmix)
         up = cfg.get("upmix","N")=="S" or (_est and _lay!="5.1")
-        _ACT={"5.1":("FL","FR","FC","LFE","BL","BR"),"3.1":("FL","FR","FC","LFE"),"2.1":("FL","FR","LFE"),
-              "4.0":("FL","FR","BL","BR"),"4.1":("FL","FR","LFE","BL","BR")}
+        _ACT=dict(LAY_ACT)
         # canales que existen en la SALIDA; los controles de los demas no se aplican
         act=set(_ACT[_lay]) if (up or not _est) else {"FL","FR"}
+        # (JMG, 1-12) 7.1 de verdad: con salida 7.1, 7.0, 6.1 o 6.0 (y entrada de 7 u 8 canales) se procesa con los 8 canales;
+        # los laterales (SL, SR) van con los traseros en todo lo que es de grupo
+        S71=(_lay in ("7.1","7.0","6.1","6.0")) and int(cfg.get("_nch_in") or 0)>=7 and not _est and not up
+        if _lay in ("7.1","7.0","6.1","6.0") and not S71:_lay="5.1";act=set(_ACT["5.1"])
+        LS="7.1" if S71 else "5.1";CH=["FL","FR","FC","LFE","BL","BR"]+(["SL","SR"] if S71 else []);REAR=["BL","BR"]+(["SL","SR"] if S71 else [])
+        if S71:act=set(CH)-({"LFE"} if _lay in ("7.0","6.0") else set())   # (árbitro 7.1) en 7.0 / 6.0 no hay subwoofer: ni su volumen ni Bass Management
+        def _spf(pf):return f"channelsplit=channel_layout={LS}"+"".join(f"[{pf}{c}]" for c in CH)
+        def _sp(ent,pf):return f"[{ent}]"+_spf(pf)
+        def _jn(pf,sal,rep=None):return "".join(f"[{(rep or {}).get(c,pf+c)}]" for c in CH)+f"join=inputs={len(CH)}:channel_layout={LS}[{sal}]"
 
         # Normalizaciones (Loudnorm / DynAudNorm / SpeechNorm): ellas fijan el nivel y el Master no se aplica.
         # Con Gama dinamica o Procesado dinamico el Master SI se aplica (su deslizador sigue activo).
@@ -11599,9 +12197,10 @@ class AudioProcessorGUI:
         gFC=db2lin(cfg["fc"]) if "FC" in act else 1.0
         gLFE=db2lin(cfg["lfe"]) if "LFE" in act else 1.0
         gBL=db2lin(cfg["bl"]) if "BL" in act else 1.0;gBR=db2lin(cfg["br"]) if "BR" in act else 1.0
+        gSL=db2lin(float(cfg.get("sl",0) or 0)) if S71 else 1.0;gSR=db2lin(float(cfg.get("sr",0) or 0)) if S71 else 1.0
         # (JMG, 19-11) el volumen por canal va el ÚLTIMO (tras Bass Management, Double Bass, dinámica, limpieza del LFE y Separación):
         # antes iba aquí y el Double Bass / Bass Management le devolvían al subwoofer los graves de los altavoces (a -20 dB casi no bajaba)
-        _vch=(gFL,gFR,gFC,gLFE,gBL,gBR);gFL=gFR=gFC=gLFE=gBL=gBR=1.0
+        _vch=(gFL,gFR,gFC,gLFE,gBL,gBR)+((gSL,gSR) if S71 else ());gFL=gFR=gFC=gLFE=gBL=gBR=gSL=gSR=1.0
 
         # Presencia -> dB reales (curva progresiva)
         pv=0.0 if ("FC" not in act or up) else self._eff(cfg["voz"],8,24)   # (JMG, 18-11) con Upmix, Presencia no
@@ -11710,7 +12309,8 @@ class AudioProcessorGUI:
         else:
             # origen mono/estereo sin Upmix: primero a estereo (el mono va a L y R; si no, FFmpeg lo mete en el central y FL/FR quedan mudos)
             _pre_est="aformat=channel_layouts=stereo," if _est else ""
-            P.append(f"{fuente}{_pre_est}aformat=channel_layouts='5.1|5.1(side)',channelsplit=channel_layout=5.1[aFL][aFR][aFC][aLFE][aBL][aBR]")
+            if S71:P.append(f"{fuente}aformat=channel_layouts=7.1,{_spf('a')}")
+            else:P.append(f"{fuente}{_pre_est}aformat=channel_layouts='5.1|5.1(side)',channelsplit=channel_layout=5.1[aFL][aFR][aFC][aLFE][aBL][aBR]")
 
         _CE={"-2 dBFS":0.794,"-1 dBFS":0.891,"-0,5 dBFS":0.944}
         def _lim(k,dd):
@@ -11732,8 +12332,9 @@ class AudioProcessorGUI:
         P.append(f"[aLFE]volume={lm}[vLFE]")
         P.append(cadena("aBL",gBL,(band_amb()+band_efc()) if "BL" in act else [],"vBL"))
         P.append(cadena("aBR",gBR,(band_amb()+band_efc()) if "BR" in act else [],"vBR"))
+        if S71:P.append(cadena("aSL",gSL,band_amb()+band_efc(),"vSL"));P.append(cadena("aSR",gSR,band_amb()+band_efc(),"vSR"))
 
-        P.append("[vFL][vFR][vFC][vLFE][vBL][vBR]join=inputs=6:channel_layout=5.1[s0_pre]")
+        P.append(_jn("v","s0_pre"))
         _lp=_lim("techo_pres","Sin límite")
         if _lp and (pv>0 or pa>0 or pe>0 or ps>0):P.append(f"[s0_pre]{_lp}[s0]")
         else:P.append("[s0_pre]anull[s0]")
@@ -11741,9 +12342,9 @@ class AudioProcessorGUI:
         # ---- Bass Management: redirige graves de los satelites al LFE (parcial segun intensidad) ----
         if bmv==0:P.append("[s0]anull[b1]")
         else:
-            P.append("[s0]channelsplit=channel_layout=5.1[bFL][bFR][bFC][bLFE][bBL][bBR]")
-            sats=[x_ for x_ in ["FL","FR","FC","BL","BR"] if x_ in act]
-            for s_ in ["FL","FR","FC","BL","BR"]:
+            P.append(_sp("s0","b"))
+            sats=[x_ for x_ in ["FL","FR","FC"]+REAR if x_ in act]
+            for s_ in ["FL","FR","FC"]+REAR:
                 if s_ not in sats:P.append(f"[b{s_}]anull[n{s_}]")
             for s_ in sats:
                 # cruce Linkwitz-Riley 24 dB/oct: graves (paso bajo) -> LFE; altavoz = mezcla de original y paso alto
@@ -11755,14 +12356,14 @@ class AudioProcessorGUI:
                 P.append(f"[hh{s_}][na{s_}]amix=inputs=2:normalize=0[n{s_}]")
             P.append("".join(f"[lb{s_}]" for s_ in sats)+(f"amix=inputs={len(sats)}:normalize=0," if len(sats)>1 else "")+f"volume={bm_k}[bsum]")
             P.append(f"[bLFE][bsum]amix=inputs=2:normalize=0,{_LFE_LIM}[nLFE]")
-            P.append("[nFL][nFR][nFC][nLFE][nBL][nBR]join=inputs=6:channel_layout=5.1[b1]")
+            P.append(_jn("n","b1"))
 
         # ---- Double Bass: copia graves del LFE a los altavoces (sin tocar el propio LFE) ----
         if dbv==0:P.append("[b1]anull[db1]")
         else:
-            P.append("[b1]channelsplit=channel_layout=5.1[xFL][xFR][xFC][xLFE][xBL][xBR]")
+            P.append(_sp("b1","x"))
             P.append("[xLFE]asplit=2[xL0][xL1]")
-            _ds=[x_ for x_ in ["FL","FR","FC","BL","BR"] if x_ in act]
+            _ds=[x_ for x_ in ["FL","FR","FC"]+REAR if x_ in act]
             _dn=["dd%d"%(i+1) for i in range(len(_ds))]
             P.append(f"[xL1]lowpass=f={dbc}:poles=2,volume={db_g},asplit={len(_ds)}"+"".join(f"[{d_}]" for d_ in _dn))
             # graves de los altavoces -> LFE (se copian, los altavoces los conservan): bajos "dobles"
@@ -11772,9 +12373,9 @@ class AudioProcessorGUI:
             P.append(f"[xL0][xgs]amix=inputs=2:normalize=0,{_LFE_LIM}[xL2]")
             for s_,d_ in zip(_ds,_dn):
                 P.append(f"[xm{s_}][{d_}]amix=inputs=2:normalize=0[y{s_}]")
-            for s_ in ["FL","FR","FC","BL","BR"]:
+            for s_ in ["FL","FR","FC"]+REAR:
                 if s_ not in _ds:P.append(f"[x{s_}]anull[y{s_}]")
-            P.append("[yFL][yFR][yFC][xL2][yBL][yBR]join=inputs=6:channel_layout=5.1[db1]")
+            P.append(_jn("y","db1",{"LFE":"xL2"}))
 
         gdf=cfg.get("gdin_front",0);gdt=cfg.get("gdin_tras",0);gdc=cfg.get("gdin_cent",0)
         if up: gdf=gdt=gdc=0 # Incompatible con Upmix
@@ -11787,11 +12388,11 @@ class AudioProcessorGUI:
             def cpx(v,g_):
                 return self._gd_cmp(v,_A.get("_gama_"+g_,_A.get("gama"))) if v>0 else None   # (JMG, 22-11) con su «⚙»; (29-11) la de su grupo
             cpf=cpx(gdf,"front");cpt=cpx(gdt,"tras");cpc=cpx(gdc,"cent")
-            P.append("[db1]channelsplit=channel_layout=5.1[gFL][gFR][gFC][gLFE][gBL][gBR]")
-            for ch_,cp_ in (("FL",cpf),("FR",cpf),("FC",cpc),("BL",cpt),("BR",cpt)):
+            P.append(_sp("db1","g"))
+            for ch_,cp_ in [("FL",cpf),("FR",cpf),("FC",cpc)]+[(r_,cpt) for r_ in REAR]:
                 P.append(f"[g{ch_}]{cp_}[h{ch_}]" if cp_ else f"[g{ch_}]anull[h{ch_}]")
             P.append("[gLFE]anull[hLFE]")
-            P.append("[hFL][hFR][hFC][hLFE][hBL][hBR]join=inputs=6:channel_layout=5.1[g1_pre]")
+            P.append(_jn("h","g1_pre"))
 
         gvol=float(cfg.get("gdin_vol",0))
         if gvol<0 and not up:
@@ -11814,7 +12415,7 @@ class AudioProcessorGUI:
         adv_pos=[]
         def get_bands(gk):
             bands=[]
-            if (gk=="tras" and "BL" not in act) or (gk=="cent" and "FC" not in act):return bands
+            if (gk=="tras" and "BL" not in act) or (gk=="cent" and "FC" not in act) or (gk=="lat" and "SL" not in act):return bands
             for i in (1,2,3):
                 fr=cfg.get(f"eq{gk}_b{i}_f",1000)
                 gv=self._eff(cfg.get(f"eq{gk}_b{i}_g",0),10,14)
@@ -11823,16 +12424,17 @@ class AudioProcessorGUI:
                     if gv>0:adv_pos.append(gv)
             return bands
 
-        bF=get_bands("front");bT=get_bands("tras");bC=get_bands("cent")
+        bF=get_bands("front");bT=get_bands("tras");bC=get_bands("cent");bL=get_bands("lat")
         dFL=float(cfg.get("delay_fl",0));dFR=float(cfg.get("delay_fr",0))
         dFC=float(cfg.get("delay_fc",0));dBL=float(cfg.get("delay_bl",0));dBR=float(cfg.get("delay_br",0))
         if "FC" not in act:dFC=0.0
         if "BL" not in act:dBL=0.0
         if "BR" not in act:dBR=0.0
-        need_split=bool(bF or bT or bC or dFL or dFR or dFC or dBL or dBR)
+        dSL=float(cfg.get("delay_sl",0) or 0) if S71 else 0.0;dSR=float(cfg.get("delay_sr",0) or 0) if S71 else 0.0
+        need_split=bool(bF or bT or bC or bL or dFL or dFR or dFC or dBL or dBR or dSL or dSR)
         if not need_split:P.append("[e1]anull[e2]")
         else:
-            P.append("[e1]channelsplit=channel_layout=5.1[qFL][qFR][qFC][qLFE][qBL][qBR]")
+            P.append(_sp("e1","q"))
             def ch(chain):
                 return ",".join(chain) if chain else "anull"
             P.append(f"[qFL]{ch(bF+([f'adelay={int(dFL)}'] if dFL>0 else []))}[rFL]")
@@ -11841,7 +12443,10 @@ class AudioProcessorGUI:
             P.append("[qLFE]anull[rLFE]")
             P.append(f"[qBL]{ch(bT+([f'adelay={int(dBL)}'] if dBL>0 else []))}[rBL]")
             P.append(f"[qBR]{ch(bT+([f'adelay={int(dBR)}'] if dBR>0 else []))}[rBR]")
-            P.append("[rFL][rFR][rFC][rLFE][rBL][rBR]join=inputs=6:channel_layout=5.1[e2]")
+            if S71:
+                P.append(f"[qSL]{ch(bL+([f'adelay={int(dSL)}'] if dSL>0 else []))}[rSL]")
+                P.append(f"[qSR]{ch(bL+([f'adelay={int(dSR)}'] if dSR>0 else []))}[rSR]")
+            P.append(_jn("r","e2"))
 
         # ---- Procesado dinamico: COMPRESION con acompressor ----
         if dm==0:P.append("[e2]anull[d1_pre]")
@@ -11852,14 +12457,17 @@ class AudioProcessorGUI:
                 except (TypeError,ValueError):return float(dd)
             _md=cfg.get("_din_med")
             fft=self._dp(dm,_lv("din_ft",8),med=_md,adv=_A.get("pd"))["f"] or "anull"
+            try:dmt=(int(cfg.get("din_modo_t") or 0) or 2) if "din_modo_t" in cfg else dm   # (JMG, 4-12) traseros/laterales con su modo (por defecto el 2); lo de antes, el de frontales
+            except (TypeError,ValueError):dmt=dm
+            ftr=self._dp(dmt,_lv("din_tr",_lv("din_ft",8)),med=_md,adv=_A.get("_pd_t",_A.get("pd")))["f"] or "anull"   # (JMG, 4-12) traseros/laterales, con el suyo (lo de antes: el de frontales)
             try:dmc=int(cfg.get("din_modo_c") or 0) or 3   # (JMG, 28-11) el central, con su modo; (1-12) sin modo propio, el 3
             except (TypeError,ValueError):dmc=dm
             ffc=self._dp(dmc,_lv("din_fc",0),med=_md,adv=_A.get("_pd_c",_A.get("pd")))["f"] or "anull"
             fsw="anull"   # (JMG, 28-11) el subwoofer no se procesa: «no se puede contaminar»
-            P.append("[e2]channelsplit=channel_layout=5.1[pFL][pFR][pFC][pLFE][pBL][pBR]")
-            for _c in ("FL","FR","BL","BR"):P.append(f"[p{_c}]{fft}[q{_c}]")
+            P.append(_sp("e2","p"))
+            for _c in ["FL","FR"]+REAR:P.append(f"[p{_c}]{fft if _c in ('FL','FR') else ftr}[q{_c}]")
             P.append(f"[pFC]{ffc}[qFC]");P.append(f"[pLFE]{fsw}[qLFE]")
-            P.append("[qFL][qFR][qFC][qLFE][qBL][qBR]join=inputs=6:channel_layout=5.1[d0]")
+            P.append(_jn("q","d0"))
             # Techo elegido por el usuario; "Sin limite" = sin limitador (Impacto puede saturar: bajo su responsabilidad)
             _ld=_lim("techo_pd","Sin límite")
             P.append(f"[d0]{_ld}[d1_pre]" if _ld else "[d0]anull[d1_pre]")
@@ -11904,9 +12512,9 @@ class AudioProcessorGUI:
             pp=round(max(0.05,min(0.71,10**((_si+16.0)/20.0))),3)
             _spn=f"speechnorm=e={e}:c={cc}:r={rf}:f={rf}:p={pp}"
             if "FC" in act:
-                P.append("[d1]channelsplit=channel_layout=5.1[sFL][sFR][sFC][sLFE][sBL][sBR]")
+                P.append(_sp("d1","s"))
                 P.append(f"[sFC]{_spn}[sFCn]")
-                P.append("[sFL][sFR][sFCn][sLFE][sBL][sBR]join=inputs=6:channel_layout=5.1[d_final]")
+                P.append(_jn("s","d_final",{"FC":"sFCn"}))
             else:
                 P.append(f"[d1]{_spn}:l=1[d_final]")
         else:
@@ -11917,14 +12525,15 @@ class AudioProcessorGUI:
         _src="d_final"
         if "LFE" in act:
             _fg=int(round(1.25*max(150,bmc if bmv>0 else 150)))
-            P.append("[d_final]channelsplit=channel_layout=5.1[zFL][zFR][zFC][zLFE][zBL][zBR]")
-            P.append(f"[zLFE]lowpass=f={_fg}:poles=2,lowpass=f={_fg}:poles=2,lowpass=f={_fg}:poles=2[zLFEc]")
-            P.append("[zFL][zFR][zFC][zLFEc][zBL][zBR]join=inputs=6:channel_layout=5.1[d_lfe]");_src="d_lfe"
+            P.append(_sp("d_final","z"))
+            _tg_lfe=3*math.sqrt(2)/(2*math.pi*_fg)   # (revisión 7-12) lo que el filtro retrasa los graves (~3,6 ms): se adelanta lo mismo
+            P.append(f"[zLFE]lowpass=f={_fg}:poles=2,lowpass=f={_fg}:poles=2,lowpass=f={_fg}:poles=2,atrim=start={_tg_lfe:.6f},asetpts=PTS-STARTPTS,apad=pad_dur={_tg_lfe:.6f}[zLFEc]")
+            P.append(_jn("z","d_lfe",{"LFE":"zLFEc"}));_src="d_lfe"
         # ---- (JMG, 27-11) Separación de canales: más (o menos) diferencia entre izquierda y derecha, y delante / detrás ----
-        _spn=_separ_filtro(cfg.get("separ",0),["FL","FR","FC","LFE","BL","BR"],"5.1",not (_est and not up),_A.get("separ"))
+        _spn=_separ_filtro(cfg.get("separ",0),CH,LS,not (_est and not up),_A.get("separ"))
         if _spn:P.append(f"[{_src}]{_spn}[d_sep]");_src="d_sep"
         if any(abs(g_-1.0)>1e-9 for g_ in _vch):   # (JMG, 19-11) el volumen por canal, el último: lo que se pone es lo que baja (o sube)
-            P.append(f"[{_src}]pan=5.1|"+"|".join(f"c{i}={g_:.6f}*c{i}" for i,g_ in enumerate(_vch))+"[d_vch]");_src="d_vch"
+            P.append(f"[{_src}]pan={LS}|"+"|".join(f"c{i}={g_:.6f}*c{i}" for i,g_ in enumerate(_vch))+"[d_vch]");_src="d_vch"
         # ---- Disposicion de salida: los canales descartados se SUMAN a los que quedan ----
         _dmx=bool(cfg.get("downmix"))
         if _dmx:
@@ -11943,9 +12552,12 @@ class AudioProcessorGUI:
             else:
                 _pdm=f"pan=stereo|FL=FL+{K}*FC-0.8718*BL-0.4899*BR{lf}|FR=FR+{K}*FC+0.4899*BL+0.8718*BR{lf}"
             P.append(f"[{_src}]{_pdm}[d_fold]");_src="d_fold"
-        elif _lay!="5.1":
+        elif _lay not in ("5.1","7.1"):
             K="0.707"
-            _PAN={"3.1":f"pan=FL+FR+FC+LFE|FL=FL+{K}*BL|FR=FR+{K}*BR|FC=FC|LFE=LFE",
+            _PAN={"5.0":f"pan=5.0|FL=FL+{K}*LFE|FR=FR+{K}*LFE|FC=FC|BL=BL|BR=BR",   # (JMG, 1-12) y las de 7 canales o menos desde un 7.1
+                  "7.0":f"pan=7.0|FL=FL+{K}*LFE|FR=FR+{K}*LFE|FC=FC|BL=BL|BR=BR|SL=SL|SR=SR",
+                  "6.1":f"pan=6.1|FL=FL|FR=FR|FC=FC|LFE=LFE|BC={K}*BL+{K}*BR|SL=SL|SR=SR",
+                  "6.0":f"pan=6.0|FL=FL+{K}*LFE|FR=FR+{K}*LFE|FC=FC|BC={K}*BL+{K}*BR|SL=SL|SR=SR","3.1":f"pan=FL+FR+FC+LFE|FL=FL+{K}*BL|FR=FR+{K}*BR|FC=FC|LFE=LFE",
                   "2.1":f"pan=FL+FR+LFE|FL=FL+{K}*FC+{K}*BL|FR=FR+{K}*FC+{K}*BR|LFE=LFE",
                   "4.0":f"pan=FL+FR+BL+BR|FL=FL+{K}*FC+{K}*LFE|FR=FR+{K}*FC+{K}*LFE|BL=BL|BR=BR",
                   "4.1":f"pan=FL+FR+LFE+BL+BR|FL=FL+{K}*FC|FR=FR+{K}*FC|LFE=LFE|BL=BL|BR=BR"}
@@ -11964,11 +12576,12 @@ class AudioProcessorGUI:
         if (gdf>0 or gdt>0 or gdc>0):_tch.append(_ord.get(str(cfg.get("techo_gd","Sin límite"))))
         if dm!=0:_tch.append(_ord.get(str(cfg.get("techo_pd","Sin límite"))))
         _lim_fin=None if (not _tch or None in _tch) else max(_tch)
-        _canal_sube=any(float(cfg.get(k,0))>0.001 for k in ("fl","fr","fc","lfe","bl","br"))
+        _canal_sube=any(float(cfg.get(k,0))>0.001 for k in ("fl","fr","fc","lfe","bl","br","sl","sr"))
         _sube=(up or cfg.get("master_auto") or dyn_v>0 or sp_v>0 or din_act or float(cfg.get("master",0))>0.001
                or _canal_sube or bmv>0 or dbv>0 or ps>0 or any(x>0 for x in (pv,pa,pe,eb,em,et)) or bool(adv_pos))
         LIM=f"alimiter=limit={_lim_fin}:attack=5:release=80:level=0:latency=1" if (_lim_fin and _sube) else "anull"
-        if (_lay!="5.1" or (_dmx and not (_est and not up))) and LIM=="anull":
+        _nin=int(cfg.get("_nch_in") or 0);_suma=(up or _est or not _nin or self._LAY_N.get(_lay,6)<_nin)   # (árbitro 7.1) ¿se suman canales?
+        if ((_lay not in ("5.1","7.1") and _suma) or (_dmx and not (_est and not up))) and LIM=="anull":
             LIM="alimiter=limit=0.944:attack=5:release=80:level=0:latency=1"  # sumar canales puede subir el nivel: proteccion minima (-0,5 dBFS)
         if _canal_sube and LIM=="anull":LIM="alimiter=limit=0.944:attack=5:release=80:level=0:latency=1"   # (árbitro, 19-11) el volumen por canal va el último: si alguno sube, protección
         if _ln_fin:
@@ -12005,7 +12618,7 @@ class AudioProcessorGUI:
         elif cfg.get("master",0)!=0:
             e.append("Master: "+("Mute" if float(cfg['master'])<=-30.5 else f"{self._fv(cfg['master'])} dB"))
 
-        for n_,k in [("FL","fl"),("FR","fr"),("FC","fc"),("LFE","lfe"),("BL","bl"),("BR","br")]:
+        for n_,k in [("FL","fl"),("FR","fr"),("FC","fc"),("LFE","lfe"),("BL","bl"),("BR","br"),("SL","sl"),("SR","sr")]:
             v=cfg.get(k,0)
             if v!=0:e.append(f"Vol {n_}: "+("Mute" if float(v)<=-30.5 else f"{self._fv(v)} dB"))
         for n_,k in ([] if cfg.get("upmix")=="S" else [(V("Voz","Voice"),"voz"),("Amb","amb"),(V("Efc","Effects"),"efc"),("Sub","sub")]):   # (árbitro) con Upmix, Presencia no
@@ -12014,7 +12627,7 @@ class AudioProcessorGUI:
         _tp=str(cfg.get("techo_pres",""))
         if _tp.endswith("dBFS") and cfg.get("upmix")!="S" and any(cfg.get(k,0)!=0 for k in ("voz","amb","efc","sub")):e.append(V("Techo Presencia","Presence ceiling")+f": {_tp}")
 
-        if cfg.get("bm",0)!=0:e.append(f"BM: {cfg['bm']} @ {cfg.get('bm_corte',90)} Hz")
+        if cfg.get("bm",0)!=0:e.append(f"BM: {cfg['bm']} @ {cfg.get('bm_corte',120)} Hz")
         if cfg.get("db",0)!=0:e.append(f"DB: {self._fv(cfg['db'])} @ {cfg.get('db_corte',90)} Hz")
         if float(cfg.get("separ",0) or 0):e.append(self._vt("Separación de canales: ","Channel separation: ")+("%+g"%float(cfg['separ'])))
 
@@ -12030,13 +12643,13 @@ class AudioProcessorGUI:
         if 1<=_az<=4:e.append(V("Modo Azid: ","Azid mode: ")+[V("Ligera","Light"),"Normal",V("Fuerte","Heavy"),V("Inversa","Inverse")][_az-1])
         if cfg.get("din_modo",0)!=0:
             _td=str(cfg.get("techo_pd",""))
-            e.append(f"Dyn: F/T {self._fv(cfg.get('din_ft',8))} {self._din_nom(cfg['din_modo'])} · C {self._fv(cfg.get('din_fc',0))} {self._din_nom(int(cfg.get('din_modo_c') or 0) or cfg['din_modo'])}"+(f" · {_td}" if _td.endswith("dBFS") else ""))
+            e.append(f"Dyn: F {self._fv(cfg.get('din_ft',8))} {self._din_nom(cfg['din_modo'])} · T/L {self._fv(cfg.get('din_tr',cfg.get('din_ft',8)))} {self._din_nom((int(cfg.get('din_modo_t') or 0) or 2) if 'din_modo_t' in cfg else cfg['din_modo'])} · C {self._fv(cfg.get('din_fc',0))} {self._din_nom(int(cfg.get('din_modo_c') or 0) or cfg['din_modo'])}"+(f" · {_td}" if _td.endswith("dBFS") else ""))
 
         for k,n_ in [("eq_bass",V("EQ G","EQ B")),("eq_mids","EQ M"),("eq_treble",V("EQ A","EQ T"))]:
             v=cfg.get(k,0)
             if v!=0:e.append(f"{n_}: {self._fv(v)} dB")
         if int(cfg.get("suav",0) or 0)>0:e.append(V("Suavizado","Smoothing")+f": {cfg['suav']}")
-        for gk,nombre in [("front",V("EQ adv Front","Adv EQ Front")),("tras",V("EQ adv Tras","Adv EQ Rear")),("cent",V("EQ adv Cent","Adv EQ Center"))]:
+        for gk,nombre in [("front",V("EQ adv Front","Adv EQ Front")),("tras",V("EQ adv Tras","Adv EQ Rear")),("lat",V("EQ adv Lat","Adv EQ Side")),("cent",V("EQ adv Cent","Adv EQ Center"))]:
             bandas=[]
             for i in (1,2,3):
                 gv=cfg.get(f"eq{gk}_b{i}_g",0)
@@ -12044,7 +12657,7 @@ class AudioProcessorGUI:
                 if gv!=0:bandas.append(f"{fv}Hz:{self._fv(gv)}")
             if bandas:e.append(f"{nombre}: "+", ".join(bandas))
         ds=[]
-        for n_,k in [("FL","delay_fl"),("FR","delay_fr"),("FC","delay_fc"),("BL","delay_bl"),("BR","delay_br")]:
+        for n_,k in [("FL","delay_fl"),("FR","delay_fr"),("FC","delay_fc"),("BL","delay_bl"),("BR","delay_br"),("SL","delay_sl"),("SR","delay_sr")]:
             v=cfg.get(k,0)
             if v!=0:ds.append(f"{n_}:{self._fv(v)}ms")
         if ds:e.append(V("Delay canal","Channel delay")+": "+" ".join(ds))
@@ -12056,7 +12669,8 @@ class AudioProcessorGUI:
         if cfg.get("upmix")=="S":
             e.append(V("Upmix estéreo->5.1","Upmix stereo->5.1")+f" ("+V("presencia central","center presence")+f" {cfg.get('upmix_central',5)}/10, "+
                      V("quitar voz F/T","remove voice F/R")+f" {cfg.get('upmix_voz',8)}/10)")
-        if cfg.get("layout","5.1")!="5.1" and not cfg.get("downmix"):e.append(V("Salida ","Output ")+str(cfg.get("layout")))
+        _lo=str(cfg.get("layout","5.1"));_nl=self._LAY_N.get(_lo,6)
+        if not cfg.get("downmix") and ((ch and _nl<ch) or (not ch and _lo!="5.1")):e.append(V("Salida ","Output ")+(f"{ch} → " if False else "")+_lo)   # (árbitro 7.1) solo si se bajan canales
         if cfg.get("downmix"):
             if 0<ch<=2 and cfg.get("upmix")!="S":   # origen mono/estereo: no hay downmix, la salida queda limpia (sin Dolby ni LFE)
                 e.append(V("Salida 1.0 mono","Output 1.0 mono") if cfg.get("layout")=="1.0" else V("Salida 2.0 estéreo","Output 2.0 stereo"))
@@ -12229,7 +12843,18 @@ class AudioProcessorGUI:
         for r, idxs in agr.items():
             lin.append(f"\n  >> {os.path.basename(r)}"+(self._vt("  → dentro de ","  → into ")+os.path.basename(mux_a[r]) if r in mux_a else ""))
             info = self.pc.get(r, [])
-            for idx in sorted(set(idxs)):
+            if self.var_remux.get():   # (JMG, 4-12) el orden de los audios en el MKV
+                try:
+                    _qu=(self.excluir_pistas.get(r) or set())-set(idxs)
+                    _l=[t_[1] for t_ in self._multi_tracks if t_[0]==r and t_[1] not in self.borrar_pistas.get(r,()) and t_[1] not in _qu]
+                    if not getattr(self,"_orden_usr",None):
+                        def _ce(i_,r=r,info=info,idxs=idxs):
+                            c_=self.pconf.get((r,i_)) or {};p_=next((x for x in info if x.get("orden")==i_),{}) or {}
+                            return i_ in idxs and c_.get("formato")!="Passthrough" and self._cfg_con_ef(c_,int(p_.get("channels") or 0))
+                        _l=[i_ for i_ in _l if _ce(i_)]+[i_ for i_ in _l if not _ce(i_)]
+                    lin.append("     "+self._vt("Orden de los audios en el MKV: ","Audio order in the MKV: ")+" · ".join("#%d"%i_ for i_ in _l))
+                except Exception:pass
+            for idx in list(dict.fromkeys(idxs)):   # (JMG, 4-12) en el orden de la lista, no por número
                 tot += 1
                 if idx < len(info):
                     p = info[idx]
@@ -12243,6 +12868,11 @@ class AudioProcessorGUI:
                 # Estado del original
                 excluida = r in self.excluir_pistas and idx in self.excluir_pistas[r]
                 estado_orig = self._vt("Sustituido por la procesada","Replaced by the processed one") if excluida else self._vt("Conservado","Kept")
+                try:   # (JMG, 4-12) sin efectos sale en su sitio: la original solo se queda con «💾 Conservar original» (como dice la lista)
+                    _p=next((x for x in (self.pc.get(r) or []) if x.get("orden")==idx),{}) or {}
+                    if self.var_remux.get() and cfg.get("formato")!="Passthrough" and not self._cfg_con_ef(cfg,int(_p.get("channels") or 0)):
+                        estado_orig=self._vt("Conservado","Kept") if idx in self.conservar_pistas.get(r,()) else self._vt("Sustituido, en su sitio","Replaced, in place")
+                except Exception:pass
                 if cfg.get("formato")=="Passthrough":estado_orig=self._vt("Se copia tal cual","Copied as is")
 
                 lin.append(f"       -> {cfg.get('formato','?')}  {self._br_cfg(cfg) or '?'} (Original: {estado_orig})")   # (JMG, 24-11) con Aften en VBR, su calidad
@@ -12299,7 +12929,7 @@ class AudioProcessorGUI:
             self._lsnap = {k:getattr(self,"var_"+k).get() for k in
                            ("remux","remux_subs","remux_caps","remux_adj","remux_meta","remux_nucleo","dup_modo",
                             "destino_modo","destino_carpeta","formato","bitrate","workers","al_terminar")}
-            self._lsnap.update({"extras":extras,"orden":list(self._multi_tracks),
+            self._lsnap.update({"extras":extras,"orden":list(self._multi_tracks),"orden_mano":bool(getattr(self,"_orden_usr",None)),
                                 "excluir":{r:set(v) for r,v in self.excluir_pistas.items()},
                                 "conservar":{r:set(v) for r,v in self.conservar_pistas.items()},
                                 "borrar":{r:set(v) for r,v in self.borrar_pistas.items()},
@@ -12503,17 +13133,18 @@ class AudioProcessorGUI:
         if g:c["ef"]["gama"]=-g   # la Gama dinámica = la parte izquierda del deslizador del VE
         if num("gdin_cent"):c["ef"]["gama_c"]=-num("gdin_cent")
         if int(num("din_modo")):   # (JMG, 22-11) el Procesado dinámico, igual en los dos programas (Azid no: el VE no lo tiene)
-            for k in ("din_modo","din_ft","din_fc","din_modo_c"):c["ef"][k]=num(k)   # (JMG, 28-11) el del central; el subwoofer, nada
+            for k in ("din_modo","din_ft","din_tr","din_fc","din_modo_c","din_modo_t"):c["ef"][k]=num(k)   # (JMG, 28-11) el del central; el subwoofer, nada
             c["ef"]["techo_pd"]=str(cfg.get("techo_pd") or "Sin límite")
         if num("delay_init"):c["delay"]=int(round(num("delay_init")))
         fd,fa=str(cfg.get("fps_from") or ""),str(cfg.get("fps_to") or "")
         if fd and fa and fd!=fa:c.update(fps_de=fd,fps_a=fa,fps_met=cfg.get("fps_metodo") or "tono")
         f=str(cfg.get("formato") or "")
-        cod={AF_FMT:"ac3","AC3":"ac3","EAC3":"eac3","TRUEHD":"truehd","DTS":"dts","AAC":"aac","FLAC":"flac","Passthrough":"copy"}.get(f)
+        cod={AF_FMT:"ac3","AC3":"ac3","EAC3":"eac3","TRUEHD":"truehd","DTS":"dts","AAC":"aac","FLAC":"flac","Opus":"opus","Passthrough":"copy"}.get(f)
         try:   # (árbitro) el formato solo va si se cambió (el Aften 640 de partida no: el VE dejaría de copiar la pista sin necesidad)
             lay=str(cfg.get("layout") or "5.1");fd=self.formatos_mono if lay=="1.0" else (self.formatos_down if lay=="2.0" else None)
             de_partida=(f==DEF_FMT and str(cfg.get("bitrate") or "")==str(self._br_defecto(f,(fd or self.formatos).get(f) or [],None,{"1.0":1,"2.0":2}.get(lay,6))))
         except Exception:de_partida=False
+        if str(cfg.get("layout") or ""):c["lay"]=str(cfg.get("layout"))   # (árbitro 7.1) los canales de salida
         if cod and not de_partida:
             c["cod"]=cod;c["aften"]=(f==AF_FMT)
             m_=re.match(r"\s*(\d+)",str(cfg.get("bitrate") or ""))
@@ -12528,8 +13159,7 @@ class AudioProcessorGUI:
             for i_,p_ in enumerate(self.pc.get(r_) or []):
                 cf=self.pconf.get((r_,i_))
                 if cf:datos.setdefault(r_,{})[str(p_.get("index_global"))]=self._traspaso_comun(cf)
-        for r_ in sel:   # (árbitro, 26-11) los agregados llegan agregados aunque aún no tengan ajustes
-            if r_ in getattr(self,"agregados",()):datos.setdefault(r_,{})
+        for r_ in sel:datos.setdefault(r_,{})   # (JMG, 3-12) todo llega agregado a Jmg VideoEncoder, con sus pistas (como al revés), aunque aquí no tuviera «✔» ni ajustes
         _traspaso_guardar("ap",datos)
     def _traspaso_a_cfg(self,cfg,c,p=None):
         """(JMG, 18-11) los ajustes que vienen de Jmg VideoEncoder, en la configuración de una pista (p = la pista, para su formato)"""
@@ -12537,8 +13167,8 @@ class AudioProcessorGUI:
         cfg["delay_init"]=0
         for k,v in (c.get("ef") or {}).items():
             if k not in _TR_EF:continue
-            a,b={"suav":(0,5),"db":(0,6)}.get(k,(-31,20) if k in ("fl","fr","fc","lfe","bl","br") else (-15,15))   # (JMG, 19-11) -31 = Mute; (20-11) el resto, de -15 a +15; Double Bass 0-6
-            try:cfg[k]=max(a,min(b,float(v))) if k in ("fl","fr","fc","lfe","bl","br") else max(a,min(b,int(round(float(v)))))
+            a,b={"suav":(0,5),"db":(0,6)}.get(k,(-31,20) if k in ("fl","fr","fc","lfe","bl","br","sl","sr") else (-15,15))   # (JMG, 19-11) -31 = Mute; (20-11) el resto, de -15 a +15; Double Bass 0-6
+            try:cfg[k]=max(a,min(b,float(v))) if k in ("fl","fr","fc","lfe","bl","br","sl","sr") else max(a,min(b,int(round(float(v)))))
             except (TypeError,ValueError):pass
         g=(c.get("ef") or {}).get("gama",0) or 0;gc=(c.get("ef") or {}).get("gama_c",0) or 0
         if g<0:cfg["gdin_front"]=cfg["gdin_tras"]=min(15,int(round(-g)))   # la compresión del VE (a la derecha) no tiene igual aquí
@@ -12548,13 +13178,19 @@ class AudioProcessorGUI:
             if int(float(e_.get("din_modo") or 0)):
                 cfg["din_modo"]=max(0,min(3,int(float(e_["din_modo"]))))
                 for k,d_ in (("din_ft",8),("din_fc",0)):cfg[k]=max(0,min(15,int(round(float(e_.get(k,d_) or 0)))))
-                cfg["din_lfe"]=0;cfg["din_modo_c"]=max(0,min(3,int(float(e_.get("din_modo_c") or 0))))   # (JMG, 28-11)
+                cfg["din_tr"]=max(0,min(15,int(round(float(e_.get("din_tr",cfg["din_ft"]) or 0)))))   # (JMG, 4-12) traseros/laterales
+                cfg["din_lfe"]=0;cfg["din_modo_c"]=max(0,min(3,int(float(e_.get("din_modo_c") or 0))));cfg["din_modo_t"]=max(0,min(3,int(float(e_.get("din_modo_t",e_.get("din_modo")) or 0))))   # (JMG, 28-11)
                 cfg["techo_pd"]=str(e_.get("techo_pd") or "Sin límite")
         except (TypeError,ValueError):pass
         if "delay" in c:cfg["delay_init"]=int(c["delay"])
         if c.get("fps_de") and c.get("fps_a"):cfg["fps_from"],cfg["fps_to"],cfg["fps_metodo"]=str(c["fps_de"]),str(c["fps_a"]),c.get("fps_met") or "tono"
+        try:   # (árbitro 7.1) los canales de salida que vienen de Jmg VideoEncoder, si caben en la pista
+            l_=str(c.get("lay") or "");n_in=int((p or {}).get("channels",0) or 0) or int(cfg.get("_nch_in") or 0) or 6
+            if l_ in self._LAY_N and self._LAY_N[l_]<=n_in and (l_ not in ("7.1","7.0","6.1","6.0") or n_in>=7):
+                cfg["layout"]=l_;cfg["downmix"]=l_ in ("2.0","1.0")
+        except (TypeError,ValueError):pass
         cod=c.get("cod")
-        fmt={"ac3":AF_FMT if (c.get("aften") and AFTEN) else "AC3","eac3":"EAC3","truehd":"TRUEHD","dts":"DTS","aac":"AAC","flac":"FLAC","copy":"Passthrough"}.get(cod)
+        fmt={"ac3":AF_FMT if (c.get("aften") and AFTEN) else "AC3","eac3":"EAC3","truehd":"TRUEHD","dts":"DTS","aac":"AAC","flac":"FLAC","opus":"Opus","copy":"Passthrough"}.get(cod)
         if fmt:   # (árbitro) con la lista de su disposición, como _cfg_nueva; si no vale, se queda el de la pista
             lay=str(cfg.get("layout") or "5.1")
             fd=self.formatos_mono if lay=="1.0" else (self.formatos_down if lay=="2.0" else None)
@@ -12562,7 +13198,7 @@ class AudioProcessorGUI:
             ok=(list(fd.keys())+(["Passthrough"] if (lay=="2.0" and nch<=2) else [])) if fd is not None else (LAY_FMT.get(lay) or list(self.formatos.keys()))
             hay_ef=any(cfg.get(k) for k in _TR_EF+("gdin_front","gdin_tras","gdin_cent")) or cfg.get("delay_init")
             if fmt in ok and not (fmt=="Passthrough" and hay_ef):
-                n_={"1.0":1,"2.0":2}.get(lay,6);vals=(fd or self.formatos).get(fmt) or []
+                n_=self._LAY_N.get(lay,6);vals=(fd or self.formatos).get(fmt) or []
                 cfg["formato"]=fmt;br=f"{int(c.get('kbps') or 0)} kbps"
                 cfg["bitrate"]=br if (c.get("kbps") and self._br_valido(fmt,br,vals,n_)) else (self._br_defecto(fmt,vals,None,n_) or cfg.get("bitrate"))
     def _traspaso_leer(self,archivos):
@@ -12839,14 +13475,34 @@ class AudioProcessorGUI:
             alt={"BL":"SL","BR":"SR","SL":"BL","SR":"BR"};fr_={"FC":"C~","FL":"L~","FR":"R~"}
             if len(dob)==3:
                 return [dob[fr_[c]] if c in fr_ else (ori.get(c) or ori.get(alt.get(c,""))) for c in canales]
+        # (Julián, 6-12) un doblaje 5.1 y un original 7.1, con salida 7.1: los 6 canales del doblaje tal cual (sus traseros, también
+        # si los trae como SL/SR, a BL/BR) y del original solo los laterales
+        k6=[k for k,v in pistas.items() if len(v)==6];k8=[k for k,v in pistas.items() if len(v)==8]
+        if len(k6)==1 and len(k8)==1 and "SL" in canales and "BL" in canales:
+            d6={s[3]:s for e,s in fuentes if (s[0],s[1])==k6[0] and isinstance(s[2],int)}
+            o8={s[3]:s for e,s in fuentes if (s[0],s[1])==k8[0] and isinstance(s[2],int)}
+            r_=[o8.get(c) if c in ("SL","SR") else (d6.get(c) or d6.get({"BL":"SL","BR":"SR"}.get(c,""))) for c in canales]
+            if all(r_):return r_
         if monos and not multis:
             return [monos[i] if i<len(monos) else None for i in range(len(canales))]
         if multis:
-            r0,p0=multis[0][0],multis[0][1]
-            mismos={s[3]:s for e,s in fuentes if s[0]==r0 and s[1]==p0}
+            por={}   # (JMG, 1-12) la pista con más de los canales que pide la salida (con 7.1, la 7.1); a igualdad, la primera
+            for e,s in fuentes:
+                if s[3]:por.setdefault((s[0],s[1]),{})[s[3]]=s
+            orden_=list(por)
+            k0=max(orden_,key=lambda k:(sum(1 for c in canales if c in por[k]),-orden_.index(k)))
+            mismos=por[k0]
             alt={"BL":"SL","BR":"SR","SL":"BL","SR":"BR"}
             return [mismos.get(c) or mismos.get(alt.get(c,"")) for c in canales]
         return asig
+    def _comb_opc_args(self,fmt):
+        """(JMG, 4-12) los argumentos de las opciones avanzadas del formato de «Combinar pistas»"""
+        k=self._OPC_AP.get(fmt)
+        if not k:return []
+        try:
+            x=self._opc_norm(k,(getattr(self,"_comb_opc",{}) or {}).get(k))
+            return self._opc_a_args(k,x,":a")+(["-ar",str(int(x["frec"]))] if x.get("frec") else [])
+        except Exception:return []
     def _comb_codec(self,fmt,br):
         """argumentos de FFmpeg y extension para el formato elegido"""
         br=br or "";b=br.split()[0] if br else "640"
@@ -13385,7 +14041,7 @@ class AudioProcessorGUI:
         except Exception as e:
             self._ls(f"[TRAMOS] [ERR] {e}")
             self._ui(fin,None,[V("No se ha podido calcular (mira Edit/Log).","Could not calculate (see Edit/Log).")])
-    def _tramos_ventana(self,padre,res,dels,al_aplicar=None):
+    def _tramos_ventana(self,padre,res,dels,al_aplicar=None,aplicar=None):
         """lista de tramos de cada pista: desde cuando y con que delay"""
         V=self._vt
         w=tk.Toplevel(padre);w.title(V("Corregir por tramos","Fix by parts"));w.configure(bg=CF);w.transient(padre)
@@ -13393,10 +14049,10 @@ class AudioProcessorGUI:
         ttk.Label(f,text="✂ "+V("Tramos encontrados","Parts found"),font=("",10,"bold")).pack(anchor="w")
         ttk.Label(f,text=V("Cada tramo empieza en el momento más silencioso de la zona donde cambia el desfase y lleva su propio delay. "
                            "Con «→» la pista va resbalando dentro del tramo: el delay pasa poco a poco de un valor al otro (un cambio de velocidad "
-                           "mínimo, sin cambio de tono apreciable). "+(al_aplicar[0] if al_aplicar else "Se aplica al combinar (casilla «Aplicar la corrección por tramos»)."),
+                           "mínimo, sin cambio de tono apreciable). "+(al_aplicar[0] if al_aplicar else ("Pulsa «✔ Aplicar» para usarlo al combinar." if aplicar else "")),
                            "Each part starts at the quietest moment of the area where the offset changes and has its own delay. "
                            "With «→» the track drifts within the part: the delay goes little by little from one value to the other (a tiny "
-                           "speed change, with no noticeable pitch change). "+(al_aplicar[1] if al_aplicar else "It is applied when combining («Apply the fix by parts» box).")),
+                           "speed change, with no noticeable pitch change). "+(al_aplicar[1] if al_aplicar else ("Press «✔ Apply» to use it when combining." if aplicar else ""))),
                   foreground=CA,font=("",8,"italic"),wraplength=520,justify="left").pack(anchor="w",pady=(2,8))
         fam="Consolas" if sys.platform=="win32" else "Monospace"
         ft=ttk.Frame(f);ft.pack(fill="both",expand=True)
@@ -13413,12 +14069,46 @@ class AudioProcessorGUI:
                 d0_=dels.get(k,0.0)-v0;d1_=dels.get(k,0.0)-v1
                 txt.insert("end",f"  {self._hms(c0)[:-4]}   {d0_:+7.0f} ms"+(f"  → {d1_:+.0f} ms" if abs(d1_-d0_)>=0.5 else "")+"\n")
         txt.configure(state="disabled")
-        ttk.Button(f,text=V("Cerrar","Close"),command=w.destroy).pack(anchor="e",pady=(10,0))
+        if aplicar:   # (JMG, 5-12) solo se usa si se aplica
+            fb_=ttk.Frame(f);fb_.pack(anchor="e",pady=(10,0))
+            def _si():
+                try:aplicar[0]()
+                finally:w.destroy()
+            def _no():
+                try:aplicar[1]()
+                finally:w.destroy()
+            ttk.Button(fb_,text="✔ "+V("Aplicar","Apply"),command=_si).pack(side="left")
+            ttk.Button(fb_,text=V("Cancelar","Cancel"),command=_no).pack(side="left",padx=(8,0))
+            w.protocol("WM_DELETE_WINDOW",_no)
+        else:ttk.Button(f,text=V("Cerrar","Close"),command=w.destroy).pack(anchor="e",pady=(10,0))
         try:
             w.update_idletasks();w.geometry(f"+{padre.winfo_rootx()+40}+{padre.winfo_rooty()+40}")
         except Exception:pass
         self._tramos_top=w
-    # ---------- Igualar tono: graves, medios y agudos de un canal como los del mismo canal de la pista de referencia ----------
+    def _tono_ventana(self,padre,filas,ref_txt,aplicar):
+        """(JMG, 5-12) «Igualar EQ»: lo medido en cada canal (graves, medios y agudos) y «✔ Aplicar» / «Cancelar»"""
+        V=self._vt
+        w=tk.Toplevel(padre);w.title(V("Igualar EQ","Match EQ"));w.configure(bg=CF);w.transient(padre)
+        f=ttk.Frame(w);f.pack(fill="both",expand=True,padx=14,pady=12)
+        ttk.Label(f,text="🎚 "+V("Tono medido","Measured tone"),font=("",10,"bold")).pack(anchor="w")
+        ttk.Label(f,text=V("Respecto a ","Against ")+ref_txt,foreground=CA,font=("",8,"italic")).pack(anchor="w",pady=(2,8))
+        fam="Consolas" if sys.platform=="win32" else "Monospace"
+        txt=tk.Text(f,wrap="word",font=(fam,10),bg=CDN,fg=CT,relief="flat",borderwidth=0,highlightthickness=1,highlightbackground=CSB,
+                    padx=12,pady=8,width=56,height=min(14,len(filas)+2),cursor="arrow")
+        txt.pack(fill="both",expand=True)
+        for c,g in filas:txt.insert("end",f"{c:<4} {self._tono_resumen(g) or V('sin cambios','no changes')}\n")
+        txt.configure(state="disabled")
+        fb_=ttk.Frame(f);fb_.pack(anchor="e",pady=(10,0))
+        def _si():
+            try:aplicar()
+            finally:w.destroy()
+        ttk.Button(fb_,text="✔ "+V("Aplicar","Apply"),command=_si).pack(side="left")
+        ttk.Button(fb_,text=V("Cancelar","Cancel"),command=w.destroy).pack(side="left",padx=(8,0))
+        try:
+            w.update_idletasks();w.geometry(f"+{padre.winfo_rootx()+40}+{padre.winfo_rooty()+40}")
+        except Exception:pass
+        self._tono_top=w
+    # ---------- Igualar EQ: graves, medios y agudos de un canal como los del mismo canal de la pista de referencia ----------
     _TONO_F=(31.5,63,125,250,500,1000,2000,4000,8000,16000)   # bandas de octava
     _TONO_RET=0.05   # retraso del ecualizador de fase lineal (se compensa recortando el principio: la sincronizacion no se mueve)
     @staticmethod
@@ -13601,6 +14291,68 @@ class AudioProcessorGUI:
         except Exception as e:
             self._ls(f"[GAMA] [ERR] {e}")
             self._ui(fin,None,[V("No se ha podido medir el eco (mira Edit/Log).","Could not measure the echo (see Edit/Log).")])
+    _VOZ_GR={"FL":"F","FR":"F","FC":"C","BL":"T","BR":"T","SL":"L","SR":"L"}   # (JMG, 6-12) «Voces»: el grupo de cada canal
+    _VOZ_FMT="aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=mono"
+    @staticmethod
+    def _voz_a(v,central=False):
+        """(JMG, 6-12) «Voces»: el deslizador (-10 a +10) -> a, en «canal + a·voz». Delanteros, traseros y laterales: + quita
+        (3 dB por paso, 10 = toda la voz), - realza (1 dB por paso). El central, al revés: + realza, - quita. 0 = sin efecto"""
+        try:v=int(round(float(v)))
+        except (TypeError,ValueError):return 0.0
+        v=max(-10,min(10,-v if central else v))
+        if v==0:return 0.0
+        if v>0:return -1.0 if v>=10 else -(1.0-10.0**(-3.0*v/20.0))
+        return 10.0**(-v/20.0)-1.0
+    def _voz_cad(self,cad,n,a):
+        """(JMG, 6-12) «Voces» en la cadena cad (mono): la voz que saca RNNoise (voz.rnnn) del mismo canal, por a, sumada al canal.
+        Las 480 muestras de retraso de arnndn se recortan (como en la busqueda de voces) -> (lineas de filtro, cadena de salida)"""
+        R=_ff_ruta(RNN_VOZ);F=self._VOZ_FMT
+        return ([cad+f",{F},asplit=2[vp{n}][vq{n}]",
+                 f"[vq{n}]apad=pad_dur=1,asetnsamples=n=480:p=1,arnndn=m={R}:mix=1,atrim=start_sample=480,asetpts=PTS-STARTPTS,{F}[vv{n}]"],
+                f"[vp{n}][vv{n}]amerge=inputs=2,pan=mono|c0=c0{a:+.4f}*c1")
+    def _voz_medir(self,s,prog=None):
+        """(JMG, 6-12) hilo: «🎛 Auto» de «Voces». El canal s=(archivo, pista, canal) en 8 trozos de 30 s repartidos por la película:
+        -> (voz dBFS, resto dBFS) con RNNoise, o None si se cancela o no se puede"""
+        import math
+        try:dur=float(self._dur(s[0]) or 0)
+        except Exception:dur=0.0
+        L=30.0;N=8
+        ts=[0.0] if dur<=L*N else [dur*(0.05+0.9*k/(N-1))-L/2.0 for k in range(N)]
+        R=_ff_ruta(RNN_VOZ);F=self._VOZ_FMT;ev=er=0.0;n=0
+        kw={"capture_output":True,"text":True,"errors":"ignore"}
+        if sys.platform=="win32":kw["creationflags"]=CNW
+        for j,t in enumerate(ts):
+            if self._cancelar.is_set():return None
+            fc=";".join(self._comb_sub(f"0:a:{s[1]}",s,"vm"))+(
+                f";[vm]aresample=48000,{F},asplit=2[va][vb];[vb]apad=pad_dur=1,asetnsamples=n=480:p=1,arnndn=m={R}:mix=1,"
+                f"atrim=start_sample=480,asetpts=PTS-STARTPTS,{F}[vv];[va][vv]amerge=inputs=2,pan=stereo|c0=c1|c1=c0-c1,"
+                "astats=measure_overall=none:measure_perchannel=RMS_level")
+            try:r=subprocess.run([FFMPEG,"-hide_banner","-nostats","-ss",f"{max(0.0,t):.2f}","-t",f"{L:g}","-i",s[0],
+                              "-filter_complex",fc,"-f","null","-"],timeout=300,**kw)   # (árbitro, 7-12) un trozo colgado no bloquea el «Auto»
+            except subprocess.TimeoutExpired:continue
+            lv=re.findall(r"RMS level dB: (-?[0-9.]+|-?inf)",r.stderr or "")
+            if r.returncode==0 and len(lv)>=2:
+                f_=[(-120.0 if "inf" in x else float(x)) for x in lv[-2:]]
+                ev+=10.0**(f_[0]/10.0);er+=10.0**(f_[1]/10.0);n+=1
+            if prog:prog((j+1)/len(ts))
+        if not n:return None
+        return tuple(10.0*math.log10(x/n) if x>0 else -120.0 for x in (ev,er))
+    @staticmethod
+    def _voz_propuesta(g,voz,resto,otra,dob=False):
+        """(Julián, 6-12, tras probar «Mentiras arriesgadas») lo que propone «🎛 Auto», dentro de lo que recomienda Julián:
+        central +1 a +2 (+1 si la voz ya queda 6 dB por encima del resto); delanteros del doblaje (canales de verdad), realzar
+        de -2 a -4 (cuanto más tapada la voz, más); traseros y laterales de otro idioma, quitar de +2 a +4 (3 dB por paso
+        hasta dejar su voz por debajo de -60 dBFS); sin voz, o si vienen del doblaje, nada"""
+        import math
+        if g=="C":return (1 if voz-resto>=6.0 else 2) if voz>-70.0 else 0
+        if dob:return 0 if voz<=-70.0 else (-2 if voz-resto>=3.0 else (-3 if voz-resto>=-3.0 else -4))
+        if not otra or voz<-60.0:return 0
+        return max(2,min(4,int(math.ceil((voz+60.0)/3.0))))
+    @staticmethod
+    def _voz_junta(props):
+        """(Julián, 6-12) un valor para el grupo: para quitar, el mayor; para realzar, la media"""
+        pos=[p for p in props if p>0];neg=[p for p in props if p<0]
+        return max(pos) if pos else (int(round(sum(neg)/float(len(neg)))) if neg else 0)
     # ---------- Los ajustes de cada combinada se guardan para poder cambiarla mas adelante ----------
     def _comb_rec_ruta(self):
         return os.path.join(_data_dir(),"combinadas.json")
@@ -13658,6 +14410,7 @@ class AudioProcessorGUI:
         V=self._vt
         # con la pista combinada seleccionada vuelven sus ajustes; los archivos de origen que no esten en la lista se añaden
         rec_de,rec=self._comb_rec_sel();perdidos=[]
+        volver=bool(getattr(self,"_comb_volver",False));self._comb_volver=False   # (Julián, 6-12) True: desde «🔀 Volver a Combinar»
         if rec:
             fs=sorted({q[0][0] for q in rec.get("filas",[]) if q[0]})
             perdidos=[x for x in fs if x not in self.files and not os.path.isfile(x)]
@@ -13669,41 +14422,66 @@ class AudioProcessorGUI:
         if not fuentes:
             self._toast(T("warn_tit"),V("Los archivos de la lista no tienen pistas de audio.","The files in the list have no audio tracks."),tipo="warning");return
         etq=[V("(silencio)","(silence)")]+[e for e,s in fuentes];src_de={e:s for e,s in fuentes}
-        top=tk.Toplevel(self.root);self._comb_top=top
+        top=tk.Toplevel(self.root);self._comb_top=top;self._comb_up_vistas=set();self.root.after(80,self._upmix);self._fin_bloq(True)   # (Julián, 6-12) el Upmix, en No al abrir (se puede activar)
         top.title(V("Combinar pistas","Combine tracks"));top.configure(bg=CF);top.transient(self.root)
         # con pantallas bajas sale barra de desplazamiento: los botones de abajo siempre se pueden alcanzar
         f=ttk.Frame(self._scrollable(top));f.pack(fill="both",expand=True,padx=16,pady=10)
-        ttk.Label(f,text="🔀 "+V("Combinar pistas","Combine tracks"),font=("",11,"bold")).grid(row=0,column=0,columnspan=4,sticky="w")
-        ttk.Label(f,text=V("Une canales de varias pistas o archivos en una sola pista multicanal, cada canal con su Delay. Pasa el ratón por los botones para ver qué hacen.",
-                           "Joins channels from several tracks or files into a single multichannel track, each channel with its Delay. Hover over the buttons to see what they do."),
-                  foreground=CA,font=("",8,"italic"),wraplength=720,justify="left").grid(row=1,column=0,columnspan=4,sticky="w",pady=(2,6))
+        _l_tit=ttk.Label(f,text="🔀 "+V("Combinar pistas","Combine tracks"),font=("",11,"bold"));_l_tit.grid(row=0,column=0,columnspan=4,sticky="w",pady=(0,6))
+        self._ayuda_flotante(_l_tit,V("Une canales de varias pistas o archivos en una sola pista multicanal, de hasta 7.1, cada canal con su Delay. Pasa el ratón por los botones para ver qué hacen.",
+                                      "Joins channels from several tracks or files into a single multichannel track, up to 7.1, each channel with its Delay. Hover over the buttons to see what they do."))   # (JMG, 4-12) sin descripciones fijas: van en las flotantes
+        fpr=ttk.Frame(f);fpr.grid(row=0,column=0,columnspan=4,sticky="e",pady=(0,6))   # (Julián, 6-12) presets de «Combinar pistas»
+        b_gpr=ttk.Button(fpr,text="💾 "+V("Guardar preset","Save preset"),command=lambda:preset_guardar());b_gpr.pack(side="left")
+        b_cpr=ttk.Button(fpr,text="📂 "+V("Cargar preset","Load preset"),command=lambda:preset_cargar());b_cpr.pack(side="left",padx=(6,0))
+        self._ayuda_flotante(b_gpr,V("Guarda todo lo de esta ventana: orígenes, referencia, delays, tramos, EQ, voces, formato y salida. Al nombre se le añade «combinada 5.1» o «combinada 7.1», según la salida.",
+                                     "Saves everything in this window: sources, reference, delays, parts, EQ, voices, format and output. «combinada 5.1» or «combinada 7.1» is added to the name, depending on the output."))
+        self._ayuda_flotante(b_cpr,V("Carga un preset de «Combinar pistas» y deja la ventana como estaba al guardarlo. Con otra película, los orígenes se buscan por número de pista y canal.",
+                                     "Loads a «Combine tracks» preset and leaves the window as it was when saved. With another movie, the sources are matched by track number and channel."))
         # salida por defecto: tantos canales como pistas mono haya (6 -> 5.1, 8 -> 7.1, 2 -> 2.0...)
         nm=sum(1 for e,s in fuentes if not s[3])
         _por_n={2:"2.0",3:"2.1",4:"3.1",5:"4.1",6:"5.1",8:"7.1"}
-        var_lay=tk.StringVar(value=_por_n.get(nm,"5.1"))
+        _hay71=any(s[3] in ("SL","SR") for e,s in fuentes)   # (JMG, 1-12) con alguna pista 7.1, la salida empieza en 7.1 (sus 8 canales)
+        var_lay=tk.StringVar(value="7.1" if _hay71 else _por_n.get(nm,"5.1"))
         c2=ttk.Frame(f);c2.grid(row=2,column=0,columnspan=4,sticky="w")
         fl=ttk.Frame(c2);fl.pack(anchor="w")
-        ttk.Label(fl,text=V("Salida:","Output:"),font=("",9,"bold")).pack(side="left")
+        ttk.Label(fl,text=V("Salida","Output"),font=("",9,"bold")).pack(side="left")
         cmb_lay=ttk.Combobox(fl,textvariable=var_lay,values=list(self._COMB_LAY),width=6,state="readonly");cmb_lay.pack(side="left",padx=6)
         b_asi=ttk.Button(fl,text=V("Asignar automáticamente","Auto assign"),command=lambda:construir());b_asi.pack(side="left",padx=(12,0))
         self._ayuda_flotante(b_asi,V("Vuelve a repartir los canales de las pistas en las filas, y borra delays y tono.","Assigns the track channels to the rows again, and clears delays and tone."))
+        fr_ref=ttk.Frame(c2);fr_ref.pack(anchor="w",pady=(8,0))   # (JMG, 5-12) la pista de referencia, a elegir
+        _l_ref=ttk.Label(fr_ref,text=V("Referencia","Reference"),font=("",9,"bold"));_l_ref.pack(side="left")
+        var_ref=tk.StringVar(value="");ref_de={};ref_usr=[None]
+        cmb_ref=ttk.Combobox(fr_ref,textvariable=var_ref,state="readonly",width=44,postcommand=lambda:ref_lista());cmb_ref.pack(side="left",padx=6)
+        cmb_ref.bind("<<ComboboxSelected>>",lambda e:ref_usr.__setitem__(0,ref_de.get(var_ref.get())))
+        for _w in (cmb_ref,_l_ref):self._ayuda_flotante(_w,V("La pista con la que se comparan las demás para los delays, los tramos y el tono.\nPor defecto, la del idioma original.",
+                                       "The track the others are compared with for the delays, the parts and the tone.\nBy default, the original-language one."))
         fb=ttk.Frame(c2);fb.pack(anchor="w",pady=(8,0))
         b_sinc=ttk.Button(fb,text="🎯 "+V("Calcular delays","Calculate delays"),command=lambda:calcular());b_sinc.pack(side="left")
         b_comp=ttk.Button(fb,text="🔍 "+V("Comprobar sincronía","Check sync"),command=lambda:comprobar());b_comp.pack(side="left",padx=(8,0))
         b_tram=ttk.Button(fb,text="✂ "+V("Corregir por tramos","Fix by parts"),command=lambda:corregir());b_tram.pack(side="left",padx=(8,0))
-        b_tono=ttk.Button(fb,text="🎚 "+V("Igualar tono","Match tone"),command=lambda:igualar_tono());b_tono.pack(side="left",padx=(8,0))
-        self._ayuda_flotante(b_sinc,V("Compara la música y los efectos de las pistas (sin el central, que cambia con el idioma)\ny pone el delay de cada una para que coincidan.",
-                                      "Compares the music and effects of the tracks (without the center, which changes with the language)\nand sets each one's delay so they match."))
+        b_tono=ttk.Button(fb,text="🎚 "+V("Igualar EQ","Match EQ"),command=lambda:igualar_tono());b_tono.pack(side="left",padx=(8,0))
+        b_comp.pack_forget()   # (JMG, 5-12) «Comprobar sincronía» fuera: solo informaba
+        self._ayuda_flotante(b_sinc,V("Compara la música y los efectos de las pistas (sin el central, que cambia con el idioma)\ny pone el delay de cada una para que coincidan.\nEn verde, puestos; púlsalo otra vez para dejarlos a 0.",
+                                      "Compares the music and effects of the tracks (without the center, which changes with the language)\nand sets each one's delay so they match.\nGreen: set; press it again to set them back to 0."))
         self._ayuda_flotante(b_comp,V("Mide la sincronía cada pocos minutos por toda la película, con los delays puestos,\ny avisa si se va desincronizando o da un salto.",
                                       "Measures the sync every few minutes throughout the movie, with the delays set,\nand warns if it drifts or jumps."))
-        self._ayuda_flotante(b_tram,V("Arregla los doblajes montados por partes: cada tramo con su propio delay.","Fixes dubs assembled in parts: each part with its own delay."))
-        self._ayuda_flotante(b_tono,V("Iguala graves, medios y agudos con los de la pista de referencia.","Matches bass, mids and treble to those of the reference track."))
+        self._ayuda_flotante(b_tram,V("Arregla los doblajes montados por partes: cada tramo con su propio delay. Mide sobre el delay ya puesto, unos ±3 s alrededor.\nEn verde, aplicado; púlsalo otra vez para quitarlo.",
+                                      "Fixes dubs assembled in parts: each part with its own delay. It measures on top of the delay already set, about ±3 s around it.\nGreen: applied; press it again to remove it."))
+        self._ayuda_flotante(b_tono,V("Iguala graves, medios y agudos con los de la pista de referencia.\nEn verde, aplicado; púlsalo otra vez para quitarlo.","Matches bass, mids and treble to those of the reference track.\nGreen: applied; press it again to remove it."))
+        ocupado=[False]
         def botones(on):
-            for w in (b_ok,b_rst,b_sinc,b_comp,b_tram,b_tono,b_gama,b_silv):
-                if w is not b_silv or os.path.isfile(RNN_VOZ):w.configure(state="normal" if on else "disabled")
+            ocupado[0]=not on
+            try:self._ventana_bloq(f,not on,keep=(b_x,pb)+tuple(w_ for w_ in (getattr(self,"_comb_fin_w",None),) if w_ is not None))   # (árbitro, 7-12) su «Al terminar» se puede cambiar mientras combina   # (JMG, 4-12) mientras trabaja, toda la ventana quieta (menos Cancelar y la barra)
+            except Exception:pass
+            for w in (b_ok,b_rst,b_sinc,b_comp,b_tram,b_tono,b_gama,b_silv,b_gpr,b_cpr)+tuple(b_vz.values()):
+                if (w is not b_silv and w not in b_vz.values()) or os.path.isfile(RNN_VOZ):w.configure(state="normal" if on else "disabled")
+            if on:
+                try:_lat_estado()
+                except Exception:pass
             b_x.configure(text=V("Cerrar","Close") if on else V("Cancelar","Cancel"))
+            try:ok_estado()
+            except Exception:pass
         filas=ttk.Frame(f);filas.grid(row=3,column=0,columnspan=4,sticky="w",pady=(10,6))
-        rows=[];curvas={};vtonos=[]   # curvas: fila -> ganancias por banda (dB) de «Igualar tono»
+        rows=[];curvas={};vtonos=[]   # curvas: fila -> ganancias por banda (dB) de «Igualar EQ»
         tramos={}   # pista -> [(inicio s, correccion ms)] de «Corregir por tramos» (con los delays que habia al medir)
         tram_ref=[None]   # (pistas, delays) con los que se midieron: con los mismos, no hace falta medir otra vez
         def sin_tramos(*a):   # cambia un delay o un origen: los tramos medidos ya no valen
@@ -13711,20 +14489,27 @@ class AudioProcessorGUI:
                 tramos.clear()
                 try:var_tram.set(False);ck_tram.configure(text=txt_tram)
                 except Exception:pass
+        _TIPC=(V("El altavoz de la pista que se crea.","The speaker of the track being created."),
+               V("De qué pista o archivo, y de qué canal, sale este altavoz.","Which track or file, and which channel, this speaker comes from."),
+               V("Retrasa (+) o adelanta (−) este canal, en milisegundos. «Calcular delays» lo coloca solo.","Delays (+) or advances (−) this channel, in milliseconds. «Calculate delays» sets it by itself."),
+               V("Dónde empieza ese origen respecto al vídeo (lo lee el programa).","Where that source starts relative to the video (read by the program)."),
+               V("Lo que cambia «Igualar EQ» en ese canal: graves, medios y agudos.","What «Match EQ» changes on that channel: bass, mids and treble."))   # (JMG, 3-12)
         def construir(*a):
             for w in filas.winfo_children():w.destroy()
             rows.clear();curvas.clear();vtonos.clear();sin_tramos()
             for j,t_ in enumerate((V("Canal","Channel"),V("Origen","Source"),"Delay (ms)",V("Inicio","Start"),V("Tono","Tone"))):
-                ttk.Label(filas,text=t_,font=("",9,"bold")).grid(row=0,column=j,sticky="w",padx=(0 if j==0 else 8,0))
+                _hl=ttk.Label(filas,text=t_,font=("",9,"bold"));_hl.grid(row=0,column=j,sticky="w",padx=(0 if j==0 else 8,0))
+                self._ayuda_flotante(_hl,_TIPC[j])   # (JMG, 3-12)
             canales=self._COMB_LAY.get(var_lay.get(),self._COMB_LAY["5.1"])[0]
             prop=self._comb_auto(fuentes,canales)
             for i,c in enumerate(canales):
                 vs=tk.StringVar(value=next((e for e,s in fuentes if s==prop[i]),etq[0]) if prop[i] else etq[0])
                 vd=tk.StringVar(value="0");vi=tk.StringVar(value="")
                 ttk.Label(filas,text=c,width=5).grid(row=i+1,column=0,sticky="w",pady=2)
-                ttk.Combobox(filas,textvariable=vs,values=etq,width=60,state="readonly").grid(row=i+1,column=1,sticky="w",padx=(8,0),pady=2)
-                tk.Entry(filas,textvariable=vd,width=8,justify="right",bg=CDN,fg=CT,insertbackground=CT,relief="flat",highlightthickness=1,
-                         highlightbackground=CSB,highlightcolor=CID,borderwidth=0).grid(row=i+1,column=2,sticky="w",padx=(8,0),ipady=2)
+                _cb=ttk.Combobox(filas,textvariable=vs,values=etq,width=60,state="readonly");_cb.grid(row=i+1,column=1,sticky="w",padx=(8,0),pady=2)
+                _en=tk.Entry(filas,textvariable=vd,width=8,justify="right",bg=CDN,fg=CT,insertbackground=CT,relief="flat",highlightthickness=1,
+                         highlightbackground=CSB,highlightcolor=CID,borderwidth=0);_en.grid(row=i+1,column=2,sticky="w",padx=(8,0),ipady=2)
+                self._ayuda_flotante(_cb,_TIPC[1]);self._ayuda_flotante(_en,_TIPC[2])   # (JMG, 3-12)
                 ttk.Label(filas,textvariable=vi,foreground=CA,width=10).grid(row=i+1,column=3,sticky="w",padx=(8,0))
                 def _ini(*a,vs=vs,vi=vi):
                     s_=src_de.get(vs.get());vi.set("%+d ms"%int(round(self._ini_ms(s_[0],s_[1]))) if s_ else "")
@@ -13745,59 +14530,97 @@ class AudioProcessorGUI:
         cmb_fmt=ttk.Combobox(ff,textvariable=var_fmt,width=10,state="readonly");cmb_fmt.pack(side="left",padx=6)
         ttk.Label(ff,text=T("bitrate"),font=("",9,"bold")).pack(side="left",padx=(14,0))
         cmb_br=ttk.Combobox(ff,textvariable=var_br,width=14,state="readonly");cmb_br.pack(side="left",padx=6)
+        if not hasattr(self,"_comb_opc"):self._comb_opc={}   # (JMG, 4-12) las opciones avanzadas de cada formato, aquí
+        def _c_opc():
+            k_=self._OPC_AP.get(var_fmt.get())
+            if not k_:return
+            def g_(x):self._comb_opc[k_]=x
+            self._opc_ventana(k_,self._comb_opc.get(k_),V("Combinar pistas","Combine tracks")+" · "+var_fmt.get(),g_)
+        b_copc=ttk.Button(ff,text=V("⚙ Opciones...","⚙ Options..."),command=_c_opc)
+        self._ayuda_flotante(b_copc,V("Las opciones avanzadas del formato elegido, las mismas que en la ventana principal.","The advanced options of the chosen format, the same as in the main window."))
         def fmt_refresh(*a):
             ops=self._comb_formatos(var_lay.get());cmb_fmt.configure(values=list(ops))
+            try:(b_copc.pack(side="left",padx=(4,0)) if (self._OPC_AP.get(var_fmt.get()) and var_fmt.get()!="FLAC") else b_copc.pack_forget())   # (JMG, 4-12) solo con los formatos que las tienen; (5-12) en FLAC basta la rueda
+            except Exception:pass
             if var_fmt.get() not in ops:var_fmt.set(next((x for x in ("FLAC","WAV","AC3") if x in ops),list(ops)[0]))
             brs=ops.get(var_fmt.get(),[]);cmb_br.configure(values=brs)
             if var_br.get() not in brs:var_br.set(("1024 kbps" if (var_fmt.get()=="EAC3" and "1024 kbps" in brs) else brs[-1] if var_fmt.get() in ("AC3","EAC3","DTS","AAC") else brs[min(1,len(brs)-1)]) if brs else "")
         cmb_fmt.bind("<<ComboboxSelected>>",fmt_refresh)
         fo=ttk.Frame(f);fo.grid(row=5,column=0,columnspan=4,sticky="w",pady=(6,0))
-        var_tono=tk.BooleanVar(value=False)
-        ttk.Checkbutton(fo,text=V("Aplicar la igualación de tono (pulsa antes «🎚 Igualar tono»)",
-                                  "Apply the tone matching (press «🎚 Match tone» first)"),
-                        variable=var_tono,style="G.TCheckbutton").pack(anchor="w",pady=(0,4))
-        var_tram=tk.BooleanVar(value=False)
-        txt_tram=V("Aplicar la corrección por tramos (pulsa antes «✂ Corregir por tramos»)",
-                   "Apply the fix by parts (press «✂ Fix by parts» first)")
-        ck_tram=ttk.Checkbutton(fo,text=txt_tram,variable=var_tram,style="G.TCheckbutton");ck_tram.pack(anchor="w",pady=(0,4))
-        # eco del otro idioma: la misma gama dinamica que la pestaña Dinamica / Bass (compand): los flojos bajan poco a poco, sin los cortes de una puerta
-        var_gd_f=tk.IntVar(value=0);var_gd_t=tk.IntVar(value=0)
-        fg=ttk.Frame(fo);fg.pack(anchor="w",pady=(4,0))
-        ttk.Label(fg,text=V("Quitar el eco del idioma original (gama dinámica)","Remove the original-language echo (dynamic range)"),font=("",9,"bold")).pack(side="left")
-        b_gama=ttk.Button(fg,text="🎛 "+V("Ajustar gama","Auto range"),command=lambda:auto_gama());b_gama.pack(side="left",padx=(12,0));self.root.after(60,lambda:self._adv_ruedas(fo))   # (JMG, 22-11) la «⚙» de la gama dinámica de Combinar
-        fp=ttk.Frame(fo);fp.pack(anchor="w")
-        self._sl(fp,T("gd_front"),var_gd_f,0,10,0,cl=0,cs=1,cv=2,lw=22,sl=130,step=1)
-        self._sl(fp,T("gd_tras"),var_gd_t,0,10,0,cl=3,cs=4,cv=5,lw=22,sl=130,step=1)
-        ttk.Label(fo,text=V("Los sonidos flojos bajan poco a poco y los fuertes se quedan igual. Sobre 8 el eco casi desaparece, pero también bajan los ambientes suaves.",
-                            "Quiet sounds go down little by little and loud ones stay. Around 8 the echo almost disappears, but soft ambience also goes down."),
-                  foreground=CA,font=("",8,"italic"),wraplength=720,justify="left").pack(anchor="w")
-        var_solovoz=tk.BooleanVar(value=False)
-        ck_sv=ttk.Checkbutton(fo,text=V("Central solo voz: quita del central la música y los efectos (portazos, golpes...) y deja las voces",
-                                        "Center voice only: removes music and effects (door slams, hits...) from the center and keeps the voices"),
-                              variable=var_solovoz,style="G.TCheckbutton");ck_sv.pack(anchor="w",pady=(6,0))
-        ttk.Label(fo,text=V("Para cuando el central viene del doblaje y los delanteros del original: así los efectos no suenan dos veces.",
-                            "For when the center comes from the dub and the fronts from the original: so effects do not sound twice."),
-                  foreground=CA,font=("",8,"italic"),wraplength=720,justify="left").pack(anchor="w")
-        if not os.path.isfile(RNN_VOZ):ck_sv.configure(state="disabled")
-        # voces del original: igual que la gama dinamica de arriba, delanteros y traseros de 0 a 10 (0 = nada) y un boton que los coloca
-        var_silv_n=tk.IntVar(value=0);var_silv_t=tk.IntVar(value=0)
-        fsi=ttk.Frame(fo);fsi.pack(anchor="w",pady=(10,0))
-        ttk.Label(fsi,text=V("Silenciar voces del original","Silence voices of the original"),font=("",9,"bold")).pack(side="left")
-        b_silv=ttk.Button(fsi,text="🎛 "+V("Ajustar silencio","Auto silence"),command=lambda:auto_gama(True));b_silv.pack(side="left",padx=(12,0))
-        fsp=ttk.Frame(fo);fsp.pack(anchor="w")
-        self._sl(fsp,T("gd_front"),var_silv_n,0,10,0,cl=0,cs=1,cv=2,lw=22,sl=130,step=1)
-        self._sl(fsp,T("gd_tras"),var_silv_t,0,10,0,cl=3,cs=4,cv=5,lw=22,sl=130,step=1)
-        ttk.Label(fo,text=V("Busca por toda la película las voces que se cuelan en delanteros y traseros y las baja con fundidos largos: 0 = nada · 6 = -60 dB · 10 = -100 dB. Solo en canales de otra pista que el central y mientras habla el doblaje; respeta la música y los golpes. Tarda unos minutos.",
-                            "Searches the whole movie for voices leaking into fronts and surrounds and lowers them with long fades: 0 = nothing · 6 = -60 dB · 10 = -100 dB. Only on channels from a track other than the center's and while the dub is speaking; respects music and hits. It takes a few minutes."),
-                  foreground=CA,font=("",8,"italic"),wraplength=720,justify="left").pack(anchor="w")
-        if not os.path.isfile(RNN_VOZ):b_silv.configure(state="disabled")
-        ttk.Checkbutton(fo,text=V("Añadir el resultado a la lista de archivos","Add the result to the file list"),variable=var_add,style="G.TCheckbutton").pack(anchor="w",pady=(6,0))
-        ttk.Label(f,text=V("Se guarda en la carpeta de destino de la pestaña Salida, como «nombre_combinada_5.1».",
-                           "Saved in the destination folder (Output tab) as «name_combinada_5.1»."),foreground=CA,font=("",8,"italic")).grid(row=6,column=0,columnspan=4,sticky="w")
+        # (JMG, 5-12) sin casillas (confundían): el tono y los tramos se usan solo si se pulsa «✔ Aplicar» en su ventana; aplicados, en verde
+        var_tono=tk.BooleanVar(value=False);var_tram=tk.BooleanVar(value=False)
+        _ck_t=ttk.Frame(fo);ttk.Label(_ck_t,text="✔ "+V("EQ igualada","EQ matched"),foreground=VERDE_JMG,font=("",9,"bold")).pack(side="left")
+        def _quita_tono():
+            curvas.clear()
+            for v_ in vtonos:v_.set("")
+            var_tono.set(False)
+        txt_tram="✔ "+V("Corrección por tramos aplicada","Fix by parts applied")
+        _f_tr=ttk.Frame(fo);ck_tram=ttk.Label(_f_tr,text=txt_tram,foreground=VERDE_JMG,font=("",9,"bold"));ck_tram.pack(side="left")
+        def _quita_tram():
+            tramos.clear();tram_ref[0]=None;var_tram.set(False)
+        def _ap_vis(*a):
+            try:
+                (_ck_t.pack(anchor="w",pady=(0,4)) if (var_tono.get() and curvas) else _ck_t.pack_forget())
+                (_f_tr.pack(anchor="w",pady=(0,4)) if (var_tram.get() and tramos) else _f_tr.pack_forget())
+            except Exception:pass
+        var_tono.trace_add("write",_ap_vis);var_tram.trace_add("write",_ap_vis)
+        # (JMG, 6-12) fuera «Quitar el eco del idioma original» (gama) y «Silenciar voces del original» (puerta): en su lugar «Voces»,
+        #   con RNNoise (voz.rnnn). Las variables y los botones de antes siguen, en 0 y sin poner, para no tocar el resto de la ventana
+        var_gd_f=tk.IntVar(value=0);var_gd_t=tk.IntVar(value=0);var_gd_l=tk.IntVar(value=0);_lat_w=[]
+        var_silv_n=tk.IntVar(value=0);var_silv_t=tk.IntVar(value=0);var_silv_l=tk.IntVar(value=0);var_solovoz=tk.BooleanVar(value=False)
+        b_gama=ttk.Button(fo,text="");b_silv=ttk.Button(fo,text="")   # sin poner
+        def _tsl(fr_,r_,cl_,ws_,txt):
+            """la descripción de un deslizador de aquí: su etiqueta, la barra y la cajita"""
+            for w_ in tuple(ws_ or ())+tuple(fr_.grid_slaves(row=r_,column=cl_)):self._ayuda_flotante(w_,txt)
+            return ws_
+        var_vz={g:tk.IntVar(value=0) for g in "FCTL"};b_vz={};vz_auto={}   # (Julián, 6-12) vz_auto: lo que puso cada «🎛 Auto» (en verde mientras siga)
+        fvz=ttk.Frame(fo);fvz.pack(anchor="w",pady=(8,0))
+        _l_vz=ttk.Label(fvz,text=V("Voces","Voices"),font=("",9,"bold"));_l_vz.pack(side="left")
+        self._ayuda_flotante(_l_vz,V("Quita o realza la voz de cada canal con RNNoise, poco a poco. 0 = sin efecto. Frontales, traseros y laterales: + quita, - realza. Central: + realza, - quita. Cada «🎛 Auto» mide y propone.",
+                                     "Removes or enhances the voice of each channel with RNNoise, little by little. 0 = no effect. Front, surround and side: + removes, - enhances. Center: + enhances, - removes. Each «🎛 Auto» measures and proposes."))
+        fvp=ttk.Frame(fo);fvp.pack(anchor="w")
+        _TQ=lambda q:V(f"Voz en {q[0]}: + la quita poco a poco, 3 dB por paso; en 10, toda. - la realza, 1 dB por paso, hasta +10 dB. 0 = sin efecto.",
+                       f"Voice on {q[1]}: + removes it little by little, 3 dB per step; at 10, all of it. - enhances it, 1 dB per step, up to +10 dB. 0 = no effect.")
+        _TA=lambda q:V(f"Mide {q[0]} con RNNoise y propone: si vienen de otra pista que la del central, cuánto quitar de las voces del otro idioma, de +2 a +4{q[2]}; si no, nada. Tarda un poco. En verde, puesto; púlsalo otra vez para dejarlo a 0.",
+                       f"Measures {q[1]} with RNNoise and proposes: if they come from a track other than the center's, how much to remove of the other language's voices, from +2 to +4{q[3]}; otherwise, nothing. It takes a little while. Green: set; press it again to set it back to 0.")
+        _QF=("los delanteros, FL y FR","the fronts, FL and FR","; si son los del doblaje, cuánto realzar su voz, de -2 a -4","; if they are the dub's own, how much to enhance its voice, from -2 to -4")   # (Julián, 6-12)
+        _QT,_QL=("los traseros, BL y BR","the surrounds, BL and BR","",""),("los laterales, SL y SR; solo con salida 7.1","the sides, SL and SR; 7.1 output only","","")
+        _VZ=(("F",0,0,V("Frontales","Front"),_TQ(_QF),_TA(_QF)),
+             ("C",0,4,V("Central","Center"),V("Voz en el central: + la realza poco a poco, 1 dB por paso, hasta +10 dB. - la quita, 3 dB por paso; en -10, toda. 0 = sin efecto.",
+                                                "Voice on the center: + enhances it little by little, 1 dB per step, up to +10 dB. - removes it, 3 dB per step; at -10, all of it. 0 = no effect."),
+              V("Mide con RNNoise la voz del central frente a la música y los efectos, y propone cuánto realzarla: +1 si ya se oye clara, +2 si no. Tarda un poco. En verde, puesto; púlsalo otra vez para dejarlo a 0.",
+                "Measures with RNNoise the center's voice against music and effects, and proposes how much to enhance it: +1 if it is already clear, +2 if not. It takes a little while. Green: set; press it again to set it back to 0.")),
+             ("T",1,0,V("Traseros","Surround"),_TQ(_QT),_TA(_QT)),
+             ("L",1,4,V("Laterales","Side"),_TQ(_QL),_TA(_QL)))
+        for g,r_,c0,nom,tip,tipa in _VZ:
+            ws_=_tsl(fvp,r_,c0,self._sl(fvp,nom,var_vz[g],-10,10,r_,cl=c0,cs=c0+1,cv=c0+2,lw=22,sl=220,step=1),tip)
+            b_=ttk.Button(fvp,text="🎛 Auto",command=lambda g=g:auto_voz(g));b_.grid(row=r_,column=c0+3,padx=(4,16))
+            self._ayuda_flotante(b_,tipa);b_vz[g]=b_
+            if not os.path.isfile(RNN_VOZ):b_.configure(state="disabled")
+            if g=="L":_lat_w.append((fvp,tuple(ws_ or ())+(b_,)))
+        def _lat_estado(*a):
+            """los laterales, solo si la salida los tiene (7.1); con 5.1, visibles pero apagados"""
+            on=any(c in ("SL","SR") for c in self._COMB_LAY.get(var_lay.get(),([],""))[0])
+            for fr_,ws_ in _lat_w:
+                for w_ in tuple(ws_ or ())+tuple(fr_.grid_slaves(row=1,column=4)):
+                    try:
+                        if w_ is b_vz.get("L") and not os.path.isfile(RNN_VOZ):continue
+                        if isinstance(w_,ttk.Widget):w_.state(["!disabled"] if on else ["disabled"])
+                        else:w_.configure(state="normal" if on else "disabled")
+                    except Exception:pass
+        var_lay.trace_add("write",_lat_estado);self.root.after(60,_lat_estado)
+        _ck_add=ttk.Checkbutton(fo,text=V("Añadir el resultado a la lista de archivos","Add the result to the file list"),variable=var_add,style="G.TCheckbutton");_ck_add.pack(anchor="w",pady=(6,0))
+        self._ayuda_flotante(_ck_add,V("La pista combinada entra en la lista de archivos, lista para procesarla.","The combined track goes into the file list, ready to be processed."))
+        # (JMG, 4-12) «Se guarda en...»: en la descripción flotante de «Combinar»
         pb=ttk.Progressbar(f,mode="determinate",style="V.Horizontal.TProgressbar",maximum=100);pb.grid(row=7,column=0,columnspan=4,sticky="ew",pady=(10,2))
         var_est=tk.StringVar(value="");ttk.Label(f,textvariable=var_est,foreground=CA,wraplength=720,justify="left").grid(row=8,column=0,columnspan=4,sticky="w")
         var_est.trace_add("write",lambda *a:ajustar_luego())
-        bf=ttk.Frame(f);bf.grid(row=9,column=0,columnspan=4,sticky="e",pady=(10,0))
+        bf=ttk.Frame(f);bf.grid(row=9,column=0,columnspan=4,sticky="ew",pady=(10,0))
+        _fk=["nada","salir","apagar","suspender"]   # (Julián, 7-12) su «Al terminar»: combinar una película tarda (unos 16 min)
+        _lt=ttk.Label(bf,text=T("al_terminar"),font=("",10))
+        cmb_fin_c=ttk.Combobox(bf,values=self._fin_vals(),width=16,state="readonly");cmb_fin_c.current(0);self._comb_fin_w=cmb_fin_c;cmb_fin_c.pack(side="right");_lt.pack(side="right",padx=(18,2))   # (Julián, 7-12) a la derecha, como en la ventana principal
+        self._ayuda_flotante(cmb_fin_c,V("Qué hacer cuando acabe de combinar: nada, salir del programa, apagar o suspender el PC (con un minuto para cancelarlo). Se puede cambiar mientras combina. El de la ventana principal queda apagado mientras esta ventana está abierta.",
+                                         "What to do when combining finishes: nothing, exit the program, shut down or put the PC to sleep (with one minute to cancel). It can be changed while combining. The one in the main window is off while this window is open."))
         def fin(ok,salida):
             self._combinando=False
             try:
@@ -13808,8 +14631,17 @@ class AudioProcessorGUI:
             except Exception:pass
             if ok:
                 self._comb_rec_guardar(salida,rec_act[0]);rec_vivo[0]=salida
+                hecho[0]=json.dumps(rec_act[0],sort_keys=True,default=str)   # (JMG, 4-12) ya combinado: «Combinar» apagado hasta que cambie algo
                 # la ventana sigue abierta: al cerrarla a mano, la combinada se abre en Visualizacion
                 self._toast(T("info_tit"),V("Pista combinada creada:\n","Combined track created:\n")+os.path.basename(salida),tipo="info",seg=5)
+                try:acc_=_fk[cmb_fin_c.current()]
+                except Exception:acc_="nada"
+                if acc_!="nada":   # (Julián, 7-12) el «Al terminar» de esta ventana
+                    try:self._save_cfg()
+                    except Exception:pass
+                    if acc_=="apagar":self._apa()
+                    elif acc_=="suspender":self._suspender()
+                    elif acc_=="salir":self.root.after(1500,self.root.destroy)
         rec_act=[None]
         def receta():
             """los ajustes de la ventana, para guardarlos con la combinada"""
@@ -13817,28 +14649,80 @@ class AudioProcessorGUI:
                     "filas":[[(list(src_de[vs.get()][:3]) if vs.get() in src_de else None),vd.get()] for c,vs,vd in rows],
                     "tono_on":bool(var_tono.get()),"curvas":{str(n):g for n,g in curvas.items()},
                     "tram_on":bool(var_tram.get()),"tramos":[[k[0],k[1],[list(q) for q in v]] for k,v in tramos.items()],
-                    "gama":[int(round(self._raw(var_gd_f))),int(round(self._raw(var_gd_t)))],"solovoz":bool(var_solovoz.get()),"silv":bool(self._raw(var_silv_n)>0 or self._raw(var_silv_t)>0),"silv_n":int(round(self._raw(var_silv_n))),"silv_t":int(round(self._raw(var_silv_t)))}
-        def restaurar(r):
+                    "voces":{g_:int(round(self._raw(v_))) for g_,v_ in var_vz.items()},"vz_auto":dict(vz_auto),"gama":[int(round(self._raw(var_gd_f))),int(round(self._raw(var_gd_t))),int(round(self._raw(var_gd_l)))],"solovoz":bool(var_solovoz.get()),"silv":bool(self._raw(var_silv_n)>0 or self._raw(var_silv_t)>0 or self._raw(var_silv_l)>0),"silv_n":int(round(self._raw(var_silv_n))),"silv_l":int(round(self._raw(var_silv_l))),"silv_t":int(round(self._raw(var_silv_t)))}
+        def restaurar(r,msg=None,mapa=False):
+            fm={}   # (Julián, 6-12) con mapa (un preset): los archivos que ya no están en la lista -> los de ahora, por orden
+            if mapa:
+                vistos=[];act=[]
+                for q in r.get("filas",[]):
+                    if q[0] and q[0][0] not in vistos:vistos.append(q[0][0])
+                for e_,s_ in fuentes:
+                    if s_[0] not in act:act.append(s_[0])
+                fm={x:x for x in vistos if x in act};lib=[x for x in act if x not in fm.values()]
+                for x in vistos:
+                    if x not in fm:fm[x]=lib.pop(0) if lib else (act[0] if len(act)==1 else x)
             if r.get("lay") in self._COMB_LAY:var_lay.set(r["lay"])
             construir()
             lab={(s[0],s[1],s[2]):e for e,s in fuentes}
             for (c,vs,vd),(sr,dl) in zip(rows,r.get("filas",[])):
+                if sr and mapa:sr=[fm.get(sr[0],sr[0])]+list(sr[1:])
                 vs.set(lab.get(tuple(sr),etq[0]) if sr else etq[0]);vd.set(dl)
             if r.get("fmt") in self._COMB_FMT:var_fmt.set(r["fmt"])
             fmt_refresh()
             if r.get("br") in cmb_br.cget("values"):var_br.set(r["br"])
-            var_add.set(bool(r.get("add",True)));var_solovoz.set(bool(r.get("solovoz")));var_silv_n.set(int(r.get("silv_n",6)) if r.get("silv") else 0);var_silv_t.set(int(r.get("silv_t",r.get("silv_n",6))) if r.get("silv") else 0)
+            var_add.set(bool(r.get("add",True)));var_solovoz.set(False);var_silv_n.set(int(r.get("silv_n",6)) if r.get("silv") else 0);var_silv_t.set(int(r.get("silv_t",r.get("silv_n",6))) if r.get("silv") else 0)
             var_gd_f.set(int(r.get("gama",[0,0])[0]));var_gd_t.set(int(r.get("gama",[0,0])[1]))
+            g_=list(r.get("gama",[0,0]));var_gd_l.set(int(g_[2] if len(g_)>2 else g_[1]))   # (JMG, 3-12) las de antes: los laterales iban con los traseros
+            var_silv_l.set(int(r.get("silv_l",r.get("silv_t",r.get("silv_n",6)))) if r.get("silv") else 0)
+            for g_,v_ in (r.get("voces") or {}).items():   # (JMG, 6-12) «Voces»; la gama y la puerta de antes, ya no
+                if g_ in var_vz:var_vz[g_].set(int(v_))
+            for v_ in (var_gd_f,var_gd_t,var_gd_l,var_silv_n,var_silv_t,var_silv_l):v_.set(0)
+            vz_auto.clear();vz_auto.update({k_:int(v_) for k_,v_ in (r.get("vz_auto") or {}).items() if k_ in var_vz})
             for n,g in r.get("curvas",{}).items():
                 n=int(n)
                 if n<len(rows) and rows[n][1].get() in src_de:curvas[n]=g;vtonos[n].set(self._tono_resumen(g))
             var_tono.set(bool(r.get("tono_on")) and bool(curvas))
             for ru,pi,tl in r.get("tramos",[]):
+                if mapa:ru=fm.get(ru,ru)
                 if ru in self.files:tramos[(ru,pi)]=[tuple(q) for q in tl]
             if tramos and r.get("tram_on"):
                 var_tram.set(True);ck_tram.configure(text=txt_tram+f" · {max(len(v) for v in tramos.values())} "+V("tramos","parts"))
+            if msg:var_est.set(msg);return fm
             var_est.set(V("Ajustes recuperados de ","Settings restored from ")+os.path.basename(rec_de)+"."+
                         ((V("\n⚠ Ya no están: ","\n⚠ No longer there: ")+", ".join(os.path.basename(x) for x in perdidos)) if perdidos else ""))
+        def clave_f():
+            """(Julián, 6-12) las pistas de esta ventana: para recordar sus ajustes al cerrarla sin combinar"""
+            return sorted({(s[0],s[1]) for e,s in fuentes})
+        def _pdir_comb():
+            return os.path.join(self.pdir,"Combinar pistas")
+        def preset_guardar():
+            """(Julián, 6-12) «💾 Guardar preset»: todo lo de la ventana; al nombre, «combinada 5.1» / «combinada 7.1» (según la salida)"""
+            if ocupado[0] or getattr(self,"_combinando",False):return
+            r_=self._preset_dlg(True,_pdir_comb())
+            if not r_:return
+            suf=" combinada "+var_lay.get();nf=os.path.basename(r_)[:-5]
+            if not nf.lower().endswith(suf.lower()):
+                r_=os.path.join(os.path.dirname(r_),nf+suf+".json")
+                if os.path.exists(r_) and not messagebox.askyesno(V("Guardar preset","Save preset"),V("Ya hay un preset «%s». ¿Lo sustituyo?","There is already a preset «%s». Replace it?")%os.path.basename(r_)[:-5],parent=top):return
+            try:
+                ref_=ref_de.get(var_ref.get()) or ref_usr[0]
+                _json_seguro(r_,{"jmg":"combinar_pistas","version":1,"receta":receta(),"ref":list(ref_) if ref_ else None,
+                                 "opc":dict(getattr(self,"_comb_opc",{}) or {})},indent=2,ensure_ascii=False)
+                var_est.set(V("Preset guardado: ","Preset saved: ")+os.path.basename(r_)[:-5])
+            except Exception as e:messagebox.showerror(T("error_tit"),f"{e}",parent=top)
+        def preset_cargar():
+            """(Julián, 6-12) «📂 Cargar preset»: la ventana, como estaba al guardarlo"""
+            if ocupado[0] or getattr(self,"_combinando",False):return
+            r_=self._preset_dlg(False,_pdir_comb())
+            if not r_:return
+            try:
+                with open(r_,encoding="utf-8") as fh:d_=json.load(fh)
+                if not isinstance(d_,dict) or d_.get("jmg")!="combinar_pistas" or not isinstance(d_.get("receta"),dict):
+                    self._toast(T("warn_tit"),V("Ese preset no es de «Combinar pistas».","That preset is not a «Combine tracks» one."),tipo="warning",seg=5);return
+                if isinstance(d_.get("opc"),dict):self._comb_opc.update(d_["opc"])
+                fm=restaurar(d_["receta"],msg=V("Preset cargado: ","Preset loaded: ")+os.path.basename(r_)[:-5],mapa=True) or {}
+                if d_.get("ref"):ref_usr[0]=(fm.get(d_["ref"][0],d_["ref"][0]),d_["ref"][1]);ref_lista()
+            except Exception as e:messagebox.showerror(T("error_tit"),f"{e}",parent=top)
         def empezar():
             if self.procesando or getattr(self,"_combinando",False):
                 self._toast(T("warn_tit"),V("Espera a que termine el proceso en marcha.","Wait until the running process finishes."),tipo="warning",seg=4);return
@@ -13853,21 +14737,17 @@ class AudioProcessorGUI:
                 sel.append((c,src_de.get(vs.get()),d))
             if not any(s_ for c,s_,d in sel):
                 self._toast(T("warn_tit"),V("Elige el origen de algún canal.","Choose a source for some channel."),tipo="warning",seg=4);return
-            gama=(int(round(self._raw(var_gd_f))),int(round(self._raw(var_gd_t))))
+            gama=None   # (JMG, 6-12) la gama de antes ya no está: ahora «Voces»
             tono=None
             if var_tono.get():
                 tono={n:g for n,g in curvas.items() if any(abs(v)>=0.5 for v in g)}
-                if not curvas:
-                    self._toast(T("warn_tit"),V("Pulsa antes «🎚 Igualar tono» para medir el tono de las pistas.",
-                                                "Press «🎚 Match tone» first to measure the tone of the tracks."),tipo="warning",seg=5);return
+                if not curvas:tono=None   # (JMG, 4-12) marcada por defecto: sin medir, no se aplica
             if var_solovoz.get() and not any(c=="FC" and s_ for c,s_,d in sel):
                 self._toast(T("warn_tit"),V("«Central solo voz» actúa en el canal central, y no tiene origen.",
                                             "«Center voice only» works on the center channel, and it has no source."),tipo="warning",seg=5);return
-            if var_tram.get() and not tramos:
-                self._toast(T("warn_tit"),V("Pulsa antes «✂ Corregir por tramos» para medir los tramos.",
-                                            "Press «✂ Fix by parts» first to measure the parts."),tipo="warning",seg=5);return
+            # (JMG, 4-12) «corrección por tramos» marcada por defecto: sin medir, no se aplica (sin avisar)
             silv=None
-            if self._raw(var_silv_n)>0 or self._raw(var_silv_t)>0:
+            if self._raw(var_silv_n)>0 or self._raw(var_silv_t)>0 or self._raw(var_silv_l)>0:
                 # canales que vienen de otra pista que la del central, y el central de esa pista (si lo tiene): es la voz que hay que encontrar
                 k_fc=next(((s_[0],s_[1]) for c,s_,d in sel if c=="FC" and s_),None)
                 ks={(s_[0],s_[1]) for c,s_,d in sel if s_ and c not in ("FC","LFE") and isinstance(s_[2],int) and (s_[0],s_[1])!=k_fc}
@@ -13882,11 +14762,14 @@ class AudioProcessorGUI:
             # carpeta de destino y «si existe»: se leen aqui (hilo principal), no desde el hilo de trabajo
             dest=self.var_destino_carpeta.get() if (self.var_destino_modo.get()=="personalizada" and self.var_destino_carpeta.get()) else None
             threading.Thread(target=self._comb_trabajo,args=(sel,var_lay.get(),var_fmt.get(),var_br.get(),var_add.get(),var_est,pb,fin,dest,self.var_dup_modo.get()),
-                             kwargs={"gama":gama,"tono":tono,"tramos":dict(tramos) if var_tram.get() else None,
-                                     "solovoz":bool(var_solovoz.get()),"silv":silv,"silv_db":(10.0*int(round(self._raw(var_silv_n))),10.0*int(round(self._raw(var_silv_t))))},daemon=True).start()
+                             kwargs={"gama":gama,"tono":tono,"tramos":dict(tramos) if (var_tram.get() and tramos) else None,
+                                     "voces":{g_:int(round(self._raw(v_))) for g_,v_ in var_vz.items()},"solovoz":bool(var_solovoz.get()),"silv":silv,"silv_db":(10.0*int(round(self._raw(var_silv_n))),10.0*int(round(self._raw(var_silv_t))),10.0*int(round(self._raw(var_silv_l))))},daemon=True).start()
         def calcular():
             if self.procesando or getattr(self,"_combinando",False):
                 self._toast(T("warn_tit"),V("Espera a que termine el proceso en marcha.","Wait until the running process finishes."),tipo="warning",seg=4);return
+            if any(str(vd.get() or "0").strip().replace(",",".") not in ("0","0.0","-0","") for c,vs,vd in rows):   # (Julián, 6-12) en verde: otra vez = quitarlos
+                for c,vs,vd in rows:vd.set("0")
+                pb.configure(value=0);var_est.set(V("Delays quitados: todos a 0 (y, con ellos, la corrección por tramos).","Delays removed: all set to 0 (and, with them, the fix by parts)."));return
             # pistas de origen; la referencia es la que da mas canales
             cuenta={}
             for c,vs,vd in rows:
@@ -13894,7 +14777,7 @@ class AudioProcessorGUI:
                 if s_:cuenta[(s_[0],s_[1])]=cuenta.get((s_[0],s_[1]),0)+1
             if len(cuenta)<2:
                 self._toast(T("warn_tit"),V("Los canales salen de una sola pista: no hay nada que sincronizar.","All channels come from a single track: there is nothing to sync."),tipo="warning",seg=5);return
-            grupos=sorted(cuenta,key=lambda k:-cuenta[k])
+            grupos=ref_orden(cuenta)   # (JMG, 5-12) la referencia, la elegida
             def acabado(res,inf):
                 if res=="prog":
                     try:var_est.set(inf[0]);pb.configure(value=100*inf[1])
@@ -13933,7 +14816,7 @@ class AudioProcessorGUI:
                         self._toast(T("warn_tit"),V("Delay no válido en el canal ","Invalid delay in channel ")+c,tipo="warning",seg=4);return
             if len(cuenta)<2:
                 self._toast(T("warn_tit"),V("Los canales salen de una sola pista: no hay nada que sincronizar.","All channels come from a single track: there is nothing to sync."),tipo="warning",seg=5);return
-            grupos=sorted(cuenta,key=lambda k:-cuenta[k])
+            grupos=ref_orden(cuenta)   # (JMG, 5-12) la referencia, la elegida
             def acabado(res,inf):
                 if res=="prog":
                     try:var_est.set(inf[0]);pb.configure(value=100*inf[1])
@@ -13952,6 +14835,35 @@ class AudioProcessorGUI:
             botones(False)
             pb.configure(value=0);var_est.set(V("Comprobando la sincronía...","Checking the sync..."))
             threading.Thread(target=self._comb_comprobar,args=(grupos,dels,acabado),daemon=True).start()
+        def ref_lista():
+            """(JMG, 5-12) «Referencia:»: las pistas que entran en la mezcla (las que dan más canales, antes); por defecto la del
+            idioma original; si no, la que da más canales"""
+            cuenta={}
+            for c,vs,vd in rows:
+                s_=src_de.get(vs.get())
+                if s_:cuenta[(s_[0],s_[1])]=cuenta.get((s_[0],s_[1]),0)+1
+            ref_de.clear();cands=[]
+            for k in sorted(cuenta,key=lambda k:-cuenta[k]):
+                p_=next((p for p in self.pc.get(k[0]) or [] if p["orden"]==k[1]),{})
+                e_=f"{os.path.basename(k[0])} · #{k[1]} [{p_.get('lang','und')}] {p_.get('layout','')}".rstrip();ref_de[e_]=k
+                cands.append((e_,p_.get("lang"),bool(p_.get("original"))))
+            try:cmb_ref.configure(values=list(ref_de))
+            except Exception:pass
+            if ref_usr[0] in ref_de.values():var_ref.set(next(e for e,k in ref_de.items() if k==ref_usr[0]))
+            else:var_ref.set(_ref_pref(cands) or "")
+            return cuenta
+        def ref_orden(cuenta):
+            """las pistas, con la de referencia (la elegida) la primera"""
+            ref_lista();r_=ref_de.get(var_ref.get())
+            if r_ not in cuenta:r_=max(cuenta,key=lambda k:cuenta[k])
+            return [r_]+[k for k in sorted(cuenta,key=lambda k:-cuenta[k]) if k!=r_]
+        try:top.after(400,ref_lista)
+        except Exception:pass
+        # (JMG, 5-12) en verde, lo que está puesto
+        self._verde_reg(b_sinc,lambda:any(str(vd.get() or "0").strip().replace(",",".") not in ("0","0.0","-0","") for c,vs,vd in rows))
+        self._verde_reg(b_tram,lambda:bool(var_tram.get() and tramos))
+        self._verde_reg(b_tono,lambda:bool(var_tono.get() and curvas))
+        for g_,b_ in b_vz.items():self._verde_reg(b_,lambda g_=g_:bool(vz_auto.get(g_)) and int(round(self._raw(var_vz[g_])))==vz_auto[g_])   # (Julián, 6-12) en verde solo mientras siga lo que puso su «Auto»
         def pistas_y_delays():
             """(grupos con la referencia primero, delay de cada pista) o None si avisa"""
             cuenta={};dels={}
@@ -13965,17 +14877,16 @@ class AudioProcessorGUI:
                         self._toast(T("warn_tit"),V("Delay no válido en el canal ","Invalid delay in channel ")+c,tipo="warning",seg=4);return None
             if len(cuenta)<2:
                 self._toast(T("warn_tit"),V("Los canales salen de una sola pista: no hay nada que sincronizar.","All channels come from a single track: there is nothing to sync."),tipo="warning",seg=5);return None
-            return sorted(cuenta,key=lambda k:-cuenta[k]),dels
+            return ref_orden(cuenta),dels   # (JMG, 5-12) la referencia, la elegida
         def corregir():
             if self.procesando or getattr(self,"_combinando",False):
                 self._toast(T("warn_tit"),V("Espera a que termine el proceso en marcha.","Wait until the running process finishes."),tipo="warning",seg=4);return
+            if tramos and var_tram.get():   # (Julián, 6-12) en verde: otra vez = quitar la corrección
+                _quita_tram();ck_tram.configure(text=txt_tram);pb.configure(value=0)
+                var_est.set(V("Corrección por tramos quitada.","Fix by parts removed."));return
             pd=pistas_y_delays()
             if not pd:return
             grupos,dels=pd
-            if tramos and var_tram.get() and tram_ref[0]==(list(grupos),dict(dels)):
-                m_=V("Ya está corregido por tramos con estos orígenes y delays: se aplicará al combinar. No hace falta volver a medirlo.",
-                     "It is already fixed by parts with these sources and delays: it will be applied when combining. No need to measure it again.")
-                var_est.set(m_);self._toast(T("info_tit"),m_,tipo="info",seg=6);return
             def acabado(res,inf):
                 if res=="prog":
                     try:var_est.set(inf[0]);pb.configure(value=100*inf[1])
@@ -13986,6 +14897,7 @@ class AudioProcessorGUI:
                     botones(True)
                     if inf==["cancel"]:var_est.set(V("Cancelado.","Cancelled."));pb.configure(value=0);return
                     pb.configure(value=100 if res else 0)
+                    _old=(dict(tramos),bool(var_tram.get()),tram_ref[0])   # (JMG, 5-12) lo de antes, por si no se aplica
                     tramos.clear();tramos.update(res or {});tram_ref[0]=(list(grupos),dict(dels)) if res else None
                     n=max([len(v) for v in tramos.values()] or [0])
                     lin=[];hay=False
@@ -13997,11 +14909,17 @@ class AudioProcessorGUI:
                                                                                  f"{len(tl)} parts, delay from {min(es_):+.0f} to {max(es_):+.0f} ms.") if not igual else
                                                                                V(f"va igual en toda la película: basta con un delay de {es_[0]:+.0f} ms.",
                                                                                  f"it is the same throughout the movie: a {es_[0]:+.0f} ms delay is enough.")))
-                    if hay:
-                        var_tram.set(True);ck_tram.configure(text=txt_tram+f" · {n} "+V("tramos","parts"))
-                        lin.append(V("Se aplicará al combinar.","It will be applied when combining."))
+                    def _aplica():
+                        var_tram.set(False);ck_tram.configure(text=txt_tram+f" · {n} "+V("tramos","parts"));var_tram.set(True)
+                        var_est.set(V("✔ Corrección por tramos aplicada: se usará al combinar.","✔ Fix by parts applied: it will be used when combining."))
+                    def _cancela():
+                        tramos.clear();tramos.update(_old[0]);tram_ref[0]=_old[2];var_tram.set(_old[1])
+                        var_est.set(V("No se ha aplicado la corrección por tramos.","The fix by parts has not been applied."))
+                    res_=dict(tramos)
+                    if hay:lin.append(V("Pulsa «✔ Aplicar» en la ventana de los tramos para usarlo al combinar.","Press «✔ Apply» in the parts window to use it when combining."))
+                    else:_cancela()
                     var_est.set("\n".join(lin+list(inf)))
-                    if tramos:self._tramos_ventana(top,tramos,dels)
+                    if res_:self._tramos_ventana(top,res_,dels,aplicar=(_aplica,_cancela) if hay else None)
                 except Exception:pass
             self._combinando=True;self._cancelar.clear();self._bp_poner(True)
             botones(False)
@@ -14010,6 +14928,8 @@ class AudioProcessorGUI:
         def igualar_tono():
             if self.procesando or getattr(self,"_combinando",False):
                 self._toast(T("warn_tit"),V("Espera a que termine el proceso en marcha.","Wait until the running process finishes."),tipo="warning",seg=4);return
+            if var_tono.get() and curvas:   # (Julián, 6-12) en verde: otra vez = quitar la EQ igualada
+                _quita_tono();pb.configure(value=0);var_est.set(V("EQ igualada quitada.","Matched EQ removed."));return
             self._guardar_conf_pista()   # el upmix de la pista activa (para «C (voz extraída)», «L/R sin voz») sin leer Tk desde el hilo
             # referencia = la pista que da mas canales; se igualan los canales que vienen de OTRA pista, midiendo cada uno contra
             # el mismo canal de la referencia (aunque no vaya a la mezcla). Si la referencia no tiene ese canal (traseros ingleses con
@@ -14020,7 +14940,7 @@ class AudioProcessorGUI:
                 if s_:cuenta[(s_[0],s_[1])]=cuenta.get((s_[0],s_[1]),0)+1
             if len(cuenta)<2:
                 self._toast(T("warn_tit"),V("Los canales salen de una sola pista: no hay tono que igualar.","All channels come from a single track: there is no tone to match."),tipo="warning",seg=5);return
-            ref=max(cuenta,key=lambda k:cuenta[k])
+            ref=ref_orden(cuenta)[0]   # (JMG, 5-12) la elegida en «Referencia:»
             de_ref={s[3]:s for e,s in fuentes if (s[0],s[1])==ref}
             alt={"BL":"SL","BR":"SR","SL":"BL","SR":"BR"}
             trabajos=[]
@@ -14048,11 +14968,14 @@ class AudioProcessorGUI:
                     botones(True)
                     if inf==["cancel"]:var_est.set(V("Cancelado.","Cancelled."));pb.configure(value=0);return
                     pb.configure(value=100 if res else 0)
-                    for n,g in (res or {}).items():
-                        curvas[n]=g;vtonos[n].set(self._tono_resumen(g))
-                    if res:var_tono.set(True)
                     var_est.set("\n".join(([V("Tono medido respecto a ","Tone measured against ")+f"{os.path.basename(ref[0])} #{ref[1]}"+
-                                            V(". Se aplicará al combinar (casilla «Aplicar la igualación de tono»).",". It will be applied when combining («Apply the tone matching» box).")] if res else [])+list(inf)))
+                                            V(". Pulsa «✔ Aplicar» en su ventana para usarlo al combinar.",". Press «✔ Apply» in its window to use it when combining.")] if res else [])+list(inf)))
+                    if res:   # (JMG, 5-12) se ve lo medido y se aplica solo con «✔ Aplicar»
+                        def _ap_t(res=dict(res)):
+                            for n,g in res.items():curvas[n]=g;vtonos[n].set(self._tono_resumen(g))
+                            var_tono.set(False);var_tono.set(True)
+                            var_est.set(V("✔ EQ igualada: se usará al combinar.","✔ EQ matched: it will be used when combining."))
+                        self._tono_ventana(top,[(rows[n][0],g) for n,g in sorted(res.items())],f"{os.path.basename(ref[0])} #{ref[1]}",_ap_t)
                 except Exception:pass
             self._combinando=True;self._cancelar.clear();self._bp_poner(True)
             botones(False)
@@ -14066,7 +14989,7 @@ class AudioProcessorGUI:
             k_fc=next(((src_de[vs.get()][0],src_de[vs.get()][1]) for c,vs,vd in rows if c=="FC" and vs.get() in src_de),None)
             trabajos=[]
             for c,vs,vd in rows:
-                g=0 if c in ("FL","FR") else (1 if c in ("BL","BR","SL","SR") else None)
+                g=0 if c in ("FL","FR") else (1 if c in ("BL","BR") else (2 if c in ("SL","SR") else None))   # (JMG, 3-12) los laterales, aparte
                 s_=src_de.get(vs.get())
                 if g is None or not s_ or (s_[0],s_[1])==k_fc or not isinstance(s_[2],int):continue
                 fc_=next((s for e,s in fuentes if (s[0],s[1])==(s_[0],s_[1]) and s[3]=="FC"),None)
@@ -14084,15 +15007,65 @@ class AudioProcessorGUI:
                     botones(True)
                     if inf==["cancel"]:var_est.set(V("Cancelado.","Cancelled."));pb.configure(value=0);return
                     pb.configure(value=100 if res else 0)
+                    if res and not silv:res={k_:(max(1,int(round(v_*0.5))) if v_>0 else 0) for k_,v_ in res.items()}   # (JMG, 4-12) se iba a 6 y con 3 basta
                     if res and 0 in res:(var_silv_n if silv else var_gd_f).set(res[0])
                     if res and 1 in res:(var_silv_t if silv else var_gd_t).set(res[1])
-                    var_est.set("\n".join(([(V("Silencio ajustado: ","Silence set: ") if silv else V("Gama ajustada: ","Range set: "))+" · ".join((T("gd_front") if g==0 else T("gd_tras"))+f" {v}" for g,v in sorted(res.items()))+
+                    if res and 2 in res:(var_silv_l if silv else var_gd_l).set(res[2])   # (JMG, 3-12) los laterales
+                    var_est.set("\n".join(([(V("Silencio ajustado: ","Silence set: ") if silv else V("Gama ajustada: ","Range set: "))+" · ".join((T("gd_front") if g==0 else (V("Traseros","Surround") if g==1 else V("Laterales","Side")))+f" {v}" for g,v in sorted(res.items()))+
                                             V(". Puedes corregirla con los deslizadores.",". You can correct it with the sliders.")] if res else [])+list(inf)))
                 except Exception:pass
             self._combinando=True;self._cancelar.clear();self._bp_poner(True)
             botones(False)
             pb.configure(value=0);var_est.set(V("Midiendo el eco...","Measuring the echo..."))
             threading.Thread(target=self._comb_gama_auto,args=(trabajos,acabado,self._silv_para if silv else None),daemon=True).start()
+        def auto_voz(g):
+            """(JMG, 6-12) «🎛 Auto» de «Voces»: mide con RNNoise los canales de ese grupo y propone el valor del deslizador"""
+            if self.procesando or getattr(self,"_combinando",False):
+                self._toast(T("warn_tit"),V("Espera a que termine el proceso en marcha.","Wait until the running process finishes."),tipo="warning",seg=4);return
+            if not os.path.isfile(RNN_VOZ):return
+            k_fc=next(((src_de[vs.get()][0],src_de[vs.get()][1]) for c,vs,vd in rows if c=="FC" and vs.get() in src_de),None)
+            chs=[(c,src_de[vs.get()]) for c,vs,vd in rows if self._VOZ_GR.get(c)==g and vs.get() in src_de]
+            nom={"F":V("Frontales","Front"),"C":V("Central","Center"),"T":V("Traseros","Surround"),"L":V("Laterales","Side")}[g]
+            if vz_auto.get(g) and int(round(self._raw(var_vz[g])))==vz_auto[g]:   # (Julián, 6-12) en verde: otra vez = quitar (a 0)
+                vz_auto.pop(g,None);var_vz[g].set(0);pb.configure(value=0)
+                var_est.set(nom+": "+V("«Auto» quitado: a 0.","«Auto» removed: back to 0."));return
+            if not chs:
+                self._toast(T("warn_tit"),nom+": "+V("ningún canal tiene origen.","no channel has a source."),tipo="warning",seg=4);return
+            def acabado(res,inf):
+                self._combinando=False
+                try:
+                    botones(True)
+                    if inf==["cancel"]:var_est.set(V("Cancelado.","Cancelled."));pb.configure(value=0);return
+                    pb.configure(value=100 if res is not None else 0)
+                    if res is not None:
+                        var_vz[g].set(int(res))
+                        if int(res):vz_auto[g]=int(res)
+                        else:vz_auto.pop(g,None)
+                    var_est.set(nom+": "+((V("propuesto ","proposed ")+("%+d"%int(res) if res else "0")+". "+V("Puedes corregirlo con el deslizador.","You can correct it with the slider.")) if res is not None else "")+
+                                ("\n"+"\n".join(inf) if inf else ""))
+                except Exception:pass
+            def hilo():
+                try:
+                    props=[];inf=[]
+                    for j,(c,s) in enumerate(chs):
+                        otra=g!="C" and isinstance(s[2],int) and (s[0],s[1])!=k_fc
+                        dob=g=="F" and isinstance(s[2],int) and (s[0],s[1])==k_fc   # (Julián, 6-12) delanteros de verdad del doblaje: realzar su voz
+                        if g!="C" and not otra and not dob:
+                            props.append(0);inf.append(f"{c}: "+V("viene del doblaje, nada que quitar","comes from the dub, nothing to remove"));continue
+                        r_=self._voz_medir(s,prog=lambda x,j=j:self._ui(lambda v=100.0*(j+x)/len(chs):pb.configure(value=v)))
+                        if r_ is None:
+                            if self._cancelar.is_set():return self._ui(acabado,None,["cancel"])
+                            inf.append(f"{c}: "+V("no se ha podido medir","could not be measured"));continue
+                        vz,rs=r_;p_=self._voz_propuesta(g,vz,rs,otra,dob);props.append(p_)
+                        inf.append(f"{c}: "+V("voz ","voice ")+f"{vz:.1f} dBFS · "+V("resto ","rest ")+f"{rs:.1f} dBFS → {p_:+d}")
+                        self._ls("[VOCES] "+inf[-1])
+                    self._ui(acabado,self._voz_junta(props) if props else None,inf)
+                except Exception as e:
+                    self._ls(f"[VOCES] [ERR] {e}")
+                    self._ui(acabado,None,[V("No se ha podido medir, mira Edit/Log.","Could not measure, see Edit/Log.")])
+            self._combinando=True;self._cancelar.clear();self._bp_poner(True)
+            botones(False);pb.configure(value=0);var_est.set(V("Midiendo las voces: ","Measuring the voices: ")+nom+"...")
+            threading.Thread(target=hilo,daemon=True).start()
         rec_vivo=[rec_de]   # combinada cuyos ajustes guardados se borran al resetear
         def resetear():
             """deja la ventana como nueva y borra los datos guardados de esa combinada"""
@@ -14104,41 +15077,78 @@ class AudioProcessorGUI:
                 self._comb_rec_borrar(rec_vivo[0]);rec_vivo[0]=None
             var_lay.set(_por_n.get(nm,"5.1"));var_fmt.set("FLAC");var_br.set("")
             construir()
-            tramos.clear();var_tram.set(False);ck_tram.configure(text=txt_tram);var_tono.set(False)
-            var_gd_f.set(0);var_gd_t.set(0);var_solovoz.set(False);var_silv_n.set(0);var_silv_t.set(0);var_add.set(True)
+            tramos.clear();var_tram.set(False);ck_tram.configure(text=txt_tram);var_tono.set(False)   # (JMG, 5-12) sin aplicar
+            var_gd_f.set(0);var_gd_t.set(0);var_gd_l.set(0);var_solovoz.set(False);var_silv_n.set(0);var_silv_t.set(0);var_silv_l.set(0);var_add.set(True)
+            for v_ in var_vz.values():v_.set(0)
+            vz_auto.clear()
             pb.configure(value=0);var_est.set(V("Todo reseteado.","Everything reset."))
         def cerrar():
             if getattr(self,"_combinando",False):
                 self._cancelar.set();var_est.set(V("Cancelando...","Cancelling..."));return
-            self._comb_top=None
+            try:self._comb_borrador=(clave_f(),receta(),ref_usr[0])   # (Julián, 6-12) al cerrar (sin combinar o no): sus ajustes, hasta cerrar el programa
+            except Exception:pass
+            self._comb_top=None;self._fin_bloq(False)
             try:top.destroy()
             except Exception:pass
-            self._comb_a_vis(rec_vivo[0])
+            try:self._upmix()   # (JMG, 6-12) el Upmix vuelve a poder usarse
+            except Exception:pass
+        def editar():
+            """(JMG, 4-12) «✏ Editar»: cierra y lleva la combinada a Visualización para editarla (antes lo hacía «Cerrar»)"""
+            if getattr(self,"_combinando",False) or ocupado[0]:return
+            r_=rec_vivo[0];cerrar()
+            if r_:self._comb_a_vis(r_)
+        hecho=[None]
+        def ok_estado():
+            """(JMG, 4-12) «Combinar» apagado si ya está combinado tal cual; «Editar», si hay una combinada en la lista"""
+            try:
+                if getattr(self,"_combinando",False) or ocupado[0]:return
+                ig=hecho[0] is not None and json.dumps(receta(),sort_keys=True,default=str)==hecho[0]
+                b_ok.configure(state="disabled" if ig else "normal")
+                b_ed.configure(state="normal" if (rec_vivo[0] and os.path.normpath(rec_vivo[0]) in self.files) else "disabled")
+            except Exception:pass
+        def vigila():
+            try:
+                if not top.winfo_exists():return
+                ok_estado();top.after(400,vigila)
+            except Exception:pass
         b_rst=ttk.Button(bf,text=V("Resetear","Reset"),command=resetear);b_rst.pack(side="left",padx=4)
         b_ok=ttk.Button(bf,text="🔀 "+V("Combinar","Combine"),command=empezar);b_ok.pack(side="left",padx=4)
+        self._ayuda_flotante(b_ok,V("Crea la pista combinada. Se guarda en la carpeta de destino de la pestaña Salida, como «nombre_combinada_5.1». Ya combinada, se apaga hasta que cambies algo.",
+                                    "Creates the combined track. Saved in the destination folder (Output tab) as «name_combinada_5.1». Once combined, it is off until you change something."))
+        b_ed=ttk.Button(bf,text="✏ "+V("Editar","Edit"),command=editar,state="disabled");b_ed.pack(side="left",padx=4)
+        self._ayuda_flotante(b_ed,V("Cierra la ventana y lleva la pista combinada a Visualización, para editarla y escuchar cómo ha quedado.",
+                                    "Closes the window and takes the combined track to Visualization, to edit it and hear how it came out."))
         b_x=ttk.Button(bf,text=V("Cerrar","Close"),command=cerrar);b_x.pack(side="left",padx=4)
-        top.protocol("WM_DELETE_WINDOW",cerrar)
+        self._ayuda_flotante(b_x,V("Cierra la ventana. Mientras combina, la detiene.","Closes the window; if there is a combined track, the Visualization shows it whole. While combining, it stops it."))
+        top.protocol("WM_DELETE_WINDOW",cerrar);top.after(500,vigila)
         cmb_lay.bind("<<ComboboxSelected>>",construir)
         def ajustar():
             """ancho y alto justos para lo que haya dentro (tambien cuando aparece el tono o un texto largo), sin salirse de la pantalla"""
             try:
                 top.update_idletasks()
                 ax,ay,aw,ah=_area_trabajo(self.root)
-                w=min(f.winfo_reqwidth()+52,aw-20);h=min(f.winfo_reqheight()+22,ah-_MARCO)
+                w=min(f.winfo_reqwidth()+52,aw-20);h=min(max(f.winfo_reqheight()+22,f.master.winfo_reqheight()+2),ah-_MARCO)
                 x=max(ax,min(top.winfo_x(),ax+aw-w-10));y=max(ay,min(top.winfo_y(),ay+ah-_MARCO-h))
-                top.geometry("%dx%d+%d+%d"%(w,h,x,y))
+                _geo_suave(top,w,h,x,y)   # (JMG, 3-12) poco a poco, no de golpe
             except Exception:pass
         def ajustar_luego():
             try:top.after_idle(ajustar)
             except Exception:pass
         construir()
-        if rec:
+        bor_=getattr(self,"_comb_borrador",None)
+        bor_ok=bool(bor_) and set(map(tuple,bor_[0]))<=set(clave_f())   # (Julián, 6-12) sus pistas siguen en la lista (puede haber más: la combinada)
+        if rec and (volver or not bor_ok):
             try:restaurar(rec)
+            except Exception as e:self._ls(f"[COMBINAR] [ERR] {e}")
+        elif bor_ok:   # (Julián, 6-12) abriendo sin más: lo último que dejaste en esta ventana, hasta cerrar el programa
+            try:
+                ref_usr[0]=self._comb_borrador[2]
+                restaurar(self._comb_borrador[1],msg=V("Ajustes recuperados: los de la última vez que cerraste esta ventana.","Settings restored: the ones from the last time you closed this window."))
             except Exception as e:self._ls(f"[COMBINAR] [ERR] {e}")
         ajustar()
         try:
             top.update_idletasks()
-            ax,ay,aw,ah=_area_trabajo(self.root);w=top.winfo_width() if top.winfo_width()>1 else f.winfo_reqwidth()+52;h=min(f.winfo_reqheight()+22,ah-_MARCO)
+            ax,ay,aw,ah=_area_trabajo(self.root);w=top.winfo_width() if top.winfo_width()>1 else f.winfo_reqwidth()+52;h=min(max(f.winfo_reqheight()+22,f.master.winfo_reqheight()+2),ah-_MARCO)
             x=self.root.winfo_rootx()+max(0,(self.root.winfo_width()-w)//2)
             top.geometry("+%d+%d"%(max(ax,min(x,ax+aw-w)),ay+max(0,(ah-_MARCO-h)//2)))   # centrada en el alto de la pantalla
         except Exception:pass
@@ -14146,7 +15156,7 @@ class AudioProcessorGUI:
     def _comb_gama(gama,c):
         """nivel de gama dinamica (0-10) del canal c: delanteros FL/FR o traseros; el central y el LFE no se tocan"""
         if not gama:return 0
-        return gama[0] if c in ("FL","FR") else (gama[1] if c in ("BL","BR","SL","SR") else 0)
+        return gama[0] if c in ("FL","FR") else (gama[1] if c in ("BL","BR") else ((gama[2] if len(gama)>2 else gama[1]) if c in ("SL","SR") else 0))   # (JMG, 3-12) laterales
     _VZ_SR=4000;_VZ_B=200   # el escaner trabaja a 4 kHz, con bloques de 50 ms
     def _vz_niveles(self,cmd,K,dur,prog=None):
         """hilo: lee K canales s16 de FFmpeg y devuelve el nivel (dB) de cada uno cada 50 ms, sin cargar la pelicula en memoria. None si se cancela o falla"""
@@ -14275,7 +15285,7 @@ class AudioProcessorGUI:
         du=q[0];hecho[0]=1
         for (ruta,orden),cf in silv.items():
             filas=[(n,c,s[2]) for n,(c,s,d) in enumerate(sel) if s and (s[0],s[1])==(ruta,orden) and c not in ("FC","LFE") and isinstance(s[2],int)
-                   and (db[0] if c in ("FL","FR") else db[1])>0]   # en 0, ese grupo no se toca
+                   and (db[0] if c in ("FL","FR") else (db[2] if (c in ("SL","SR") and len(db)>2) else db[1]))>0]   # en 0, ese grupo no se toca
             if not filas:
                 hecho[0]+=1;continue
             cs=[s for n,c,s in filas]
@@ -14296,7 +15306,7 @@ class AudioProcessorGUI:
                 inf.append(f"{c}: "+V("voces en ","voices in ")+self._hms(t))
                 if t>0:
                     h_,p_=tempfile.mkstemp(prefix="jmg_voz_",suffix=".f32")
-                    with os.fdopen(h_,"wb") as fh:self._vz_env(m,d0+30.0,q[j],db[0] if c in ("FL","FR") else db[1],(getattr(self,"_adv_comb",{}) or {}).get("silv")).tofile(fh)
+                    with os.fdopen(h_,"wb") as fh:self._vz_env(m,d0+30.0,q[j],db[0] if c in ("FL","FR") else (db[2] if (c in ("SL","SR") and len(db)>2) else db[1]),(getattr(self,"_adv_comb",{}) or {}).get("silv")).tofile(fh)
                     env[n]=p_
             hecho[0]+=1
         return env,inf
@@ -14332,6 +15342,49 @@ class AudioProcessorGUI:
                 if not ult:q+=f",afade=t=out:st={N/48000.0-0.003:.6f}:d=0.003"
             P.append(q+f"[u{n}_{i}]")
         return P,"".join(f"[u{n}_{i}]" for i in range(len(tl)))+f"concat=n={len(tl)}:v=0:a=1"
+    def _vis_bloq_tick(self):
+        """(JMG, 4-12) en Visualización, «Procesar» y «Resetear» inactivos; al salir, como les toque"""
+        try:
+            en=str(self.nb.select())==str(getattr(self,"_vis_outer",""))
+            ws=[w for w in (getattr(self,"btn_p",None),getattr(self,"_btn_rst_",None)) if w is not None]
+            if en:
+                for w in ws:
+                    if not w.instate(["disabled"]):w.state(["disabled"])
+                self._vis_bl=True
+            elif getattr(self,"_vis_bl",False):
+                self._vis_bl=False
+                if not self.procesando:
+                    self.btn_p.state(["!disabled"] if self.files else ["disabled"]);self._btn_rst_.state(["!disabled"] if self.files else ["disabled"])
+        except Exception:pass
+        try:self.root.after(300,self._vis_bloq_tick)
+        except Exception:pass
+    def _ventana_bloq(self,raiz,bloq,keep=()):
+        """(JMG, 4-12) mientras combina: toda la ventana quieta (no se puede tocar nada) menos lo de keep; al terminar, como estaba"""
+        keep={str(k) for k in keep}
+        if bloq:
+            if getattr(raiz,"_bloq_l",None):return
+            l=[]
+            def rec(w):
+                for c in w.winfo_children():
+                    if str(c) in keep:continue
+                    try:
+                        k_=c.winfo_class()
+                        if k_=="Treeview":l.append((c,str(c.cget("selectmode"))));c.configure(selectmode="none")   # (JMG, 4-12) la lista, quieta
+                        if isinstance(c,ttk.Widget) and k_ not in ("TFrame","TLabelframe","TLabel","TSeparator","TProgressbar","TScrollbar","TPanedwindow","TNotebook"):
+                            if not c.instate(["disabled"]):c.state(["disabled"]);l.append(c)
+                        elif k_ in ("Scale","Entry","Spinbox","Button","Checkbutton","Radiobutton","Listbox","Text"):
+                            if str(c.cget("state"))!="disabled":c.configure(state="disabled");l.append(c)
+                    except Exception:pass
+                    rec(c)
+            rec(raiz);raiz._bloq_l=l
+        else:
+            for c in getattr(raiz,"_bloq_l",None) or []:
+                try:
+                    if isinstance(c,tuple):c[0].configure(selectmode=c[1]);continue
+                    if isinstance(c,ttk.Widget):c.state(["!disabled"])
+                    else:c.configure(state="normal")
+                except Exception:pass
+            raiz._bloq_l=None
     def _comb_a_vis(self,ruta):
         """al salir de Combinar: la combinada en Visualizacion, para retocarla y escuchar como ha quedado"""
         r=os.path.normpath(ruta) if ruta else None
@@ -14341,10 +15394,12 @@ class AudioProcessorGUI:
             self.la.selection_clear(0,"end");self.la.selection_set(i);self.la.see(i);self._multi_cp()
             if self._multi_tracks:
                 self.lp.selection_clear(0,"end");self.lp.selection_set(0);self.lp.activate(0);self._sp_real()
+            try:self.var_vis_tramo_i.set(0);self.cmb_vis_tramo.current(0)   # (JMG, 3-12) la combinada, entera (no los primeros 5 min)
+            except Exception:pass
             self.nb.select(self._vis_outer)
             self.root.after(300,lambda:self._vis_est(self._vt("Pulsa «Generar visualización» para ver la combinada.","Press «Generate visualization» to see the combined track.")))   # (JMG, 25-11) ya no se genera sola
         except Exception as e:self._ls(f"[COMBINAR] [ERR] {e}")
-    def _comb_trabajo(self,sel,lay,fmt,br,add,var_est,pb,fin,dest=None,dup="rename",gama=None,tono=None,tramos=None,solovoz=False,silv=None,silv_db=(60.0,60.0)):
+    def _comb_trabajo(self,sel,lay,fmt,br,add,var_est,pb,fin,dest=None,dup="rename",gama=None,tono=None,tramos=None,solovoz=False,silv=None,silv_db=(60.0,60.0),voces=None):
         """hilo: arma el filtro (un canal mono por fila, con su inicio + delay, todos igual de largos) y codifica"""
         V=self._vt;canales,cl=self._COMB_LAY[lay];s_=None;env={}
         try:
@@ -14388,6 +15443,9 @@ class AudioProcessorGUI:
                         # el segundo de silencio detras evita las muestras NaN de su ultimo bloque incompleto (quedan fuera del total)
                         # y los bloques justos de 480 evitan que FFmpeg se cuelgue al terminar (pasaba en 1 de cada 6 pasadas)
                         cad+=f",apad=pad_dur=1,asetnsamples=n=480:p=1,arnndn=m={_ff_ruta(RNN_VOZ)}:mix=1,atrim=start_sample=480,asetpts=PTS-STARTPTS"
+                    a_=self._voz_a((voces or {}).get(self._VOZ_GR.get(c,""),0),c=="FC")   # (JMG, 6-12) «Voces», con RNNoise
+                    if a_:
+                        q_,cad=self._voz_cad(cad,n,a_);P.extend(q_)
                     gv=self._comb_gama(gama,c)
                     if gv>0:cad+=","+self._gd_cmp(gv,(getattr(self,"_adv_comb",{}) or {}).get("gama"))   # (JMG, 22-11) con su «⚙»
                     tl=(tramos or {}).get((s[0],s[1]))
@@ -14410,7 +15468,7 @@ class AudioProcessorGUI:
                 P.append(cad+f",apad[c{n}]")
             mp="|".join(f"{n}.0-{c}" for n,c in enumerate(canales))
             P.append("".join(f"[c{n}]" for n in range(len(sel)))+f"join=inputs={len(sel)}:channel_layout={cl}:map={mp},atrim=end={tot:.6f}[out]")
-            args,ext=self._comb_codec(fmt,br)
+            args,ext=self._comb_codec(fmt,br);args=args+self._comb_opc_args(fmt)   # (JMG, 4-12) con sus opciones avanzadas
             d0=dest or os.path.dirname(prim[0])
             base=self._clean_base(prim[0])
             s_=os.path.join(d0,f"{base}_combinada_{lay}.{ext}")
@@ -14437,7 +15495,7 @@ class AudioProcessorGUI:
                                         {"C":V("C (voz extraída)","C (extracted voice)"),"L":V("L sin voz","L without voice"),"R":V("R sin voz","R without voice")}.get(s[2],str(s[2]))+
                                         " (upmix %d/%g)"%self._comb_up_params(s[0],s[1]))+(f" · delay {d:+g} ms" if d else "")+
                                         (V(" · gama dinámica "," · dynamic range ")+str(self._comb_gama(gama,c)) if self._comb_gama(gama,c)>0 else "")+
-                                        (V(" · solo voz"," · voice only") if (solovoz and c=="FC") else "")+
+                                        (V(" · voz "," · voice ")+"%+d"%int((voces or {}).get(self._VOZ_GR.get(c,""),0)) if int((voces or {}).get(self._VOZ_GR.get(c,""),0)) else "")+(V(" · solo voz"," · voice only") if (solovoz and c=="FC") else "")+
                                         (V(" · voces silenciadas"," · voices silenced") if n in env else "")+
                                         (V(" · tono: "," · tone: ")+self._tono_resumen(tono[n]) if (tono and tono.get(n)) else "")+
                                         (f" · {len(tramos[(s[0],s[1])])} "+V("tramos","parts") if (tramos and tramos.get((s[0],s[1]))) else "")) if s else V("silencio","silence")))
@@ -14463,7 +15521,7 @@ class AudioProcessorGUI:
                         m_=re.search(r"_(spa|eng|cat|fre|fra|ger|deu|ita|por)[_.]",os.path.basename(fc_[0]))
                         if m_:lg=m_.group(1)
                     self._comb_lang[s_]=lg
-            if ok and add:self._ui(self._addl,[s_])
+            if ok and add:self._ui(self._addl,[s_],True)   # (JMG, 3-12) agregada: se puede tocar y visualizar
             self._ui(fin,ok,s_)
         except Exception as e:
             self._ls(f"[COMBINAR] [ERR] {e}")
@@ -14486,6 +15544,7 @@ class AudioProcessorGUI:
     def _clean_base(self, a):
         b = os.path.splitext(os.path.basename(a))[0]
         b = re.sub(r'\s*\((audio procesado|Jmg AudioProcesador|upmix)\)(_\d+)?$', '', b)
+        b = re.sub(r'_jmg(_\d+)?$', '', b)   # (JMG, 3-12) el de VE y AP cuando el nombre era el del original
         return b
     def _uno(self,a,p,cb=None,cfg=None,suffix="",remux=None):
         d=self._cs(a);b=self._base_sal(a) or self._clean_base(a)   # (JMG, 25-11) o el nombre escrito a mano
@@ -14568,7 +15627,7 @@ class AudioProcessorGUI:
             self._ls("    [EDIT] "+(self._vt("con los filtros de FFmpeg puestos a mano (Edit/Log)","with the FFmpeg filters set by hand (Edit/Log)") if fc==_ce["fc_mano"][1] else
                      self._vt("los filtros puestos a mano no se usan: han cambiado los ajustes o la medida","the hand-set filters are not used: the settings or the measurement changed")))
         _pi=next((x for x in (self.pc.get(a) or []) if x.get("orden")==p),{})
-        _nuc="DTS-HD" in str(_pi.get("perfil","")) and fmt_actual in (AF_FMT,"AC3","EAC3","DTS","AAC","MP3","OPUS","Opus")   # (JMG, 16-11) a un formato con pérdida
+        _nuc="DTS-HD" in str(_pi.get("perfil","")) and fmt_actual in (AF_FMT,"AC3","EAC3","DTS","AAC","MP3","OPUS","Opus") and self._LAY_N.get(str((cfg or {}).get("layout") or "5.1"),6)<=6   # (JMG, 1-12) un 7.1 entero   # (JMG, 16-11) a un formato con pérdida
         cmd=[FFMPEG,"-hide_banner","-y"]+(["-core_only","1"] if _nuc else [])+["-i",a]+self._fc_arg(fc)+["-map","[outfinal]"]
         if _nuc:self._ls("    [DTS] "+self._vt("Del DTS-HD se decodifica solo su núcleo DTS: más rápido (el resultado tiene pérdida igualmente).","Only the DTS core of the DTS-HD is decoded: faster (the result is lossy anyway)."))
         af=self._aften_args(cs,(cfg or {}).get("aften")) if fmt_actual==AF_FMT else None   # (JMG, 9-11) «Aften Dolby Digital»
@@ -14708,37 +15767,37 @@ class AudioProcessorGUI:
             cb=ttk.Combobox(f,values=[V(x,y) for _,x,y in ops],width=w,state="readonly");cb.grid(row=r,column=c+1,sticky="w",padx=6,pady=(3,0))
             cbs[clave]=(cb,ops)
         sec(1,V("Codificación","Encoding"))
-        ttk.Label(f,text=V("Modo:","Mode:")).grid(row=2,column=0,sticky="w")
+        ttk.Label(f,text=V("Modo","Mode")).grid(row=2,column=0,sticky="w")
         fm=ttk.Frame(f);fm.grid(row=2,column=1,columnspan=3,sticky="w",padx=6)
         ttk.Radiobutton(fm,text=V("CBR (el bitrate elegido)","CBR (the chosen bitrate)"),variable=vm,value="cbr",style="G.TRadiobutton").pack(side="left",padx=(0,8))
-        ttk.Radiobutton(fm,text=V("VBR, calidad:","VBR, quality:"),variable=vm,value="vbr",style="G.TRadiobutton").pack(side="left",padx=(0,4))
+        ttk.Radiobutton(fm,text=V("VBR, calidad","VBR, quality"),variable=vm,value="vbr",style="G.TRadiobutton").pack(side="left",padx=(0,4))
         cq=ttk.Combobox(fm,textvariable=vq,values=[str(x) for x in (100,160,240,320,400,512,640,768,896,1023)],width=6);cq.pack(side="left")
-        lfq=ttk.Label(fm,text=V("Frecuencia:","Sample rate:"));lfq.pack(side="left",padx=(18,4))   # (JMG, 15-11) solo en Jmg AudioProcesador
+        lfq=ttk.Label(fm,text=V("Frecuencia","Sample rate"));lfq.pack(side="left",padx=(18,4))   # (JMG, 15-11) solo en Jmg AudioProcesador
         _fq=[(0,"La del original","The original's"),(32000,"32 kHz","32 kHz"),(44100,"44,1 kHz","44.1 kHz"),(48000,"48 kHz","48 kHz")]
         cfq=ttk.Combobox(fm,values=[V(x,y) for _,x,y in _fq],width=15,state="readonly");cfq.pack(side="left");cbs["frec"]=(cfq,_fq)
         for w_ in (lfq,cfq):self._ayuda_flotante(w_,V("La frecuencia de muestreo del AC3: normalmente, la del original. Más baja ocupa menos, pero el sonido solo llega hasta la mitad (a 32 kHz, hasta 16 kHz).",
                                                       "The AC3 sample rate: normally, the original's. Lower takes less space, but the sound only reaches half of it (at 32 kHz, up to 16 kHz)."))
         lv=ttk.Label(f,text="",foreground=CA,font=("",8,"italic"));lv.grid(row=3,column=1,columnspan=3,sticky="w",padx=6)
-        combo(4,0,V("Ancho de banda:","Bandwidth:"),self._AF_W,"w")
-        combo(4,2,V("Precisión (exps):","Accuracy (exps):"),[(n,f"{n}"+(" (la máxima)" if n==32 else " (la de Aften)" if n==8 else ""),f"{n}"+(" (maximum)" if n==32 else " (Aften's)" if n==8 else "")) for n in range(32,0,-1)],"exps",16)
+        combo(4,0,V("Ancho de banda","Bandwidth"),self._AF_W,"w")
+        combo(4,2,V("Precisión (exps)","Accuracy (exps)"),[(n,f"{n}"+(" (la máxima)" if n==32 else " (la de Aften)" if n==8 else ""),f"{n}"+(" (maximum)" if n==32 else " (Aften's)" if n==8 else "")) for n in range(32,0,-1)],"exps",16)
         fk=ttk.Frame(f);fk.grid(row=5,column=0,columnspan=4,sticky="w",pady=(6,0))
         for k,t1,t2 in (("bs","Conmutación de bloques (golpes más nítidos)","Block switching (sharper hits)"),("bwf","Filtro del ancho de banda","Bandwidth low-pass filter"),
                         ("dcf","Filtro de continua (DC)","DC high-pass filter"),("lfef","Filtro del subwoofer (120 Hz)","LFE low-pass filter (120 Hz)")):
             ttk.Checkbutton(fk,text=V(t1,t2),variable=chk[k],style="G.TCheckbutton").pack(side="left",padx=(0,12))
         sec(6,V("Gama dinámica","Dynamic range"))
-        combo(7,0,V("Compresión (DRC):","Compression (DRC):"),self._AF_DRC,"drc")
-        combo(7,2,V("Nivel de diálogo:","Dialogue level:"),[(n,f"-{n} dB"+(" (sin bajar nada)" if n==31 else ""),f"-{n} dB"+(" (no lowering)" if n==31 else "")) for n in range(31,0,-1)],"dnorm",18)
+        combo(7,0,V("Compresión (DRC)","Compression (DRC)"),self._AF_DRC,"drc")
+        combo(7,2,V("Nivel de diálogo","Dialogue level"),[(n,f"-{n} dB"+(" (sin bajar nada)" if n==31 else ""),f"-{n} dB"+(" (no lowering)" if n==31 else "")) for n in range(31,0,-1)],"dnorm",18)
         sec(8,V("Información del flujo (para el amplificador)","Bitstream information (for the amplifier)"))
         combo(9,0,"Dolby Surround EX:",self._AF_IND,"dsurex",14)
-        combo(9,2,V("Dolby Headphone (auriculares):","Dolby Headphone:"),self._AF_IND,"dhead",14)
-        combo(10,0,V("Dolby Surround (estéreo):","Dolby Surround (stereo):"),self._AF_IND,"dsur",14)
-        combo(10,2,V("Conversor A/D:","A/D converter:"),[(0,"Estándar","Standard"),(1,"HDCD","HDCD")],"adconv",14)
-        combo(11,0,V("Central en el downmix:","Center in the downmix:"),[(0,"-3,0 dB","-3.0 dB"),(1,"-4,5 dB","-4.5 dB"),(2,"-6,0 dB","-6.0 dB")],"cmix",14)
-        combo(11,2,V("Surround en el downmix:","Surround in the downmix:"),[(0,"-3 dB","-3 dB"),(1,"-6 dB","-6 dB"),(2,V("fuera","off"),"off")],"smix",14)
-        combo(12,0,V("Downmix preferido:","Preferred downmix:"),[(0,"No indicado","Not indicated"),(1,"Lt/Rt (Pro Logic)","Lt/Rt (Pro Logic)"),(2,"Lo/Ro (estéreo)","Lo/Ro (stereo)")],"dmix",14)
+        combo(9,2,V("Dolby Headphone (auriculares)","Dolby Headphone"),self._AF_IND,"dhead",14)
+        combo(10,0,V("Dolby Surround (estéreo)","Dolby Surround (stereo)"),self._AF_IND,"dsur",14)
+        combo(10,2,V("Conversor A/D","A/D converter"),[(0,"Estándar","Standard"),(1,"HDCD","HDCD")],"adconv",14)
+        combo(11,0,V("Central en el downmix","Center in the downmix"),[(0,"-3,0 dB","-3.0 dB"),(1,"-4,5 dB","-4.5 dB"),(2,"-6,0 dB","-6.0 dB")],"cmix",14)
+        combo(11,2,V("Surround en el downmix","Surround in the downmix"),[(0,"-3 dB","-3 dB"),(1,"-6 dB","-6 dB"),(2,V("fuera","off"),"off")],"smix",14)
+        combo(12,0,V("Downmix preferido","Preferred downmix"),[(0,"No indicado","Not indicated"),(1,"Lt/Rt (Pro Logic)","Lt/Rt (Pro Logic)"),(2,"Lo/Ro (estéreo)","Lo/Ro (stereo)")],"dmix",14)
         combo(13,0,"Lt/Rt: "+V("central","center"),self._AF_NIV,"ltrtc",14);combo(13,2,"Lt/Rt: surround",self._AF_NIV,"ltrts",14)
         combo(14,0,"Lo/Ro: "+V("central","center"),self._AF_NIV,"loroc",14);combo(14,2,"Lo/Ro: surround",self._AF_NIV,"loros",14)
-        ttk.Label(f,text=V("Argumentos propios:","Own arguments:")).grid(row=15,column=0,sticky="w",pady=(10,0))
+        ttk.Label(f,text=V("Argumentos propios","Own arguments")).grid(row=15,column=0,sticky="w",pady=(10,0))
         tk.Entry(f,textvariable=vex,width=58,bg=CDN,fg=CT,insertbackground=CT,relief="flat",highlightthickness=1,highlightbackground=CSB,highlightcolor=CID).grid(row=15,column=1,columnspan=3,sticky="w",padx=6,pady=(10,0),ipady=2)
         def ver(*_):
             cq.state(["!disabled"] if vm.get()=="vbr" else ["disabled"])
@@ -14920,13 +15979,14 @@ class AudioProcessorGUI:
         ext_cover = L.get("ext_cover",self.ext_cover).get(a)
 
         # Streams del original: portada (attached_pic) y adjuntos (fuentes de subtitulos...)
-        portada_tmp=None;n_adj=0;vinfo={}
+        portada_tmp=None;n_adj=0;vinfo={};img_adj=set()
         try:
             rp=rh([FFPROBE,"-v","error","-show_entries",
-                   "stream=index,codec_type,codec_name:stream_disposition=attached_pic,default",
+                   "stream=index,codec_type,codec_name:stream_disposition=attached_pic,default:stream_tags=filename,mimetype",
                    "-of","json",a],timeout=15)
             vinfo=_json.loads(rp.stdout or "{}")
             n_adj=sum(1 for s_ in vinfo.get("streams",[]) if s_.get("codec_type")=="attachment")
+            img_adj={s_.get("index") for s_ in vinfo.get("streams",[]) if s_.get("codec_type")=="attachment" and str((s_.get("tags") or {}).get("mimetype","")).lower().startswith("image/")}   # (Julián, 7-12) las portadas que ya lleva
         except Exception as e:
             self._ls(f"    [MUX] ffprobe: {e}")
         if not ext_cover:
@@ -14945,7 +16005,7 @@ class AudioProcessorGUI:
             except Exception as e:
                 self._ls(f"    [MUX] Error portada: {e}")
 
-        if not ext_cover and not portada_tmp:   # (JMG, 16-11) sin portada: la que haya junto al archivo (cover.jpg, folder.jpg...)
+        if not ext_cover and not portada_tmp and not img_adj:   # (JMG, 16-11) sin portada: la que haya junto al archivo (cover.jpg, folder.jpg...)
             ext_cover=_portada_junto(a)
             if ext_cover:self._ls(f"    [MUX] Portada junto al archivo: {os.path.basename(ext_cover)}")
 
@@ -14956,7 +16016,7 @@ class AudioProcessorGUI:
         nombre = f"{_st}.mkv"
         salida = os.path.join(d, nombre)
         if os.path.normcase(os.path.abspath(salida))==os.path.normcase(os.path.abspath(a)):   # (árbitro, 27-11) el nombre (p. ej. el de TMDB) es el del original: no se pisa
-            _st=f"{_st}{sufijo}";nombre=f"{_st}.mkv";salida=os.path.join(d,nombre)
+            _st=f"{os.path.splitext(os.path.basename(a))[0]}_jmg";nombre=f"{_st}.mkv";salida=os.path.join(d,nombre)   # (JMG, 3-12) como VE
 
         if os.path.exists(salida):
             if self._opt("dup_modo")=="rename":
@@ -15051,6 +16111,9 @@ class AudioProcessorGUI:
             if i_ in sitio:seq.append(("p",i_))
             if i_ in originales_ord:seq.append(("o",i_))
         seq+=[("p",i_) for i_ in sorted(sitio) if ("p",i_) not in seq]+[("o",i_) for i_ in originales_ord if ("o",i_) not in seq]
+        if L.get("orden_mano"):   # (JMG, 4-12) pistas movidas a mano: el MKV, en el orden de la lista tal cual
+            _po={t_[1]:n_ for n_,t_ in enumerate([t_ for t_ in orden_lista if t_[0]==a])}
+            seq.sort(key=lambda s_:(_po.get(s_[1],999),s_[0]!="p"))
         for tp_,i_ in seq:
             cmd+=["-map",f"{input_map[i_]}:a:0" if tp_=="p" else f"0:a:{i_}"]
         if sitio:self._ls("    [MUX] "+self._vt("En su sitio (sin efectos): ","In place (no effects): ")+", ".join("#%d"%i_ for i_ in sorted(sitio))+(self._vt(" · sin su original: "," · without its original: ")+", ".join("#%d"%i_ for i_ in _sin) if _sin else ""))
@@ -15071,9 +16134,13 @@ class AudioProcessorGUI:
             cmd+=["-map", f"{sub_input_idx}:s:0"]
 
         # 5b) Adjuntos del original (fuentes de los subtitulos ASS, etc.): con «Adjuntos» o con «Subtitulos»
-        n_adj_map = n_adj if (n_adj and (self._opt("remux_adj") or self._opt("remux_subs"))) else 0
+        quita_img=bool(ext_cover) and bool(img_adj) and bool(self._opt("remux_adj"))   # (árbitro, 7-12) solo si la nueva entra (con «Adjuntos»); (Julián, 7-12) otra portada: la que ya llevaba, fuera (iban las dos y se veía la anterior)
+        n_adj_map = (n_adj-(len(img_adj) if quita_img else 0)) if (n_adj and (self._opt("remux_adj") or self._opt("remux_subs"))) else 0
         if n_adj_map:
-            cmd+=["-map","0:t?"]
+            if quita_img:
+                for s_ in vinfo.get("streams",[]):
+                    if s_.get("codec_type")=="attachment" and s_.get("index") not in img_adj:cmd+=["-map",f"0:{s_.get('index')}"]
+            else:cmd+=["-map","0:t?"]
 
         # Metadatos globales y capitulos: solo si estan marcados (los idiomas/titulos de cada pista se conservan)
         cmd+=["-map_metadata","0"] if self._opt("remux_meta") else ["-map_metadata:g","-1"]
@@ -15086,12 +16153,16 @@ class AudioProcessorGUI:
             v=L.get("ptitulo",self.ptitulo).get(c)
             if v is not None and v!="Jmg procesada":return v
             try:
-                cfg_=cfg_ if cfg_ is not None else (self.pconf.get(c) or {})
+                if cfg_ is None:   # (JMG, 5-12) las de otros archivos (para el MKV), con sus ajustes
+                    cfg_=self.pconf.get(c) or next((x[2] for x in (L.get("extras") or {}).get(a,[]) if (x[0],x[1])==tuple(c)),None) or {}
                 if ef_ is None:
                     p_=next((x for x in (self.pc.get(c[0]) or []) if x.get("orden")==c[1]),{}) or {}
                     ef_=self._cfg_con_ef(cfg_,int(p_.get("channels") or 0))
-                return self._pista_nombre(cfg_,ef_) or "Jmg procesada"
-            except Exception:return "Jmg procesada"
+                n_=self._pista_nombre(cfg_,ef_) or ""   # (JMG, 5-12) nunca «Jmg procesada»
+                if n_=="Original":   # (Julián, 6-12) de un archivo de solo audio: códec y bitrate
+                    n_=self._nom_ext_a(c[0],next((x for x in (self.pc.get(c[0]) or []) if x.get("orden")==c[1]),{}) or {}) or n_
+                return n_
+            except Exception:return ""
         for r2,idx2,path in ext_hechas:
             ps2=self.pc.get(r2) or [];p2=ps2[idx2] if idx2<len(ps2) else {}
             idioma=p2.get("lang") or "und"
@@ -15590,12 +16661,23 @@ class AudioProcessorGUI:
         except Exception:pass
         return res["v"]
 
-    def _ancho_min(self,bt):
+    def _ancho_min(self,bt,suave=False):
         """(JMG, 8-11) la ventana, como poco, tan ancha como la fila de botones de arriba (que se vea el del idioma), sin pasar de la pantalla"""
         try:
             self.root.update_idletasks()
             ax,ay,aw,ah=_area_trabajo(self.root)
             need=min(bt.winfo_reqwidth()+50,aw-20)
+            for _cv,_in,_ in getattr(self,"_tab_cv",[]):   # (Julián, 7-12) y que quepa entera cada pestaña (deslizadores más anchos)
+                try:
+                    if str(_cv.winfo_toplevel())!=str(self.root):continue
+                    _fs=[c.winfo_reqwidth() for c in _in.winfo_children() if c.winfo_class()=="TFrame"]
+                    if _fs:need=max(need,min(sum(_fs)+(56 if len(_fs)>1 else 4)+26,aw-20))   # 4+40+12 de márgenes y raya; 26 del marco
+                except Exception:pass
+            if not getattr(self,"_ancho_tab",False):
+                self._ancho_tab=True;self.nb.bind("<<NotebookTabChanged>>",lambda e,b_=bt:self.root.after(60,lambda:self._ancho_min(b_,True)),add="+")
+            if suave:   # (Julián, 7-12) al cambiar de pestaña: poco a poco, sin moverla, y luego el mínimo
+                if need>self.root.minsize()[0]:self._ancho_suave(need,lambda n_=need:self.root.minsize(max(1000,n_),self.root.minsize()[1]))
+                return
             self.root.minsize(max(1000,need),self.root.minsize()[1])
             g=re.match(r"(\d+)x(\d+)\+(-?\d+)\+(-?\d+)",self.root.geometry())   # lo pedido: al arrancar, la ventana aun no tiene su tamaño
             w,h,_,y=[int(v) for v in g.groups()] if g else (self.root.winfo_width(),self.root.winfo_height(),0,self.root.winfo_y())
@@ -15666,7 +16748,21 @@ class AudioProcessorGUI:
         ttk.Label(top,text=mensaje,font=("",10),background=CF,foreground=CT,justify="left",wraplength=720).pack(pady=(0,15),padx=25,anchor="w")
         # Boton centrado abajo con padding amplio
         bf=tk.Frame(top,bg=CF);bf.pack(side="bottom",fill="x",pady=(10,20))
-        ttk.Button(bf,text=T("cerrar"),command=top.destroy).pack(ipadx=15,ipady=3)
+        _g=None   # (JMG, 4-12) si otra ventana tiene los clics (Combinar...), «Cerrar» no los recibía: los toma esta y los devuelve
+        try:_g=self.root.grab_current()
+        except Exception:pass
+        def _cer(*a):
+            try:
+                if top.winfo_exists():top.destroy()
+            except Exception:pass
+            try:
+                if _g is not None and _g.winfo_exists() and _g.winfo_viewable():_g.grab_set()
+            except Exception:pass
+        ttk.Button(bf,text=T("cerrar"),command=_cer).pack(ipadx=15,ipady=3)
+        top.protocol("WM_DELETE_WINDOW",_cer)
+        if _g is not None:
+            try:top.after(80,lambda:top.winfo_exists() and top.grab_set())
+            except Exception:pass
         # a la medida del texto, midiendolo de verdad: los acentos y las mayusculas ocupan mas de lo que parece
         try:
             top.update_idletasks();self.root.update_idletasks()
@@ -15675,7 +16771,7 @@ class AudioProcessorGUI:
             y=self.root.winfo_rooty()+(self.root.winfo_height()-h)//2
             top.geometry(f"{w}x{h}+{max(0,x)}+{max(0,y)}")
         except Exception:pass
-        try:top.after(seg*1000,lambda:top.winfo_exists() and top.destroy())
+        try:top.after(seg*1000,lambda:top.winfo_exists() and _cer())
         except Exception:pass
         try:top.grab_set()
         except Exception:pass
@@ -15699,7 +16795,7 @@ class AudioProcessorGUI:
         """(JMG, 21-11) el panel de las pestañas a la altura justa; (JMG, 28-11) todas con la misma, la de la más alta (Visualización
         aparte): al cambiar de pestaña no se mueve nada. La parte de arriba (archivos) se queda con el resto y no baja de _AJ_MIN_ARRIBA
         (si no cabe, sale la barra de la pestaña)"""
-        if getattr(self,"_aj_p",False):return
+        if getattr(self,"_aj_p",False) or getattr(self,"_sash_mano",False) or getattr(self,"_sash_arr",False):return   # (JMG, 4-12) bajadas a mano: se quedan ahí hasta cambiar de pestaña; y mientras se arrastra, nada
         self._aj_p=True
         try:
             if hasattr(self,"_vpan_ctx") and self._vpan_ctx()=="vis":return
@@ -15709,7 +16805,7 @@ class AudioProcessorGUI:
             if inner is None or not inner.winfo_exists():return
             cv=inner.master;self.root.update_idletasks()
             if cv.winfo_height()<20 or self.vpan.winfo_height()<200:return
-            alto=max([w_.winfo_reqheight() for w_ in getattr(self,"_tab_in",{}).values() if w_.winfo_exists()]+[inner.winfo_reqheight()])   # (JMG, 28-11) la más alta
+            alto=max([w_.winfo_reqheight() for w_ in getattr(self,"_tab_in",{}).values() if w_.winfo_exists() and w_.winfo_toplevel()==self.root]+[inner.winfo_reqheight()])   # (JMG, 4-12) solo las pestañas: «Combinar pistas» no cuenta   # (JMG, 28-11) la más alta
             sobra=cv.winfo_height()-alto
             if abs(sobra)<=2:return
             y=self.vpan.sash_coord(0)[1];h=self.vpan.winfo_height()
@@ -15717,6 +16813,13 @@ class AudioProcessorGUI:
             if abs(nuevo-y)>1:self._sash_suave(nuevo)   # (JMG, 1-12) transición suave, no de golpe
         except Exception:pass
         finally:self._aj_p=False
+    def _sash_parar(self,e=None):
+        """(JMG, 4-12) el divisor cogido con el ratón: la transición suave que estuviera en marcha se para (si no, peleaba con la mano)"""
+        if e is not None:self._sash_arr=True   # (JMG, 4-12 tarde) arrastrando: el ajuste automático espera
+        try:
+            if getattr(self,"_ss_id",None):self.root.after_cancel(self._ss_id)
+        except Exception:pass
+        self._ss_id=None
     def _sash_suave(self,nuevo):
         """(JMG, 1-12) lo que crece o encoge, con una transición suave (unos 300 ms) y no de golpe"""
         if getattr(self,"_ss_id",None) and abs(int(getattr(self,"_ss_dest",-99))-int(nuevo))<=2:return   # (JMG, 1-12) ya va hacia ahí: sin volver a empezar (era el tirón)
@@ -15726,15 +16829,15 @@ class AudioProcessorGUI:
         self._ss_id=None;self._ss_dest=int(nuevo)
         try:y0=self.vpan.sash_coord(0)[1]
         except Exception:return
-        n=30;ult=[y0]
-        def paso(i):
+        ult=[y0];dur=_dur_suave(nuevo-y0);t0=time.perf_counter()   # (JMG, 3-12) «superrr suave»: por tiempo y con curva de seno
+        def paso():
             try:
-                t=i/float(n);t=1-((2-2*t)**3)/2 if t>=0.5 else 4*t*t*t   # (JMG, 1-12) más suave: entra despacio y frena del todo al final
-                y_=int(round(y0+(nuevo-y0)*t))
+                t=(time.perf_counter()-t0)/dur
+                y_=int(round(y0+(nuevo-y0)*_ease_suave(t)))
                 if y_!=ult[0]:self.vpan.sash_place(0,0,y_);ult[0]=y_
-                self._ss_id=self.root.after(15,paso,i+1) if i<n else None
+                self._ss_id=self.root.after(10,paso) if t<1.0 else None
             except Exception:self._ss_id=None
-        paso(1)
+        paso()
     def _ancho_suave(self,w1,fin=None):
         """(JMG, 1-12) la ventana se ensancha poco a poco (unos 300 ms); al acabar, fin()"""
         try:
@@ -15745,16 +16848,7 @@ class AudioProcessorGUI:
                 try:fin()
                 except Exception:pass
             return
-        n=30
-        def paso(i):
-            t=i/float(n);t=1-((2-2*t)**3)/2 if t>=0.5 else 4*t*t*t   # (JMG, 1-12) más suave y sin tirón al final
-            try:self.root.geometry("%dx%d+%d+%d"%(int(round(w0+(w1-w0)*t)),h,x,y))
-            except Exception:pass
-            if i<n:self.root.after(15,paso,i+1)
-            elif fin:
-                try:fin()
-                except Exception:pass
-        paso(1)
+        _geo_suave(self.root,w1,h,x,y,fin)   # (JMG, 3-12) «superrr suave»
     def _ajustar_pestana_luego(self,e=None):
         try:
             if getattr(self,"_aj_id",None):self.root.after_cancel(self._aj_id)
@@ -15773,6 +16867,8 @@ class AudioProcessorGUI:
 
     def _vpan_soltar(self,e=None):
         """Al soltar el divisor, recuerda la altura del panel para la pestana actual."""
+        self._sash_arr=False;self._sash_parar()   # (JMG, 4-12 tarde) soltado: lo que se pidió mientras se arrastraba no sigue
+        if self._vpan_ctx()=="def":self._sash_mano=True   # (JMG, 4-12) puesto a mano: el ajuste automático no lo mueve hasta cambiar de pestaña
         r=self._vpan_ratio()
         if r:
             if not hasattr(self,"_vp_r"):self._vp_r={}
@@ -15985,21 +17081,21 @@ class AudioProcessorGUI:
         self.var_loudnorm_target.set(list(LNT.keys())[2])
         self.var_loudnorm_passes.set(T("ln_p2"))
         self.var_dyn_norm.set(0);self.var_speech_norm.set(0);self.var_suav.set(0)
-        for v in [self.var_fl,self.var_fr,self.var_fc,self.var_lfe,self.var_bl,self.var_br,
+        for v in [self.var_fl,self.var_fr,self.var_fc,self.var_lfe,self.var_bl,self.var_br,self.var_sl,self.var_sr,
                   self.var_voz,self.var_amb,self.var_efc,self.var_sub,
                   self.var_eq_bass,self.var_eq_mids,self.var_eq_treble]:
             v.set(0)
-        for gk in ("front","tras","cent"):
+        for gk in ("front","tras","lat","cent"):
             for i in (1,2,3):
                 getattr(self,f"var_eq{gk}_b{i}_f").set([100,1000,5000][i-1])
                 getattr(self,f"var_eq{gk}_b{i}_g").set(0)
-        for v in (self.var_delay_fl,self.var_delay_fr,self.var_delay_fc,self.var_delay_bl,self.var_delay_br):v.set(0)
+        for v in (self.var_delay_fl,self.var_delay_fr,self.var_delay_fc,self.var_delay_bl,self.var_delay_br,self.var_delay_sl,self.var_delay_sr):v.set(0)
         self.var_eq_group.set("front")
-        self.var_bm.set(0);self.var_bm_corte.set(90)
+        self.var_bm.set(0);self.var_bm_corte.set(120)
         self.var_db.set(0);self.var_db_corte.set(90);self.var_separ.set(0)
         self.var_gdin_front.set(0);self.var_gdin_tras.set(0);self.var_gdin_cent.set(0)
         self.var_gdin_vol.set(0)
-        self.var_din_modo.set(0);self.var_din_azid.set(0);self.var_din_ui.set(2) if hasattr(self,"var_din_ui") else None;self.var_din_val.set(1);self.var_din_fc.set(0);self.var_din_ft.set(0);self.var_din_lfe.set(0);self.var_limp.set(0);self.var_declick.set(False);self.var_declip.set(False)
+        self.var_din_modo.set(0);self.var_din_azid.set(0);self.var_din_ui.set(2) if hasattr(self,"var_din_ui") else None;self.var_din_val.set(1);self.var_din_fc.set(0);self.var_din_ft.set(0);self.var_din_tr.set(0);self.var_din_lfe.set(0);self.var_limp.set(0);self.var_declick.set(False);self.var_declip.set(False)
         _sl=self._vt("Sin límite","No limit");self.var_techo_pres.set(_sl);self.var_techo_gd.set(_sl);self.var_techo_pd.set(_sl)
         self.var_din_vol.set(0)
         _f=self._fps_archivo();self.var_fps_from.set(_f);self.var_fps_to.set(_f);self.var_fps_metodo.set("tono");self.var_delay_init.set(0)
@@ -16110,27 +17206,27 @@ class AudioProcessorGUI:
             self.var_loudnorm_target.set(list(LNT.keys())[2])
             self.var_loudnorm_passes.set(T("ln_p2"))
             self.var_dyn_norm.set(0); self.var_speech_norm.set(0)
-            for v in [self.var_fl,self.var_fr,self.var_fc,self.var_lfe,self.var_bl,self.var_br,self.var_suav]: v.set(0)
+            for v in [self.var_fl,self.var_fr,self.var_fc,self.var_lfe,self.var_bl,self.var_br,self.var_sl,self.var_sr,self.var_suav]: v.set(0)
             _f=self._fps_archivo();self.var_fps_from.set(_f); self.var_fps_to.set(_f); self.var_fps_metodo.set("tono"); self.var_delay_init.set(0)
             if self.pactual:self.ptramos.pop(self.pactual,None)
             self._sinc_txt()
 
         elif tab == 1: # Presencia / EQ (con su Techo, el Delay por canal y la Limpieza de audio)
             for v in [self.var_voz,self.var_amb,self.var_efc,self.var_sub, self.var_eq_bass,self.var_eq_mids,self.var_eq_treble]: v.set(0)
-            for gk in ("front","tras","cent"):
+            for gk in ("front","tras","lat","cent"):
                 for i in (1,2,3):
                     getattr(self,f"var_eq{gk}_b{i}_f").set([100,1000,5000][i-1])
                     getattr(self,f"var_eq{gk}_b{i}_g").set(0)
-            for v in (self.var_delay_fl,self.var_delay_fr,self.var_delay_fc,self.var_delay_bl,self.var_delay_br): v.set(0)
+            for v in (self.var_delay_fl,self.var_delay_fr,self.var_delay_fc,self.var_delay_bl,self.var_delay_br,self.var_delay_sl,self.var_delay_sr): v.set(0)
             self.var_limp.set(0);self.var_declick.set(False);self.var_declip.set(False)
             self.var_techo_pres.set(self._vt("Sin límite","No limit"));self.var_separ.set(0)
 
         elif tab == 2: # Dinámica / Bass (con los Techos de Gama y Procesado)
-            self.var_bm.set(0); self.var_bm_corte.set(90)
+            self.var_bm.set(0); self.var_bm_corte.set(120)
             self.var_db.set(0); self.var_db_corte.set(90)
             self.var_gdin_front.set(0); self.var_gdin_tras.set(0); self.var_gdin_cent.set(0)
             self.var_gdin_vol.set(0)
-            self.var_din_modo.set(0); self.var_din_azid.set(0); self.var_din_val.set(1); self.var_din_vol.set(0); self.var_din_fc.set(0); self.var_din_ft.set(0); self.var_din_lfe.set(0)
+            self.var_din_modo.set(0); self.var_din_azid.set(0); self.var_din_val.set(1); self.var_din_vol.set(0); self.var_din_fc.set(0); self.var_din_ft.set(0); self.var_din_tr.set(0); self.var_din_lfe.set(0)
             _sl=self._vt("Sin límite","No limit");self.var_techo_gd.set(_sl);self.var_techo_pd.set(_sl)
 
         elif tab == 3: # Visualizacion: borrar la visualizacion y su audio

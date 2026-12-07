@@ -2,7 +2,7 @@
 """Jmg SuiteMultimedia - lanzador (JMG, 13-11-2026): «en vez de anclar los dos programas por separado, Jmg SuiteMultimedia: al pulsarlo
 sale una ventana para escoger uno u otro, con una pequeña descripción de lo que hace cada uno».
 Instalado o portable: está en «Jmg Software\\Jmg SuiteMultimedia» y los programas en las carpetas de al lado. Desde el código fuente,
-abre los main.pyw de «Jmg AudioProcesador 5.1» y «Jmg VideoEncoder». Los textos, en el idioma de Windows (los 9 de la ayuda)."""
+abre los main.pyw de «Jmg AudioProcesador Multicanal» y «Jmg VideoEncoder». Los textos, en el idioma de Windows (los 9 de la ayuda)."""
 import os, re, sys, subprocess, shutil
 import tkinter as tk
 from imagenes import LOGO, ICO_AP, ICO_VE
@@ -141,7 +141,7 @@ def main():
         for w in [t] + t.winfo_children():
             w.bind("<Button-1>", ir); w.bind("<Enter>", lambda e: luz(True)); w.bind("<Leave>", lambda e: luz(False))
         tarjetas.append(ir)
-    o_ap, v_ap = buscar("Jmg AudioProcesador", "Jmg AudioProcesador 5.1", "jmg-audioprocesador")
+    o_ap, v_ap = buscar("Jmg AudioProcesador", "Jmg AudioProcesador Multicanal", "jmg-audioprocesador")
     o_ve, v_ve = buscar("Jmg VideoEncoder", "Jmg VideoEncoder", "jmg-videoencoder")
     tarjeta(0, imgs["ap"], "Jmg AudioProcesador Multicanal", d_ap, o_ap, v_ap)
     tarjeta(1, imgs["ve"], "Jmg VideoEncoder", d_ve, o_ve, v_ve)

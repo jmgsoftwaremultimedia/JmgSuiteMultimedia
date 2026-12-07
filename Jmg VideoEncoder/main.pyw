@@ -213,6 +213,44 @@ def _data_dir_calc():
     try:os.makedirs(d,exist_ok=True)
     except OSError:pass
     return d
+def _dur_suave(dist):
+    """(JMG, 3-12) «superrr suave, que casi no se note»: de 0,6 a 1,2 s según cuánto cambie"""
+    return min(1.2,max(0.6,abs(dist)/350.0))
+def _ease_suave(t):
+    """(JMG, 3-12) curva de seno: arranca y frena sin tirones"""
+    return 0.5-0.5*math.cos(math.pi*max(0.0,min(1.0,t)))
+def _geo_suave(win,w1,h1,x1,y1,fin=None):
+    """(JMG, 3-12) la ventana cambia de tamaño (y de sitio) poco a poco; si aún no se ve, de una vez"""
+    def acabar():
+        win._gs_id=None
+        if fin:
+            try:fin()
+            except Exception:pass
+    if getattr(win,"_gs_id",None) and getattr(win,"_gs_dest",None)==(w1,h1,x1,y1):return   # ya va hacia ahí
+    try:
+        if getattr(win,"_gs_id",None):win.after_cancel(win._gs_id)
+    except Exception:pass
+    win._gs_id=None;win._gs_dest=(w1,h1,x1,y1)
+    try:
+        g=re.match(r"(\d+)x(\d+)\+(-?\d+)\+(-?\d+)",win.geometry());w0,h0,x0,y0=map(int,g.groups())
+        if not win.winfo_ismapped() or w0<50 or h0<50 or str(win.state())=="zoomed":raise ValueError
+    except Exception:
+        try:win.geometry("%dx%d+%d+%d"%(w1,h1,x1,y1))
+        except Exception:pass
+        acabar();return
+    dist=max(abs(w1-w0),abs(h1-h0),abs(x1-x0),abs(y1-y0))
+    if dist<=2:
+        try:win.geometry("%dx%d+%d+%d"%(w1,h1,x1,y1))
+        except Exception:pass
+        acabar();return
+    dur=_dur_suave(dist);t0=time.perf_counter()
+    def paso():
+        t=(time.perf_counter()-t0)/dur;e=_ease_suave(t)
+        try:win.geometry("%dx%d+%d+%d"%(round(w0+(w1-w0)*e),round(h0+(h1-h0)*e),round(x0+(x1-x0)*e),round(y0+(y1-y0)*e)))
+        except Exception:win._gs_id=None;return
+        if t<1.0:win._gs_id=win.after(10,paso)
+        else:acabar()
+    paso()
 def _area_trabajo(root):
     """zona util de la pantalla SIN la barra de tareas: (x, y, ancho, alto)"""
     if sys.platform=="win32":
@@ -286,7 +324,7 @@ TXT={
 "sel":"📂 Seleccionar...", "add":"➕ Añadir...", "dvd":"📀 DVD/BD...", "quit":"➖ Quitar", "limp":"🗑 Limpiar",
 "guardar_p":"💾 Guardar preset", "cargar_p":"📁 Cargar preset", "tema":"🎨 Tema", "tema_auto":"Auto", "tema_claro":"Claro", "tema_oscuro":"Oscuro",
 "procesar":"▶ PROCESAR", "cancelar":"⏹ Cancelar", "resetear":"🔄 Resetear", "salir":"🚪 Salir",
-"al_terminar":"Al terminar:", "al_nada":"No hacer nada", "al_salir":"Salir del programa", "al_apagar":"Apagar el PC", "al_suspender":"Suspender el PC",
+"al_terminar":"Al terminar", "al_nada":"No hacer nada", "al_salir":"Salir del programa", "al_apagar":"Apagar el PC", "al_suspender":"Suspender el PC",
 "ayuda_titulo":"Ayuda — Jmg VideoEncoder", "ayuda_slider":"💡 Doble clic en un deslizador = valor inicial · También puedes escribir el valor a su derecha",
 "t_video":"Vídeo", "t_audio":"Audio", "t_subs":"Subtítulos", "t_vis":"Visualización / Edición", "t_sal":"Salida", "t_log":"Edit/Log",
 },
@@ -297,7 +335,7 @@ TXT={
 "sel":"📂 Select...", "add":"➕ Add...", "dvd":"📀 DVD/BD...", "quit":"➖ Remove", "limp":"🗑 Clear",
 "guardar_p":"💾 Save preset", "cargar_p":"📁 Load preset", "tema":"🎨 Theme", "tema_auto":"Auto", "tema_claro":"Light", "tema_oscuro":"Dark",
 "procesar":"▶ PROCESS", "cancelar":"⏹ Cancel", "resetear":"🔄 Reset", "salir":"🚪 Exit",
-"al_terminar":"When done:", "al_nada":"Do nothing", "al_salir":"Exit the program", "al_apagar":"Shut down the PC", "al_suspender":"Put the PC to sleep",
+"al_terminar":"When done", "al_nada":"Do nothing", "al_salir":"Exit the program", "al_apagar":"Shut down the PC", "al_suspender":"Put the PC to sleep",
 "ayuda_titulo":"Help — Jmg VideoEncoder", "ayuda_slider":"💡 Double-click a slider = initial value · You can also type the value on its right",
 "t_video":"Video", "t_audio":"Audio", "t_subs":"Subtitles", "t_vis":"Visualization / Editing", "t_sal":"Output", "t_log":"Edit/Log",
 }
@@ -449,6 +487,14 @@ class _PopenJmg(subprocess.Popen):
     _jmg=True
     def __init__(self,args,*a,**k):super().__init__(_sin_drc(args),*a,**k)
 if not getattr(subprocess.Popen,"_jmg",False):subprocess.Popen=_PopenJmg
+def _ref_pref(cands):
+    """(JMG, 5-12) la pista de referencia por defecto: la marcada como original en el MKV; si no, la inglesa; si no, la primera.
+    cands = [(clave, idioma, original)]"""
+    for k,l,o in cands:
+        if o:return k
+    for k,l,o in cands:
+        if str(l or "").lower() in ("eng","en","english"):return k
+    return cands[0][0] if cands else None
 VERDE_JMG="#3cb95a"   # (JMG, 21-11) nuestro verde (el de los «Auto» puestos): el título de un efecto puesto
 class _SBAuto(ttk.Scrollbar):
     """(JMG, 21-11) la barra de desplazamiento sale solo cuando hace falta (pestañas, listas y textos de los dos programas)"""
@@ -514,8 +560,8 @@ def _apoyo_toca():
     if d0 is None or d0>hoy:j["desde"]=hoy.isoformat();_apoyo_guardar(j);return False   # el primer arranque (o el reloj cambiado): empieza a contar
     return (hoy-d0).days>=APOYO_DIAS
 CONTACTO_MAIL="jmgsoftwaremultimedia@gmail.com"   # el logotipo abre un correo nuevo a esta direccion
-VERSION_PROG="1.5.3"   # la de construir.bat; el aviso de version nueva la compara con la ultima Release de GitHub
-SUITE_VER="1.2.3"   # Jmg SuiteMultimedia (los dos programas en una sola instalación): el aviso de versión nueva compara esta
+VERSION_PROG="1.5.4"   # la de construir.bat; el aviso de version nueva la compara con la ultima Release de GitHub
+SUITE_VER="1.2.4"   # Jmg SuiteMultimedia (los dos programas en una sola instalación): el aviso de versión nueva compara esta
 REPO_GH="jmgsoftwaremultimedia/JmgSuiteMultimedia"
 _EXT_VID="*.mkv *.mp4 *.m4v *.avi *.mov *.m2ts *.mts *.ts *.webm *.wmv *.flv *.mpg *.mpeg *.vob *.ogv *.3gp *.mxf *.divx"
 if sys.platform!="win32":_EXT_VID+=" "+_EXT_VID.upper()   # en Linux el filtro distingue mayusculas
@@ -587,7 +633,7 @@ def _vimg_filtro(v):
     f=[];b=v.get("brillo",0);c=v.get("contraste",0);s=v.get("satur",0);n=v.get("nitidez",0);r=v.get("ruido",0)
     if b or c or s:f.append(f"eq=brightness={b*0.02:.2f}:contrast={1+c*0.05:.2f}:saturation={1+s*0.08:.2f}")
     t=v.get("tono",0)
-    if t:f.append(f"hue=h={t*3}")   # (JMG, 20-11) tono: 3 grados por paso (±30°)
+    if t:f.append(f"lutyuv=v=val{t*1.5:+g}*maxval/255")   # (Julián, 6-12) tinte como la tele: ← más verde, → más rojo (el Cr; 1,5 por paso: las pelis son sensibles)
     if r:f.append(f"hqdn3d={r*0.6:.1f}:{r*0.45:.1f}:{r*0.9:.1f}:{r*0.9:.1f}")
     if n:f.append(f"unsharp=5:5:{n*0.15:.2f}:5:5:0")
     return f
@@ -630,13 +676,34 @@ LAYCH={"mono":["FC"],"stereo":["FL","FR"],"2.1":["FL","FR","LFE"],"3.0":["FL","F
        "quad":["FL","FR","BL","BR"],"4.1":["FL","FR","FC","LFE","BC"],"5.0":["FL","FR","FC","BL","BR"],"5.0(side)":["FL","FR","FC","SL","SR"],
        "5.1":["FL","FR","FC","LFE","BL","BR"],"5.1(side)":["FL","FR","FC","LFE","SL","SR"],"6.1":["FL","FR","FC","LFE","BC","SL","SR"],
        "7.1":["FL","FR","FC","LFE","BL","BR","SL","SR"]}
+LAYCH.update({"7.0":["FL","FR","FC","BL","BR","SL","SR"],"6.0":["FL","FR","FC","BC","SL","SR"],"7.1(wide)":["FL","FR","FC","LFE","BL","BR","FLC","FRC"],
+              "6.1(back)":["FL","FR","FC","LFE","BL","BR","BC"]})   # (árbitro 7.1) también estas
 DEF_LAY={1:"mono",2:"stereo",3:"2.1",4:"quad",5:"5.0",6:"5.1",7:"6.1",8:"7.1"}
-SLIDER_CH={"FL":"fl","FR":"fr","FC":"fc","LFE":"lfe","BL":"bl","BR":"br","SL":"bl","SR":"br","BC":"bl"}
+SLIDER_CH={"FL":"fl","FR":"fr","FC":"fc","LFE":"lfe","BL":"bl","BR":"br","SL":"bl","SR":"br","BC":"bl","FLC":"fl","FRC":"fr"}
 SUAV_FC=(7500,6000,5000,4300,3600)   # corte del Suavizado 1-5 (los mismos que Jmg AudioProcesador)
 EQ3_F=(100,1000,5000)
-VOL_CH=("fl","fr","fc","lfe","bl","br")
+VOL_CH=("fl","fr","fc","lfe","bl","br","sl","sr")
 FINO=()   # (JMG, 20-11) ya sin medios: Presencia, Gama, Separación y ecualizador de -15 a +15, de 1 en 1 (el 15 = el 10 de antes)   # (JMG, 19-11) de 0,5 en 0,5 (el Double Bass, de 1 en 1 hasta 6: JMG, noche)   # (JMG, 18-11) volumen por canal: de -20 a +20 dB y con décimas (como Jmg AudioProcesador)
-AEF_KEYS=("din_modo","din_ft","din_fc","din_lfe","din_techo","din_modo_c","fl","fr","fc","lfe","bl","br","suav","eq_bass","eq_mids","eq_treble","db","voz","amb","efc","sub","separ")   # (JMG, 27-11) + Separación de canales
+AEF_KEYS=("din_modo","din_ft","din_tr","din_fc","din_lfe","din_techo","din_modo_c","din_modo_t","fl","fr","fc","lfe","bl","br","sl","sr","suav","eq_bass","eq_mids","eq_treble","db","voz","amb","efc","sub","separ")   # (JMG, 27-11) + Separación de canales
+def _slk(c,chans):
+    """(JMG, 1-12) el deslizador de cada canal: en un 7.1 los laterales tienen el suyo (SL, SR); en un 5.1(side) son los traseros"""
+    if c in ("SL","SR") and "BL" in chans:return c.lower()
+    return SLIDER_CH.get(c,"")
+ALAY_N={"7.1":8,"7.0":7,"6.1":7,"6.0":6,"5.1":6,"5.0":5,"2.0":2,"1.0":1}
+ALAY_FF={"7.1":"7.1","7.0":"7.0","6.1":"6.1","6.0":"6.0","5.1":"5.1(side)","5.0":"5.0(side)","2.0":"stereo","1.0":"mono"}
+ALAY_COD={"aac":("7.1","7.0","5.1","5.0","2.0","1.0"),"flac":("7.1","7.0","6.1","5.1","5.0","2.0","1.0"),"opus":("7.1","6.1","5.1","5.0","2.0","1.0"),
+          "mp3":("2.0","1.0")}   # (JMG, 1-12) lo que cada códec hace bien (probado); AC3, E-AC3, DTS y TrueHD: hasta 5.1
+def _lay_baja(t):
+    """(árbitro 7.1) ¿la pista sale con menos canales que los suyos (elegido, o porque el códec no da más)? Eso es perder algo: se procesa"""
+    try:
+        c=t.get("cod");n=int(t.get("nch") or 0)
+        if c=="copy" or n<=2:return False
+        mx=max(ALAY_N[x] for x in ALAY_COD.get(c,("5.1","5.0","2.0","1.0")));lo=str(t.get("lay_out") or "")
+        return (bool(lo) and ALAY_N.get(lo,n)<n) or n>mx
+    except Exception:return False
+def _acod_origen(t):
+    """(árbitro 7.1) el códec para recomprimir una pista en Passthrough (delay, fps, tramos): el suyo; con más de 6 canales, FLAC (los otros la bajarían a 5.1)"""
+    return "flac" if int(t.get("nch") or 0)>6 else ACOD_DE_ORIGEN.get(t["codec_in"],"eac3")
 def _separ_medida(arch,chs,orden=0,dur=0.0):
     """(JMG, 28-11) la separación que tiene una pista: dB de lo distinto entre izquierda y derecha frente a lo común, en los delanteros
     («F») y en los traseros («T»). chs = {canal: índice}. Un archivo largo (dur > 10 min) se mide en 12 trozos de 30 s repartidos"""
@@ -672,6 +739,7 @@ def _separ_auto(W,I,R,V):
     if lr:p.append(cl((m(lr)-15.0)/10.0,0.0,1.0))         # contraste 15 LU: tranquila; 25 LU: mucha acción (lo normal en cine, 15-25)
     a=m(p) if p else 0.5;obj=-7.0+6.0*a;w=m(list(W.values()))
     xm=0.3+0.7*a*a;x=cl((10.0**((obj-w)/20.0)-1.0)/0.7,-1.0,xm);s=min(int(round(15*x)),int(15*xm+1e-9))   # una tranquila, como mucho +4 (el +3 de antes); una de mucha acción, hasta +15 (el tope)
+    s=int(round(0.7*s))   # (JMG, 4-12) más prudente: mejor quedarse corto que pasarse
     tipo=V("de mucha acción","with lots of action") if a>=0.66 else (V("tranquila","calm") if a<0.33 else V("intermedia","in between"))
     return s,V(f"película {tipo} ({a*100:.0f} %) · separación medida {w:+.1f} dB, la que le va {obj:+.1f} dB → {s:+d} (el central no se toca)",
                f"movie {tipo} ({a*100:.0f} %) · measured separation {w:+.1f} dB, the right one {obj:+.1f} dB → {s:+d} (the center is not touched)")
@@ -1127,7 +1195,7 @@ def _ef_on(ef):
 def _a_proc(t):
     """(JMG, 8-11) pista «procesada» (sale la primera, «Jmg procesada», con la original detrás) solo si lleva efectos;
     cambiar el códec o el bitrate (o el delay, los tramos o el framerate) la recomprime en su sitio, sin más"""
-    return _ef_on(t.get("ef"))
+    return _ef_on(t.get("ef")) or _lay_baja(t)   # (árbitro 7.1) también si se bajan canales (la original se conserva)
 def _eff(v,top_pos,top_neg=None,expo=1.4):
     """Presencia (como en Jmg AudioProcesador): deslizador -10..10 -> dB reales, curva suave y con tope"""
     try:v=float(v)
@@ -1182,6 +1250,35 @@ def _seg(txt):
         for x in p:s=s*60+x
         return s
     except ValueError:return None
+def _v3d(vs):
+    """(JMG, 3-12) ¿vídeo 3D en un solo fotograma? -> None o (disposición, mitad, izquierdo primero): «sbs» (lado a lado) o «tab»
+    (arriba y abajo); mitad = cada ojo con la mitad de resolución (Half-SBS 1920x1080, Half-TAB)"""
+    vs=vs or {};sm=str((vs.get("tags") or {}).get("stereo_mode") or "").lower();t=None;inv=False
+    if sm in ("left_right","right_left"):t="sbs";inv=sm=="right_left"
+    elif sm in ("top_bottom","bottom_top"):t="tab";inv=sm=="bottom_top"
+    for d in vs.get("side_data_list") or []:
+        if str(d.get("side_data_type",""))!="Stereo 3D":continue
+        ty=str(d.get("type","")).lower()
+        if t is None and ty=="side by side":t="sbs"
+        elif t is None and ty in ("top and bottom","top bottom"):t="tab"
+        try:inv=inv or bool(int(d.get("inverted") or 0))
+        except (TypeError,ValueError):pass
+    w=int(_num(vs.get("width"),0));h=int(_num(vs.get("height"),0))
+    if not t or not w or not h:return None
+    r=w/float(h)
+    return t,((r<2.5) if t=="sbs" else (r>1.0)),not inv   # lado a lado completo: 3840x1080; arriba y abajo completo: 1920x2160
+def _v3d_filtro(d3,vs):
+    """(JMG, 3-12) 3D -> 2D: el ojo izquierdo, a pantalla completa y con píxeles cuadrados; sin la marca 3D en los fotogramas"""
+    t,mitad,izq=d3;w=int(_num(vs.get("width"),0));h=int(_num(vs.get("height"),0))
+    ent=("sbs2" if mitad else "sbs")+("l" if izq else "r") if t=="sbs" else ("ab2" if mitad else "ab")+("l" if izq else "r")
+    W,H=(w,h) if mitad else ((w//2,h) if t=="sbs" else (w,h//2))
+    return f"stereo3d={ent}:ml,scale={W-W%2}:{H-H%2}:flags=lanczos,setsar=1,sidedata=mode=delete:type=STEREO3D"
+_V3D_BSF=["-bsf:v","filter_units=remove_types=6"]
+def _v3d_bsf(inf):
+    """(JMG, 3-12) al decodificar un H.264 3D: sin sus SEI (la marca 3D llegaba dos veces, del MKV y del H.264, y FFmpeg no podía
+    con el vídeo: «File exists»). Solo H.264 (en HEVC el tipo 6 no es una SEI)"""
+    vs=_vstream(inf) or {}
+    return list(_V3D_BSF) if (str(vs.get("codec_name") or "")=="h264" and _v3d(vs)) else []
 def _vstream(info):
     """el vídeo principal (no las portadas)"""
     for s in (info or {}).get("streams",[]):
@@ -1216,6 +1313,14 @@ def _tag(s,k):
     for kk,v in t.items():
         if kk.lower()==k:return v
     return ""
+def _a_nom_ext(s):
+    """(Julián, 7-12) el nombre de una pista de audio de otro archivo: su códec y su bitrate («EAC3 640 kbps»); sin pérdida (FLAC,
+    PCM, TrueHD...) el bitrate varía: solo el códec"""
+    n=_nombre_codec(s.get("codec_name"),s.get("profile"))
+    c=str(s.get("codec_name") or "").lower()
+    if c in ("flac","alac","truehd","mlp","wavpack","tta","ape") or c.startswith("pcm_"):return n
+    k=_skbps(s)
+    return f"{n} {k} kbps" if k else n
 def _skbps(s):
     """kbps de una pista: bit_rate, o la etiqueta BPS de los MKV"""
     b=_num(s.get("bit_rate"))
@@ -1315,7 +1420,7 @@ def _estereo_cmd(c,ch):
         i=len(c)-1-c[::-1].index("-af");c[i+1]=c[i+1]+","+f;return c
     return c+["-af",f]
 # ---------- (JMG, 18-11) los ajustes de audio de cada pista, de un programa al otro ----------
-_TR_EF=("fl","fr","fc","lfe","bl","br","voz","amb","efc","sub","separ","eq_bass","eq_mids","eq_treble","suav","db")
+_TR_EF=("fl","fr","fc","lfe","bl","br","sl","sr","voz","amb","efc","sub","separ","eq_bass","eq_mids","eq_treble","suav","db")
 def _presets_suite(viejo=None):
     """(JMG, 26-11) los presets, comunes a Jmg AudioProcesador y Jmg VideoEncoder: «Jmg SuiteMultimedia\\presets» al lado de la carpeta
     de ajustes de cada uno (portable: junto a los programas; instalado: en %APPDATA%). La primera vez se copian los de antes"""
@@ -1855,6 +1960,9 @@ class VideoEncoderGUI:
         s.configure("Horizontal.TScale",arrowsize=11,sliderlength=14,lightcolor="#7d7d7d",darkcolor="#5a5a5a",bordercolor="#454545")   # (JMG, 8-11) pequeños y,
         s.map("Horizontal.TScale",lightcolor=[("disabled","#eeebe7")],darkcolor=[("disabled","#cfcdc8")],bordercolor=[("disabled","#9e9a91")])   # activos, tirador oscuro
         s.map("H.TScale",background=[("active",CF),("!active",CF)],troughcolor=[("active",CSB),("!active",CSB)])
+        try:   # (Julián, 6-12) ↑ ↓ en cualquier deslizador: al de arriba o al de abajo; ← → mueven su valor
+            self.root.bind_class("TScale","<Up>",lambda e:self._sl_vecino(e,-1));self.root.bind_class("TScale","<Down>",lambda e:self._sl_vecino(e,1))
+        except Exception:pass
         s.configure("V.Horizontal.TProgressbar",troughcolor=CPT,background=CPB,bordercolor=CPT,lightcolor=CPB,darkcolor=CPB,borderwidth=0,thickness=14)
         s.configure("TNotebook",background=CF,borderwidth=0,tabmargins=[0,0,0,0],relief="flat")
         try:s.layout("TNotebook",[("Notebook.client",{"sticky":"nswe"})])
@@ -1934,6 +2042,7 @@ class VideoEncoderGUI:
         m.add_command(label=V("Cortar","Cut"),command=lambda:w.event_generate("<<Cut>>"),state="normal" if ed else "disabled")
         m.add_command(label=V("Copiar","Copy"),command=lambda:w.event_generate("<<Copy>>"))
         m.add_command(label=V("Pegar","Paste"),command=lambda:w.event_generate("<<Paste>>"),state="normal" if ed else "disabled")
+        m.add_command(label=V("Eliminar","Delete"),command=lambda:w.event_generate("<<Clear>>"),state="normal" if ed else "disabled")   # (Julián, 7-12)
         m.add_separator()
         def todo():
             try:w.select_range(0,"end");w.icursor("end")
@@ -1966,16 +2075,17 @@ class VideoEncoderGUI:
             f=float(v)
             return str(int(f)) if abs(f-int(f))<1e-9 else f"{f:.1f}"
         except (TypeError,ValueError):return str(v)
-    def _sl(self,p,lbl,var,a,b,r,d=0,cl=0,cs=1,cv=2,sl=200,step=1,mute=False):
+    def _sl(self,p,lbl,var,a,b,r,d=0,cl=0,cs=1,cv=2,sl=200,step=1,mute=False,ancho=False):
         """deslizador con su casilla para escribir el valor (doble clic = valor inicial)"""
         if lbl:ttk.Label(p,text=lbl).grid(row=r,column=cl,sticky="w",padx=5,pady=3)
         e=ttk.Scale(p,from_=a,to=b,variable=var,orient="horizontal",length=int(sl*0.75))
-        e.grid(row=r,column=cs,padx=(5,1),pady=3,sticky="w")
-        try:p.columnconfigure(cs,minsize=max(int(p.grid_columnconfigure(cs).get("minsize") or 0),int(sl*0.75)+46))   # (JMG, 29-11) hueco hasta la casilla
+        e.grid(row=r,column=cs,padx=((5,20) if ancho else (5,1)),pady=3,sticky=("ew" if ancho else "w"))   # (Julián, 7-12) ancho: el deslizador llena su columna
+        try:p.columnconfigure(cs,minsize=max(int(p.grid_columnconfigure(cs).get("minsize") or 0),(int(sl*1.15)+25) if ancho else int(sl*0.75)+46))   # (JMG, 29-11) hueco hasta la casilla
         except Exception:pass
         ve=tk.StringVar(value=self._fv(var.get()))
         en=tk.Entry(p,textvariable=ve,width=6,justify="center",bg=CDN,fg=CT,insertbackground=CT,relief="flat",highlightthickness=1,highlightbackground=CSB,highlightcolor=CID,borderwidth=0,disabledbackground=CDN)
-        en.grid(row=r,column=cv,padx=(1,5),pady=3)
+        en.grid(row=r,column=cv,padx=((0,5) if ancho else (1,5)),pady=3,sticky=("w" if ancho else ""))   # (Julián, 7-12) junto a su deslizador
+        if ancho:p.after_idle(lambda p=p,c=cv:[w.grid_configure(sticky="w",padx=(0,5)) for w in p.grid_slaves(column=c) if w.winfo_class()=="TFrame" and int(w.grid_info().get("column",-1))==c and int(w.grid_info().get("columnspan",1))==1])   # (Julián, 7-12) el «Auto», justo encima de su casilla
         q=lambda x:(int(round(x/float(step))*step) if float(step).is_integer() else round(round(x/float(step))*step,1))   # (JMG, 18-11) con décimas (volumen por canal)
         rv=lambda:max(a,min(b,q(self._raw(var))))
         def oc(*_):
@@ -2041,7 +2151,7 @@ class VideoEncoderGUI:
             var.set(int(round(v)) if float(step).is_integer() else round(v,2))
             if al_mover:al_mover()
             return "break"
-        for k,s in (("<Left>",-1),("<Down>",-1),("<Right>",1),("<Up>",1)):e.bind(k,lambda ev,s=s:mv(ev,s))
+        for k,s in (("<Left>",-1),("<Right>",1)):e.bind(k,lambda ev,s=s:mv(ev,s))   # (Julián, 6-12) ↑ ↓: _sl_vecino (bind_class en _estilo)
     # ---------- (JMG, 10-11) icono en la bandeja del sistema y descripciones al pasar el ratón (los dos programas igual) ----------
     _TIP_CLS=("TScale","Scale","Entry","TEntry","TCombobox","TSpinbox","Spinbox","TCheckbutton","Checkbutton","TRadiobutton","Radiobutton","TButton","Button")
     @staticmethod
@@ -2051,8 +2161,77 @@ class VideoEncoderGUI:
     def _tit_ne_g(self,*ks):
         vs=[getattr(self,"var_"+k) for k in ks if hasattr(self,"var_"+k)]
         return (vs,lambda vs=vs:any(not self._tit_ne(v.get(),0) for v in vs))
+    def _salida_verde_reg(self):
+        """(JMG, 5-12) pestaña Salida: el título de cada apartado en nuestro verde si algo suyo no está como al arrancar"""
+        vd=getattr(self,"var_destino_modo",None) or getattr(self,"var_dest_modo",None)
+        if vd is None or not hasattr(self,"nb"):return
+        INT=("TCheckbutton","TRadiobutton","TCombobox","TEntry","TSpinbox","TScale","Checkbutton","Radiobutton","Entry","Spinbox","Scale")
+        def hijos(w):
+            for c in w.winfo_children():
+                yield c;yield from hijos(c)
+        def vars_de(w,todas=False,solo=False):
+            out=[]
+            for x in ([w] if solo else [w]+list(hijos(w))):
+                try:
+                    if not todas and x.winfo_class() not in INT:continue
+                except Exception:continue
+                for o in ("variable","textvariable"):
+                    try:
+                        v=str(x.cget(o))
+                        if v:out.append(v)
+                    except Exception:pass
+            return out
+        def es_tit(x):
+            try:return x.winfo_class()=="TLabel" and "bold" in str(x.cget("font")) and bool(str(x.cget("text")).strip())
+            except Exception:return False
+        tab=None
+        try:
+            for tb in self.nb.tabs():
+                t_=self.root.nametowidget(tb)
+                if str(vd) in vars_de(t_,True):tab=t_;break
+        except Exception:return
+        if tab is None:return
+        ini=getattr(self,"_sal_ini",None)
+        if ini is None:ini=self._sal_ini={}
+        L=[]
+        for w in hijos(tab):
+            if not es_tit(w):continue
+            hs=w.master.winfo_children();vs=[]
+            for x in hs[hs.index(w)+1:]:
+                if es_tit(x):break
+                if any(es_tit(y) for y in hijos(x)):   # (Julián, 6-12) un marco con el título siguiente dentro (o uno oculto): lo de antes de ese título, y para
+                    for y in hijos(x):
+                        if es_tit(y):break
+                        vs+=vars_de(y,solo=True)
+                    break
+                vs+=vars_de(x)
+            if not vs and w.master is not tab:   # (VE) el título en su propio marco: lo que viene detrás del marco
+                p_=w.master;hs=p_.master.winfo_children()
+                for x in hs[hs.index(p_)+1:]:
+                    if es_tit(x) or any(es_tit(y) for y in hijos(x)):break
+                    vs+=vars_de(x)
+            for v in vs:
+                if v not in ini:
+                    try:ini[v]=str(self.root.globalgetvar(v))
+                    except Exception:pass
+            vs=[v for v in vs if v in ini]
+            if vs:L.append((w,vs,str(w.cget("foreground"))))
+        self._sal_tits=L
+        if not getattr(self,"_sal_tick_on",False):self._sal_tick_on=True;self.root.after(1000,self._salida_verde_tick)
+    def _salida_verde_tick(self):
+        for w,vs,fg0 in getattr(self,"_sal_tits",[]):
+            try:
+                if not w.winfo_exists():continue
+                on=any(str(self.root.globalgetvar(v))!=self._sal_ini.get(v) for v in vs)
+                fg=VERDE_JMG if on else fg0
+                if str(w.cget("foreground"))!=fg:w.configure(foreground=fg)
+            except Exception:pass
+        try:self.root.after(1000,self._salida_verde_tick)
+        except Exception:pass
     def _tit_registrar(self,raiz):
         """(JMG, 21-11) el título de cada efecto, en nuestro verde cuando está puesto"""
+        try:self._salida_verde_reg()   # (JMG, 5-12) y los apartados de la pestaña Salida
+        except Exception:pass
         try:G=self._tit_grupos()
         except Exception:return
         def hijos(w):
@@ -2139,7 +2318,7 @@ class VideoEncoderGUI:
         def mas():
             try:
                 j=self._job() or {}
-                return any(ne(getattr(self,"var_"+k)) for k in VIMG_KEYS) or bool(self.var_crop_on.get()) or bool((j.get("rec") or {}).get("tramos"))
+                return any(ne(getattr(self,"var_"+k)) for k in VIMG_KEYS) or bool(self.var_crop_on.get()) or bool(self.var_a2d.get()) or bool((j.get("rec") or {}).get("tramos"))
             except Exception:return False
         return {"🎯 "+V("Calcular delay","Calculate delay"):lambda:ne(self.var_a_delay),"✂ "+V("Corregir por tramos","Fix by parts"):tr_a,
                 "🔧 "+V("Más opciones","More options"):mas}
@@ -2153,12 +2332,13 @@ class VideoEncoderGUI:
         g[V("Sincronización","Synchronization")]=([self.var_a_delay,self.var_a_fps_de,self.var_a_fps_a,self.var_a_fps_met],_sinc)
         g[V("Suavizado digital","Digital smoothing")]=n("suav");g[V("Ecualizador de 3 bandas","3-band equalizer")]=n("eq_bass","eq_mids","eq_treble")
         g[V("Double Bass","Double Bass")]=n("db");g[V("Presencia","Presence")]=n("voz","amb","efc","sub")
-        g[V("Procesado dinámico","Dynamic processing")]=([self.var_din_modo,self.var_din_ft,self.var_din_fc,self.var_din_lfe,self.var_din_techo],lambda:bool(int(self.var_din_modo.get() or 0)));g[V("Separación de canales","Channel separation")]=n("separ")
+        g[V("Procesado dinámico","Dynamic processing")]=([self.var_din_modo,self.var_din_ft,self.var_din_tr,self.var_din_fc,self.var_din_lfe,self.var_din_techo],lambda:bool(int(self.var_din_modo.get() or 0)));g[V("Separación de canales","Channel separation")]=n("separ")
         def _img():   # (JMG, 21-11) la Imagen de la pestaña Vídeo y la de «Más opciones»
-            return str(self.var_res.get())!="orig" or str(self.var_bits.get())!="auto" or str(self.var_deint.get())!="auto" or any(not self._tit_ne(getattr(self,"var_"+k).get(),0) for k in VIMG_KEYS)
-        g[V("Imagen","Picture")]=([self.var_res,self.var_bits,self.var_deint]+[getattr(self,"var_"+k) for k in VIMG_KEYS],_img)
+            return str(self.var_res.get())!="orig" or str(self.var_bits.get())!="auto" or str(self.var_deint.get())!="auto" or str(self.var_aspect.get())!="auto" or any(not self._tit_ne(getattr(self,"var_"+k).get(),0) for k in VIMG_KEYS)
+        g[V("Imagen","Picture")]=([self.var_res,self.var_bits,self.var_deint,self.var_aspect]+[getattr(self,"var_"+k) for k in VIMG_KEYS],_img)
         g[V("Color","Color")]=([self.var_color,self.var_lut,self.var_log],lambda:str(self.var_color.get())!="auto" or bool(str(self.var_lut.get()).strip()) or bool(self.var_log.get()))
         g[V("Bandas negras","Black bars")]=([self.var_crop_on],lambda:bool(self.var_crop_on.get()))
+        g["3D"]=([self.var_a2d],lambda:bool(self.var_a2d.get()))   # (JMG, 3-12)
         def _rec():
             try:return bool(((self._job() or {}).get("rec") or {}).get("tramos"))
             except Exception:return False
@@ -2281,7 +2461,7 @@ class VideoEncoderGUI:
         except Exception:pass
         if getattr(self,"procesando",False):
             ops+=[None,(V("Procesando: ","Processing: ")+f"{int(float(self.prog['value']))} %",None,G),(V("⏹ Cancelar el proceso","⏹ Cancel the process"),self._cancel)]
-        ops+=[None,(V("Al terminar:","When done:"),None,G)]
+        ops+=[None,(V("Al terminar","When done"),None,G)]
         a=self.var_al_terminar.get()
         for k,t in (("nada",T("al_nada")),("salir",T("al_salir")),("apagar",T("al_apagar")),("suspender",T("al_suspender"))):ops.append(("      "+t,lambda k=k:self._fin_poner(k),C if a==k else 0))
         ab=getattr(self,"var_abrir",None) or getattr(self,"var_abrir_dest",None)
@@ -2299,11 +2479,42 @@ class VideoEncoderGUI:
             self.root.bind_all(ev,f,add="+")
         self.root.bind_all("<ButtonPress-1>",lambda e:setattr(self,"_raton_abajo",True),add="+")   # (JMG, 22-11) para no rehacer la onda a mitad
         self.root.bind_all("<ButtonRelease-1>",lambda e:setattr(self,"_raton_abajo",False),add="+")
+    def _sl_vecino(self,e,d):
+        """(Julián, 6-12) ↑/↓ en un deslizador: pasa al de arriba (d=-1) o al de abajo (d=1) de la misma ventana; ← → mueven su valor"""
+        try:
+            w=e.widget;top=w.winfo_toplevel();x0=w.winfo_rootx()+w.winfo_width()//2;y0=w.winfo_rooty()+w.winfo_height()//2;cs=[];pila=[top]
+            while pila:
+                p=pila.pop()
+                for c in p.winfo_children():
+                    try:
+                        if c.winfo_toplevel() is not top:continue
+                        pila.append(c)
+                        if c is w or c.winfo_class()!="TScale" or not c.winfo_viewable() or c.instate(["disabled"]):continue
+                        dy=(c.winfo_rooty()+c.winfo_height()//2-y0)*d
+                        if dy>3:cs.append((dy,abs(c.winfo_rootx()+c.winfo_width()//2-x0),c))
+                    except Exception:pass
+            if cs:
+                m_=min(t[0] for t in cs)
+                min((t for t in cs if t[0]<=m_+6),key=lambda t:t[1])[2].focus_set()
+        except Exception:pass
+        return "break"
+    def _fin_bloq(self,on):
+        """(Julián, 7-12) con la ventana de combinar abierta, el «Al terminar» de la ventana principal, apagado: esa ventana tiene el suyo"""
+        self._fin_bloqueado=bool(on)
+        try:
+            w=self.cmb_fin
+            if on:w.configure(state="disabled")
+            else:w.configure(state="readonly" if (self.files or not hasattr(self,"_sin_arch")) else "disabled")
+        except Exception:pass
     def _tip_entrar(self,e):
         self._tip_quitar()
         try:
             w=e.widget
             if isinstance(w,str) or w is getattr(self,"_tip_visto",None):return   # (JMG, 26-11) ya se fue sola: hasta salir y volver a entrar
+            if getattr(self,"_bp_prev",None) is not None or getattr(self,"_combinando",False):   # (Julián, 6-12) procesando o combinando: lo apagado, sin descripción
+                try:
+                    if (w.instate(["disabled"]) if isinstance(w,ttk.Widget) else str(w.cget("state"))=="disabled"):return
+                except Exception:pass
             txt=self._tip_texto(w)
         except Exception:return
         if txt:self._tip_id=self.root.after(self._TIP_RETRASO,lambda:self._tip_mostrar(w,txt))
@@ -2386,6 +2597,7 @@ class VideoEncoderGUI:
                     c_,p=p[1:].split("@",1)
                     if c_!=cls:continue
                 if (n==p[1:]) if p.startswith("=") else n.startswith(p):return (a if es else b)+self._tip_rango(w)   # (JMG, 1-12) con su rango
+                if p.endswith(":") and n==p.lstrip("=")[:-1]:return (a if es else b)+self._tip_rango(w)   # (Julián, 7-12) etiquetas ya sin «:»
         return None
     def _tip_rango(self,w):
         """(JMG, 1-12) hasta dónde llega el deslizador (ya no va en su etiqueta): « Va de 0 a 15.»"""
@@ -2406,7 +2618,7 @@ class VideoEncoderGUI:
         (("pistas de audio","audio tracks"),"Las pistas de audio del vídeo: doble clic incluye o quita una; ⬆ ⬇ cambian el orden.","The video's audio tracks: double-click includes or removes one; ⬆ ⬇ change the order."),
         (("buscar en internet","search online"),"Busca la película en TMDB y pone de portada el póster que elijas (con el nombre «Título (Año)»).","Looks the movie up on TMDB and sets the poster you choose as the cover (named «Title (Year)»)."),
         (("procesado dinámico","dynamic processing"),"Como en Jmg AudioProcesador: Elevación sube lo flojo, Impacto hace que lo fuerte destaque. Cada grupo con su intensidad (0 = sin efecto).","As in Jmg AudioProcesador: Lift raises quiet sounds, Impact makes loud sounds stand out. Each group with its own strength (0 = no effect)."),
-        (("=front./traseros:","=front/rear:","front./traseros 0-15","front/rear 0-15"),"Intensidad en los frontales y los traseros (0 = sin efecto).","Strength on the fronts and surrounds (0 = no effect)."),
+        (("=front./tras./lat.:","=front/rear/side:","front./tras./lat. 0-15","front/rear/side 0-15"),"Intensidad en los frontales, los traseros y, con una pista 7.1, los laterales (0 = sin efecto).","Strength on the fronts, the surrounds and, with a 7.1 track, the sides (0 = no effect)."),
         (("=central:","=center:","central 0-15","center 0-15"),"Intensidad en el central, el de los diálogos (0 = sin efecto).","Strength on the center, the dialogue one (0 = no effect)."),
         (("=subwoofer:","subwoofer 0-15",),"Intensidad en el subwoofer (0 = sin efecto). Mejor a 0 si usas Double Bass.","Strength on the subwoofer (0 = no effect). Better at 0 if you use Double Bass."),
         (("separación de canales","separación","channel separation","separation"),"Más o menos separación entre izquierda y derecha (delanteros y traseros) y entre delante y detrás, sin subir el volumen. 0 = sin cambio; a la izquierda, más junto. «Auto» pone la que le va a la película.","More or less separation between left and right (fronts and surrounds) and between front and back, without raising the volume. 0 = no change; to the left, closer together. «Auto» sets the right one for the movie."),   # (JMG, 21-11)
@@ -2516,6 +2728,18 @@ class VideoEncoderGUI:
         (("subwoofer (lfe)","subwoofer (lfe)"),"Volumen del subwoofer, en dB.","Subwoofer volume, in dB."),
         (("trasero izq","surround left","surround izq"),"Volumen del altavoz trasero izquierdo, en dB.","Volume of the left surround speaker, in dB."),
         (("trasero der","surround right","surround der"),"Volumen del altavoz trasero derecho, en dB.","Volume of the right surround speaker, in dB."),
+        (("lateral izq","side left"),"Volumen del altavoz lateral izquierdo (solo con 7.1), en dB.","Volume of the left side speaker (7.1 only), in dB."),   # (JMG, 3-12)
+        (("lateral der","side right"),"Volumen del altavoz lateral derecho (solo con 7.1), en dB.","Volume of the right side speaker (7.1 only), in dB."),
+        (("@TScale@=fl","@Entry@=fl"),"Volumen del altavoz frontal izquierdo, en dB.","Volume of the front left speaker, in dB."),   # (Julián, 7-12) siglas
+        (("@TScale@=fr","@Entry@=fr"),"Volumen del altavoz frontal derecho, en dB.","Volume of the front right speaker, in dB."),   # (Julián, 7-12) siglas
+        (("@TScale@=fc","@Entry@=fc"),"Volumen del altavoz central (los diálogos), en dB.","Volume of the center (dialogue) speaker, in dB."),   # (Julián, 7-12) siglas
+        (("@TScale@=lfe","@Entry@=lfe"),"Volumen del altavoz subwoofer, en dB.","Volume of the subwoofer speaker, in dB."),   # (Julián, 7-12) siglas
+        (("@TScale@=bl","@Entry@=bl"),"Volumen del altavoz trasero izquierdo, en dB.","Volume of the left surround speaker, in dB."),   # (Julián, 7-12) siglas
+        (("@TScale@=br","@Entry@=br"),"Volumen del altavoz trasero derecho, en dB.","Volume of the right surround speaker, in dB."),   # (Julián, 7-12) siglas
+        (("@TScale@=sl","@Entry@=sl"),"Volumen del altavoz lateral izquierdo (solo con 7.1), en dB.","Volume of the left side (7.1 only) speaker, in dB."),   # (Julián, 7-12) siglas
+        (("@TScale@=sr","@Entry@=sr"),"Volumen del altavoz lateral derecho (solo con 7.1), en dB.","Volume of the right side (7.1 only) speaker, in dB."),   # (Julián, 7-12) siglas
+        (("eliminar subtítulo","delete subtitle"),"Quita el subtítulo seleccionado, del vídeo o añadido: no sale en el archivo procesado; el original no se toca.","Removes the selected subtitle, from the video or added: it is not in the processed file; the original is not touched."),
+        (("@TLabel@=subtítulos","@TLabel@=subtitles"),"Los subtítulos del vídeo: doble clic incluye o quita uno; ⬆ ⬇ cambian el orden.","The video's subtitles: double-click includes or removes one; ⬆ ⬇ change the order."),
         (("volumen por canal","volume per channel"),"El volumen de cada altavoz por separado. «Auto» los equilibra entre todos (el central no se toca; el subwoofer, un poco por debajo).","The volume of each speaker separately. «Auto» balances them all (the center is not touched; the subwoofer, a little below)."),
         # --- sincronización ---
         (("sincronización del subtítulo","sincronización","synchronization"),"Para que la pista vaya a la vez que la imagen: framerate y delay.","So the track goes with the picture: framerate and delay."),
@@ -2553,7 +2777,7 @@ class VideoEncoderGUI:
         (("gama dinámica","dynamic range"),"Aumenta el contraste: los sonidos flojos bajan y los fuertes se quedan igual. Esconde ruidos y eco.","Increases the contrast: quiet sounds go down and loud ones stay. Hides noise and echo."),
         (("procesado dinámico","dynamic processing"),"Elevación (sube lo flojo), Impacto (lo fuerte destaca) o las dos cosas, por grupos de altavoces.","Elevation (raises the quiet), Impact (the loud stands out) or both, per speaker group."),
         (("modo:","mode:"),"1 Elevación: sube lo flojo · 2 Impacto: lo fuerte destaca · 3 las dos cosas.","1 Elevation: raises the quiet · 2 Impact: the loud stands out · 3 both."),
-        (("front./traseros","front/rear"),"Intensidad para los delanteros y traseros (0 = sin efecto).","Strength for the fronts and surrounds (0 = no effect)."),
+        (("front./tras./lat.","front/rear/side"),"Intensidad para los delanteros, los traseros y, con una pista 7.1, los laterales (0 = sin efecto).","Strength for the fronts, the surrounds and, with a 7.1 track, the sides (0 = no effect)."),
         (("central 0-10","center 0-10"),"Intensidad para el central (0 = sin efecto).","Strength for the center (0 = no effect)."),
         (("=central","=center"),"Solo el canal central, el de los diálogos.","Only the center channel, the dialogue one."),
         (("=frontales","=front"),"El grupo de los altavoces delanteros.","The front speakers group."),
@@ -2633,11 +2857,17 @@ class VideoEncoderGUI:
         (("aquí","here"),"Pone el momento de la barra.","Sets the moment of the bar."),
         (("añadir tramo","add part"),"Añade el trozo de Inicio a Fin.","Adds the part from Start to End."),
         (("sin recorte","no trim"),"Quita todos los tramos: el vídeo entero.","Removes all parts: the whole video."),
+        (("fundido entre tramos","fade between parts"),"Medio segundo de fundido a negro, en la imagen y en el sonido, donde se unen los tramos. Solo con el vídeo recomprimido.","Half a second of fade to black, in the picture and in the sound, where the parts are joined. Only with the video re-encoded."),
         (("brillo","brightness"),"Más claro u oscuro.","Lighter or darker."),
+        (("@TLabel@=imagen","@TLabel@=picture"),"Los ajustes de la imagen: brillo, contraste, saturación, tono, nitidez y ruido.","The picture settings: brightness, contrast, saturation, hue, sharpness and noise."),   # (JMG, 3-12)
+        (("=tono","=hue"),"Tinte, como el de la tele: hacia la izquierda, más verde; hacia la derecha, más rojo. Se mira en la piel. Es sensible: 1 o 2 pasos suelen bastar.","Tint, like the TV one: to the left, greener; to the right, redder. Judge it on skin. It is sensitive: 1 or 2 steps are usually enough."),
+        (("@TLabel@=3d",),"Para una película en 3D (las dos imágenes en cada fotograma): «3D → 2D» la deja como una película normal.","For a 3D movie (both pictures in each frame): «3D → 2D» turns it into a normal movie."),
+        (("proporción","aspect ratio"),"Con qué forma se ve la imagen. Auto: la del original. Las demás no recortan ni añaden bandas: cambian cómo se estira al verla (obliga a recomprimir).","The shape the picture is shown with. Auto: the original's. The others do not crop or add bars: they change how it is stretched when shown (it requires re-encoding)."),
         (("contraste","contrast"),"Más o menos diferencia entre lo claro y lo oscuro.","More or less difference between light and dark."),
         (("saturación","saturation"),"Colores más vivos o más apagados.","More vivid or duller colours."),
         (("nitidez","sharpness"),"Imagen más definida o más suave.","Sharper or softer picture."),
         (("quitar ruido","denoise"),"Quita el grano y el ruido de la imagen.","Removes grain and noise from the picture."),
+        (("3d → 2d",),"Para ver una película 3D (lado a lado o arriba y abajo) en una tele normal: se queda con la imagen del ojo izquierdo, a pantalla completa, y el archivo sale marcado como normal. En las de «mitad de resolución» (Half-SBS), cada ojo tiene la mitad del detalle horizontal.","To watch a 3D film (side by side or top and bottom) on a normal TV: keeps the left-eye picture, full screen, and the file is marked as normal. In «half resolution» ones (Half-SBS), each eye has half the horizontal detail."),
         (("bandas negras","black bars"),"Las franjas negras de arriba y abajo (o los lados).","The black bars at the top and bottom (or the sides)."),
         (("quitarlas","remove them"),"Recorta las bandas negras.","Crops the black bars."),
         (("detectar","detect"),"Busca otra vez las bandas negras.","Looks for the black bars again."),
@@ -2761,7 +2991,7 @@ class VideoEncoderGUI:
         ttk.Label(f,text=V(*sp["nota"]),foreground=CA,font=("",8,"italic"),wraplength=560,justify="left").grid(row=1,column=0,columnspan=2,sticky="w",pady=(2,8))
         cbs={};r=2
         for k,es,en,ops,te,tn in sp["ops"]:
-            lb=ttk.Label(f,text=V(es,en));lb.grid(row=r,column=0,sticky="w",pady=(4,0))
+            lb=ttk.Label(f,text=V(es,en).rstrip(":"));lb.grid(row=r,column=0,sticky="w",pady=(4,0))
             vals=[V(x,y) for _,x,y in ops]
             cb=ttk.Combobox(f,values=vals,width=max(12,max(len(v) for v in vals)+1),state="readonly");cb.grid(row=r,column=1,sticky="w",padx=8,pady=(4,0))
             cb.current(next((n for n,(v_,_,_) in enumerate(ops) if v_==a.get(k)),0));cbs[k]=(cb,ops)
@@ -2769,7 +2999,7 @@ class VideoEncoderGUI:
             r+=1
         vex=tk.StringVar(value=a.get("extra",""))
         if sp.get("extra"):
-            lb=ttk.Label(f,text=V(*sp["extra"]));lb.grid(row=r,column=0,sticky="w",pady=(12,0))
+            lb=ttk.Label(f,text=V(*sp["extra"]).rstrip(":"));lb.grid(row=r,column=0,sticky="w",pady=(12,0))
             en_=tk.Entry(f,textvariable=vex,width=48,bg=CDN,fg=CT,insertbackground=CT,relief="flat",highlightthickness=1,highlightbackground=CSB,highlightcolor=CID)
             en_.grid(row=r,column=1,sticky="w",padx=8,pady=(12,0),ipady=3);r+=1
             for w_ in (lb,en_):self._ayuda_flotante(w_,V("Para expertos: se añaden tal cual a la orden de FFmpeg de este códec.","For experts: added as they are to this codec's FFmpeg command."))
@@ -2816,14 +3046,28 @@ class VideoEncoderGUI:
         ttk.Label(top,text=f"{icono}  {titulo}",font=("",11,"bold"),foreground=color,background=CF).pack(pady=(20,8),padx=25,anchor="w")
         ttk.Label(top,text=mensaje,font=("",10),background=CF,foreground=CT,justify="left",wraplength=720).pack(pady=(0,15),padx=25,anchor="w")
         bf=tk.Frame(top,bg=CF);bf.pack(side="bottom",fill="x",pady=(10,20))
-        ttk.Button(bf,text=T("cerrar"),command=top.destroy).pack(ipadx=15,ipady=3)
+        _g=None   # (JMG, 4-12) si otra ventana tiene los clics (Combinar...), «Cerrar» no los recibía: los toma esta y los devuelve
+        try:_g=self.root.grab_current()
+        except Exception:pass
+        def _cer(*a):
+            try:
+                if top.winfo_exists():top.destroy()
+            except Exception:pass
+            try:
+                if _g is not None and _g.winfo_exists() and _g.winfo_viewable():_g.grab_set()
+            except Exception:pass
+        ttk.Button(bf,text=T("cerrar"),command=_cer).pack(ipadx=15,ipady=3)
+        top.protocol("WM_DELETE_WINDOW",_cer)
+        if _g is not None:
+            try:top.after(80,lambda:top.winfo_exists() and top.grab_set())
+            except Exception:pass
         try:
             top.update_idletasks();self.root.update_idletasks()
             w=max(460,top.winfo_reqwidth()+24);h=max(190,top.winfo_reqheight()+10)
             x=self.root.winfo_rootx()+(self.root.winfo_width()-w)//2;y=self.root.winfo_rooty()+(self.root.winfo_height()-h)//2
             top.geometry(f"{w}x{h}+{max(0,x)}+{max(0,y)}")
         except Exception:pass
-        try:top.after(seg*1000,lambda:top.winfo_exists() and top.destroy())
+        try:top.after(seg*1000,lambda:top.winfo_exists() and _cer())
         except Exception:pass
     def _confirm(self,titulo,mensaje,detalle=None):
         res={"v":False}
@@ -3029,9 +3273,9 @@ class VideoEncoderGUI:
         self._tmdb_top=top
         cab=ttk.Frame(top);cab.pack(fill="x",padx=12,pady=(12,6))
         vt=tk.StringVar(value=t0);va=tk.StringVar(value=a0)
-        ttk.Label(cab,text=V_("Película:","Movie:")).pack(side="left")
+        ttk.Label(cab,text=V_("Película","Movie")).pack(side="left")
         e1=self._tmdb_entrada(cab,vt,38);e1.pack(side="left",padx=6,ipady=3)
-        ttk.Label(cab,text=V_("Año:","Year:")).pack(side="left",padx=(8,0))
+        ttk.Label(cab,text=V_("Año","Year")).pack(side="left",padx=(8,0))
         e2=self._tmdb_entrada(cab,va,6);e2.pack(side="left",padx=6,ipady=3)
         bb=ttk.Button(cab,text="🔍 "+V_("Buscar","Search"));bb.pack(side="left",padx=6)
         pie=ttk.Frame(top);pie.pack(side="bottom",fill="x",padx=12,pady=(6,12))
@@ -3052,7 +3296,14 @@ class VideoEncoderGUI:
         def rueda(e_):
             try:cv.yview_scroll(int(-e_.delta/120) or (-1 if e_.delta>0 else 1),"units")
             except Exception:pass
-        cv.bind("<Enter>",lambda e_:cv.bind_all("<MouseWheel>",rueda));cv.bind("<Leave>",lambda e_:cv.unbind_all("<MouseWheel>"))
+        def _rd_fuera(e_):   # (JMG, 5-12) al pasar del fondo a un póster también llega «Leave»: solo se suelta si sale de verdad
+            try:
+                w_=cv.winfo_containing(e_.x_root,e_.y_root)
+                if w_ is not None and str(w_).startswith(str(cv)):return
+            except Exception:pass
+            cv.unbind_all("<MouseWheel>")
+        cv.bind("<Enter>",lambda e_:cv.bind_all("<MouseWheel>",rueda));cv.bind("<Leave>",_rd_fuera)
+        top.bind("<Destroy>",lambda e_:e_.widget is top and cv.unbind_all("<MouseWheel>"),add="+")
         res=[];sel={"p":None,"w":None};fotos=[];gen=[0]
         def hilo(f,ok):
             def run():
@@ -3160,7 +3411,7 @@ class VideoEncoderGUI:
         """Ayuda en 9 idiomas: selector arriba, texto con titulos en negrita y enlaces clicables"""
         top=tk.Toplevel(self.root);top.title(T("ayuda_titulo"));top.geometry("820x740");top.configure(bg=CF);top.transient(self.root)
         cab=ttk.Frame(top);cab.pack(fill="x",padx=14,pady=(12,6))
-        ttk.Label(cab,text="🌐 "+self._vt("Idioma de la ayuda:","Help language:")).pack(side="left",padx=(0,8))
+        ttk.Label(cab,text="🌐 "+self._vt("Idioma de la ayuda","Help language")).pack(side="left",padx=(0,8))
         nombres=[n for _,n in AYUDA_IDIOMAS];cods=[c for c,_ in AYUDA_IDIOMAS]
         si_=_idioma_sistema()   # (JMG, 13-11) con la interfaz en inglés, la ayuda en el idioma de Windows si lo tiene (ruso, hindi...)
         lg=getattr(self,"_ayuda_lg",None) or ("es" if IDIOMA=="es" else (si_ if (si_ in cods and si_ not in ("es","en")) else (IDIOMA if IDIOMA in cods else "es")))
@@ -3253,10 +3504,10 @@ class VideoEncoderGUI:
         self.var_vcodec=tk.StringVar(value="copy");self.var_vmotor=tk.StringVar(value="cpu");self.var_vmodo=tk.StringVar(value="b")
         self.var_crf=tk.IntVar(value=22);self.var_kbps=tk.IntVar(value=6000);self.var_2pass=tk.BooleanVar(value=True)
         self.var_vel=tk.StringVar(value="media");self.var_res=tk.StringVar(value="orig");self.var_bits=tk.StringVar(value="auto")
-        self.var_color=tk.StringVar(value="auto");self.var_lut=tk.StringVar(value="");self.var_deint=tk.StringVar(value="auto")
+        self.var_color=tk.StringVar(value="auto");self.var_lut=tk.StringVar(value="");self.var_deint=tk.StringVar(value="auto");self.var_aspect=tk.StringVar(value="auto")   # (JMG, 3-12) Proporción
         self.var_ini=tk.StringVar(value="");self.var_fin=tk.StringVar(value="");self.var_log=tk.BooleanVar(value=False)
         for k in VIMG_KEYS:setattr(self,"var_"+k,tk.IntVar(value=0))
-        self.var_crop_on=tk.BooleanVar(value=False)
+        self.var_crop_on=tk.BooleanVar(value=False);self.var_a2d=tk.BooleanVar(value=False)   # (JMG, 3-12) 3D → 2D
     def _vars_audio(self):
         self.var_a_lang=tk.StringVar(value="");self.var_a_tit=tk.StringVar(value="");self.var_a_cod=tk.StringVar(value="copy")
         self.var_a_kbps=tk.StringVar(value="");self.var_a_def=tk.BooleanVar(value=False);self.var_a_incl=tk.BooleanVar(value=True)
@@ -3396,7 +3647,7 @@ class VideoEncoderGUI:
         self._ayuda_flotante(self.btn_pausa,self._vt("Para el procesado sin perder nada;\n«▶ Continuar» lo sigue donde estaba.","Pauses the processing without losing anything;\n«▶ Resume» carries on where it was."))
         if not getattr(self,"_pausa_tick_on",False):self._pausa_tick_on=True;self.root.after(500,self._pausa_tick)
         self.btn_c=ttk.Button(bot,text=T("cancelar"),command=self._cancel,state="disabled");self.btn_c.pack(side="left",padx=4)
-        self.btn_rst=ttk.Button(bot,text=T("resetear"),command=self._rst);self.btn_rst.pack(side="left",padx=4)
+        self.btn_rst=ttk.Button(bot,text=T("resetear"),command=self._rst);self.btn_rst.pack(side="left",padx=4);self._btn_rst_=self.btn_rst
         self.chk_rst_all=ttk.Checkbutton(bot,text=self._vt("Todo","All"),variable=self.var_reset_all,style="G.TCheckbutton",command=lambda:self._refrescar_estado());self.chk_rst_all.pack(side="left",padx=(0,4))
         self._ayuda_flotante(self.btn_rst,self._vt("Vuelve a poner los ajustes automáticos del vídeo activo;\ncon «Todo», todos los ajustes y la Salida a los de fábrica; la lista se queda\n(«↶ Deshacer» lo recupera).","Puts back the automatic settings of the active video;\nwith «All», every setting and the Output back to their defaults; the list stays\n(«↶ Undo» brings it back)."))
         self.btn_ud=ttk.Button(bot,text="↶ "+self._vt("Deshacer","Undo"),command=lambda:self._ud_boton(-1),state="disabled");self.btn_ud.pack(side="left",padx=(8,2))
@@ -3427,19 +3678,21 @@ class VideoEncoderGUI:
         self.vpan.add(top,minsize=120,stretch="never",padx=10,pady=4,height=320)
         self.vpan.add(nbo,minsize=120,stretch="always",padx=10,pady=4)
         self.vpan.bind("<Configure>",self._ajustar_pestana_luego,add="+")   # (JMG, 21-11) las pestañas, a su altura justa
+        self.vpan.bind("<ButtonRelease-1>",self._pan_soltar,add="+")   # (JMG, 4-12) puestas a mano: ahí se quedan
+        self.vpan.bind("<ButtonPress-1>",self._sash_parar,add="+")   # (JMG, 4-12) cogido a mano: nada lo mueve por debajo
         self.vpan.lower();top.lift();nbo.lift();self._vp_top=top;self._vp_nb=nbo
         self.root.after(300,self._alto_inicio);self.root.after(600,self._auto_bucle)
         self._tvideo();self._taudio();self._tsubs();self._tsal();self._tlog()
         self._tab_log_w=self.nb.tabs()[-1]
         self._avz=None;self._av_video();self._av_audio()   # «Opciones avanzadas»: se abren en lugar de la lista y las pestañas
-        self.nb.bind("<<NotebookTabChanged>>",self._tab_cambio,add="+")
+        self.nb.bind("<<NotebookTabChanged>>",self._tab_cambio,add="+");self.root.after(800,self._vis_bloq_tick)
         self._pintar_trabajo()
     _AJ_MIN_ARRIBA=200
     def _ajustar_pestana(self,e=None):
         """(JMG, 21-11) el panel de las pestañas a la altura justa; (JMG, 28-11) todas con la misma, la de la más alta (Visualización
         aparte): al cambiar de pestaña no se mueve nada. La parte de arriba (archivos) se queda con el resto y no baja de _AJ_MIN_ARRIBA
         (si no cabe, sale la barra de la pestaña)"""
-        if getattr(self,"_aj_p",False):return
+        if getattr(self,"_aj_p",False) or getattr(self,"_sash_mano",False) or getattr(self,"_sash_arr",False):return   # (JMG, 4-12) bajadas a mano: se quedan ahí hasta cambiar de pestaña; y mientras se arrastra, nada
         self._aj_p=True
         try:
             if hasattr(self,"_vpan_ctx") and self._vpan_ctx()=="vis":return
@@ -3449,7 +3702,7 @@ class VideoEncoderGUI:
             if inner is None or not inner.winfo_exists():return
             cv=inner.master;self.root.update_idletasks()
             if cv.winfo_height()<20 or self.vpan.winfo_height()<200:return
-            alto=max([w_.winfo_reqheight() for w_ in getattr(self,"_tab_in",{}).values() if w_.winfo_exists()]+[inner.winfo_reqheight()])   # (JMG, 28-11) la más alta
+            alto=max([w_.winfo_reqheight() for w_ in getattr(self,"_tab_in",{}).values() if w_.winfo_exists() and w_.winfo_toplevel()==self.root]+[inner.winfo_reqheight()])   # (JMG, 28-11) la más alta; (4-12) solo las de la ventana principal
             sobra=cv.winfo_height()-alto
             if abs(sobra)<=2:return
             y=self.vpan.sash_coord(0)[1];h=self.vpan.winfo_height()
@@ -3457,6 +3710,16 @@ class VideoEncoderGUI:
             if abs(nuevo-y)>1:self._sash_suave(nuevo)   # (JMG, 1-12) transición suave, no de golpe
         except Exception:pass
         finally:self._aj_p=False
+    def _pan_soltar(self,e=None):
+        """(JMG, 4-12) el divisor soltado a mano: las pestañas se quedan donde las deja el usuario hasta que cambie de pestaña"""
+        self._sash_arr=False;self._sash_parar();self._sash_mano=True   # (JMG, 4-12 tarde) y lo que se pidió mientras se arrastraba no sigue
+    def _sash_parar(self,e=None):
+        """(JMG, 4-12) el divisor cogido con el ratón: la transición suave que estuviera en marcha se para (si no, peleaba con la mano)"""
+        if e is not None:self._sash_arr=True   # (JMG, 4-12 tarde) arrastrando: el ajuste automático espera
+        try:
+            if getattr(self,"_ss_id",None):self.root.after_cancel(self._ss_id)
+        except Exception:pass
+        self._ss_id=None
     def _sash_suave(self,nuevo):
         """(JMG, 1-12) lo que crece o encoge, con una transición suave (unos 300 ms) y no de golpe"""
         if getattr(self,"_ss_id",None) and abs(int(getattr(self,"_ss_dest",-99))-int(nuevo))<=2:return   # (JMG, 1-12) ya va hacia ahí: sin volver a empezar (era el tirón)
@@ -3466,15 +3729,15 @@ class VideoEncoderGUI:
         self._ss_id=None;self._ss_dest=int(nuevo)
         try:y0=self.vpan.sash_coord(0)[1]
         except Exception:return
-        n=30;ult=[y0]
-        def paso(i):
+        ult=[y0];dur=_dur_suave(nuevo-y0);t0=time.perf_counter()   # (JMG, 3-12) «superrr suave»: por tiempo y con curva de seno
+        def paso():
             try:
-                t=i/float(n);t=1-((2-2*t)**3)/2 if t>=0.5 else 4*t*t*t   # (JMG, 1-12) más suave: entra despacio y frena del todo al final
-                y_=int(round(y0+(nuevo-y0)*t))
+                t=(time.perf_counter()-t0)/dur
+                y_=int(round(y0+(nuevo-y0)*_ease_suave(t)))
                 if y_!=ult[0]:self.vpan.sash_place(0,0,y_);ult[0]=y_
-                self._ss_id=self.root.after(15,paso,i+1) if i<n else None
+                self._ss_id=self.root.after(10,paso) if t<1.0 else None
             except Exception:self._ss_id=None
-        paso(1)
+        paso()
     def _ancho_suave(self,w1,fin=None):
         """(JMG, 1-12) la ventana se ensancha poco a poco (unos 300 ms); al acabar, fin()"""
         try:
@@ -3485,16 +3748,7 @@ class VideoEncoderGUI:
                 try:fin()
                 except Exception:pass
             return
-        n=30
-        def paso(i):
-            t=i/float(n);t=1-((2-2*t)**3)/2 if t>=0.5 else 4*t*t*t   # (JMG, 1-12) más suave y sin tirón al final
-            try:self.root.geometry("%dx%d+%d+%d"%(int(round(w0+(w1-w0)*t)),h,x,y))
-            except Exception:pass
-            if i<n:self.root.after(15,paso,i+1)
-            elif fin:
-                try:fin()
-                except Exception:pass
-        paso(1)
+        _geo_suave(self.root,w1,h,x,y,fin)   # (JMG, 3-12) «superrr suave»
     def _ajustar_pestana_luego(self,e=None):
         try:
             if getattr(self,"_aj_id",None):self.root.after_cancel(self._aj_id)
@@ -3547,13 +3801,13 @@ class VideoEncoderGUI:
         o=ttk.Frame(self.nb);self.nb.add(o,text=T("t_video"))
         f=self._scroll(o);L,R=self._dos_cols(f);V_=self._vt
         self._sec(L,0,V_("Códec de vídeo","Video codec"),"video")
-        self.cb_vcod=self._combo(self._fila(L,1,V_("Códec:","Codec:")),VCODECS,self.var_vcodec,28);self.cb_vcod.pack(side="left")
+        self.cb_vcod=self._combo(self._fila(L,1,V_("Códec","Codec")),VCODECS,self.var_vcodec,28);self.cb_vcod.pack(side="left")
         self.btn_vopc=ttk.Button(self.cb_vcod.master,text="⚙",width=3,command=self._opc_video);self.btn_vopc.pack(side="left",padx=(4,0))   # (JMG, 12-11)
         self._ayuda_flotante(self.btn_vopc,V_("Opciones avanzadas del códec (lo más importante: ajuste, perfil, fotogramas clave...)","Advanced codec options (the most important: tune, profile, keyframes...)"))
         for v_ in (self.var_vcodec,self.var_vmotor):self._tra(v_,lambda *a:self._opc_v_estado(),self.btn_vopc)
         self._tra(self.var_vcodec,self._vvc_def,self.cb_vcod)   # (JMG, 23-11) VVC: una pasada y «Rápida» por defecto
         self._tra(self.var_vcodec,lambda *a:self.root.after(50,self._nom_pintar),self.cb_vcod)   # (JMG, 29-11) el nombre automático lleva el códec
-        fm=self._fila(L,2,V_("Codificar con:","Encode with:"))
+        fm=self._fila(L,2,V_("Codificar con","Encode with"))
         self.rb_motor={}
         for k,t in (("cpu","CPU"),("nvidia","NVIDIA"),("amd","AMD"),("intel","INTEL"),("vulkan","Vulkan")):   # (JMG, 24-11) INTEL en mayúsculas   # (JMG, 21-11) + Intel y Vulkan
             self.rb_motor[k]=ttk.Radiobutton(fm,text=t,variable=self.var_vmotor,value=k,command=lambda k=k:self._motor_elegido(k),style={"nvidia":"Nv.G.TRadiobutton","amd":"Amd.G.TRadiobutton","cpu":"Cpu.G.TRadiobutton","intel":"Intel.G.TRadiobutton","vulkan":"Vk.G.TRadiobutton"}.get(k,"G.TRadiobutton"));self.rb_motor[k].pack(side="left",padx=(0,6))
@@ -3562,23 +3816,28 @@ class VideoEncoderGUI:
         fq=ttk.Frame(L);fq.grid(row=5,column=0,columnspan=3,sticky="w",padx=2)
         self.rb_q=ttk.Radiobutton(fq,text=V_("Calidad constante","Constant quality"),variable=self.var_vmodo,value="q",style="G.TRadiobutton");self.rb_q.pack(side="left",padx=(0,10))
         self.rb_b=ttk.Radiobutton(fq,text=V_("Bitrate (tamaño fijo)","Bitrate (fixed size)"),variable=self.var_vmodo,value="b",style="G.TRadiobutton");self.rb_b.pack(side="left")
-        self.sl_crf=self._sl(L,V_("Calidad (menos = mejor)","Quality (lower = better)"),self.var_crf,0,51,6,d=22)
-        self.sl_kbps=self._sl(L,V_("Bitrate (kbps)","Bitrate (kbps)"),self.var_kbps,300,60000,7,d=6000,step=100)
+        self.sl_crf=self._sl(L,V_("Calidad (menos = mejor)","Quality (lower = better)"),self.var_crf,0,51,6,d=22,ancho=True)
+        self.sl_kbps=self._sl(L,V_("Bitrate (kbps)","Bitrate (kbps)"),self.var_kbps,300,60000,7,d=6000,step=100,ancho=True)
         self.chk_2p=ttk.Checkbutton(L,text=self._vt("Dos pasadas (más lento, reparte mejor el bitrate)","Two passes (slower, spreads the bitrate better)"),variable=self.var_2pass,style="G.TCheckbutton");self.chk_2p.grid(row=8,column=0,columnspan=3,sticky="w")
-        self.cb_vel=self._combo(self._fila(L,9,V_("Velocidad:","Speed:")),[("lenta",V_("Lenta (mejor calidad)","Slow (best quality)")),("media",V_("Media","Medium")),("rapida",V_("Rápida","Fast"))],self.var_vel,24);self.cb_vel.pack(side="left")
+        self.cb_vel=self._combo(self._fila(L,9,V_("Velocidad","Speed")),[("lenta",V_("Lenta (mejor calidad)","Slow (best quality)")),("media",V_("Media","Medium")),("rapida",V_("Rápida","Fast"))],self.var_vel,24);self.cb_vel.pack(side="left")
         self.lbl_vest=ttk.Label(L,text="",foreground=CID,font=("",9),wraplength=520,justify="left");self.lbl_vest.grid(row=10,column=0,columnspan=3,sticky="w",padx=6,pady=(6,2))
         self._nota(L,11,V_("«Auto» pone H.265 / HEVC con el bitrate según la película, en dos pasadas y a velocidad lenta. Pulsado otra vez sin tocar nada, vuelve a Passthrough. Todo se puede cambiar a mano.",
                           "«Auto» sets H.265 / HEVC with the bitrate for the movie, in two passes and at slow speed. Pressed again without touching anything, it goes back to Passthrough. Everything can be changed by hand."),wrap=520)
         self._sec(R,0,V_("Imagen","Picture"))
-        self.cb_res=self._combo(self._fila(R,1,V_("Resolución:","Resolution:")),[("orig",V_("Igual que el original","Same as the original")),("2160","2160p (4K)"),("1440","1440p"),("1080","1080p (Full HD)"),("720","720p (HD)"),("576","576p (PAL)"),("480","480p (NTSC)")],self.var_res,24);self.cb_res.pack(side="left")
-        self.cb_bits=self._combo(self._fila(R,2,V_("Profundidad:","Bit depth:")),[("auto","Auto"),("8","8 bits"),("10","10 bits")],self.var_bits,24);self.cb_bits.pack(side="left")
-        self.cb_deint=self._combo(self._fila(R,3,V_("Desentrelazar:","Deinterlace:")),[("auto",V_("Auto (si el vídeo lo necesita)","Auto (if the video needs it)")),("si",V_("Sí","Yes")),("no","No")],self.var_deint,24);self.cb_deint.pack(side="left")
-        fa=ttk.Frame(R);fa.grid(row=4,column=0,columnspan=3,sticky="w",padx=5,pady=(4,0))
+        self.cb_res=self._combo(self._fila(R,1,V_("Resolución","Resolution")),[("orig",V_("Igual que el original","Same as the original")),("2160","2160p (4K)"),("1440","1440p"),("1080","1080p (Full HD)"),("720","720p (HD)"),("576","576p (PAL)"),("480","480p (NTSC)")],self.var_res,24);self.cb_res.pack(side="left")
+        self.cb_bits=self._combo(self._fila(R,2,V_("Profundidad","Bit depth")),[("auto","Auto"),("8","8 bits"),("10","10 bits")],self.var_bits,24);self.cb_bits.pack(side="left")
+        self.cb_deint=self._combo(self._fila(R,3,V_("Desentrelazar","Deinterlace")),[("auto",V_("Auto (si el vídeo lo necesita)","Auto (if the video needs it)")),("si",V_("Sí","Yes")),("no","No")],self.var_deint,24);self.cb_deint.pack(side="left")
+        _r4=ttk.Frame(R);_r4.grid(row=4,column=0,columnspan=3,sticky="w")   # (JMG, 3-12) «Proporción:» y debajo «Más opciones»
+        _fp=ttk.Frame(_r4);_fp.pack(anchor="w",padx=5,pady=3);ttk.Label(_fp,text=V_("Proporción","Aspect ratio"),width=14,anchor="w").pack(side="left")
+        self.cb_aspect=self._combo(_fp,[("auto","Auto"),("16/9","16:9"),("4/3","4:3"),("1.85","1,85:1"),("2.39","2,39:1"),("21/9","21:9"),("1","1:1")],self.var_aspect,24);self.cb_aspect.pack(side="left")
+        fa=ttk.Frame(_r4);fa.pack(anchor="w",padx=5,pady=(4,0))
         ttk.Button(fa,text="🔧 "+V_("Más opciones","More options"),command=lambda:self._avz_mostrar("v")).pack(side="left")
+        self.lbl_rec_main=ttk.Label(fa,text="",foreground=CID,font=("",9,"bold"));self.lbl_rec_main.pack(side="left",padx=(8,0))   # (JMG, 4-12) el recorte, a la vista
+        self._ayuda_flotante(self.lbl_rec_main,V_("Los tramos que salen del vídeo, puestos en «🔧 Más opciones». Se unen en orden en un solo vídeo.","The parts that come out of the video, set in «🔧 More options». They are joined in order into one video."))
         ttk.Label(fa,text=V_("antes / después, recorte, brillo, nitidez, bandas negras y reproducir","before / after, trimming, brightness, sharpness, black bars and play"),foreground=CA,font=("",8,"italic")).pack(side="left",padx=8)
         self._sec(R,5,V_("Color","Color"),raya=True)
         self.lbl_csrc=ttk.Label(R,text="",foreground=CID);self.lbl_csrc.grid(row=6,column=0,columnspan=3,sticky="w",padx=6,pady=(0,2))
-        self.cb_color=self._combo(self._fila(R,7,V_("Color de salida:","Output color:")),[("auto",V_("Igual que el original","Same as the original")),("sdr",V_("SDR (BT.709): convierte HDR a SDR","SDR (BT.709): converts HDR to SDR"))],self.var_color,30);self.cb_color.pack(side="left")
+        self.cb_color=self._combo(self._fila(R,7,V_("Color de salida","Output color")),[("auto",V_("Igual que el original","Same as the original")),("sdr",V_("SDR (BT.709): convierte HDR a SDR","SDR (BT.709): converts HDR to SDR"))],self.var_color,30);self.cb_color.pack(side="left")
         self.chk_log=ttk.Checkbutton(R,text=V_("Es un vídeo logarítmico (S-Log, V-Log, C-Log...)","It is a log video (S-Log, V-Log, C-Log...)"),variable=self.var_log,style="G.TCheckbutton");self.chk_log.grid(row=8,column=0,columnspan=3,sticky="w")
         fl=self._fila(R,9,"LUT (.cube):")
         self.en_lut=self._entry(fl,self.var_lut,24);self.en_lut.pack(side="left",ipady=2)
@@ -3586,13 +3845,13 @@ class VideoEncoderGUI:
         self.bt_lutx=ttk.Button(fl,text="✖",width=3,command=lambda:self.var_lut.set(""));self.bt_lutx.pack(side="left")
         self._nota(R,10,V_("El color solo se activa si hace falta: con HDR, para pasarlo a SDR; con vídeo logarítmico de cámara, para su LUT (si el programa no lo detecta, marca la casilla). Dolby Vision: se conserva la capa HDR10.",
                            "Color is only enabled when needed: with HDR, to turn it into SDR; with camera log video, for its LUT (if the program does not detect it, tick the box). Dolby Vision: the HDR10 layer is kept."),wrap=440)
-        for v in (self.var_vcodec,self.var_vmotor,self.var_vmodo,self.var_crf,self.var_kbps,self.var_2pass,self.var_vel,self.var_res,self.var_bits,self.var_color,self.var_lut,self.var_deint,self.var_log):
+        for v in (self.var_vcodec,self.var_vmotor,self.var_vmodo,self.var_crf,self.var_kbps,self.var_2pass,self.var_vel,self.var_res,self.var_bits,self.var_color,self.var_lut,self.var_deint,self.var_log,self.var_aspect):
             self._tra(v,lambda *a:self._cambio(),o)
     def _taudio(self):
         o=ttk.Frame(self.nb);self.nb.add(o,text=T("t_audio"))
         f=self._scroll(o);V_=self._vt
         top=ttk.Frame(f);top.grid(row=0,column=0,columnspan=3,sticky="ew",padx=6,pady=(6,2))
-        ttk.Label(top,text=V_("Pistas de audio (doble clic = incluir o no)","Audio tracks (double-click = include or not)"),font=("",10,"bold")).pack(anchor="w",pady=(0,4))
+        ttk.Label(top,text=V_("Pistas de audio","Audio tracks"),font=("",10,"bold")).pack(anchor="w",pady=(0,4))   # (JMG, 3-12) sin paréntesis: el doble clic, en su descripción
         tw=ttk.Frame(top);tw.pack(fill="x")
         cols=("incl","n","lang","tit","orig","ch","sal")
         self.tv_a=ttk.Treeview(tw,columns=cols,show="headings",height=4,selectmode="browse")
@@ -3605,21 +3864,25 @@ class VideoEncoderGUI:
         ttk.Button(bb,text="⬆",width=3,command=lambda:self._mover("a",-1)).pack(pady=1)
         ttk.Button(bb,text="⬇",width=3,command=lambda:self._mover("a",1)).pack(pady=1)
         ed=ttk.Frame(top);ed.pack(fill="x",pady=(6,0))
-        ttk.Label(ed,text=V_("Idioma:","Language:")).pack(side="left")
+        ttk.Label(ed,text=V_("Idioma","Language")).pack(side="left")
         ttk.Combobox(ed,textvariable=self.var_a_lang,values=IDIOMAS_PISTA,width=6).pack(side="left",padx=(2,10))
-        ttk.Label(ed,text=V_("Título:","Title:")).pack(side="left")
+        ttk.Label(ed,text=V_("Título","Title")).pack(side="left")
         self._entry(ed,self.var_a_tit,24).pack(side="left",padx=(2,10),ipady=2)
-        ttk.Label(ed,text=V_("Códec:","Codec:")).pack(side="left")
+        ttk.Label(ed,text=V_("Códec","Codec")).pack(side="left")
         ops_a=[]   # (JMG, 9-11) «Aften Dolby Digital» (por defecto) y el AC3 de FFmpeg
         for k_,t_ in ACODECS:ops_a+=([("aften","Aften Dolby Digital (AC3)"),("ac3","AC3 (Dolby Digital) · FFmpeg")] if k_=="ac3" else [(k_,t_)])
         self.cb_acod=self._combo(ed,ops_a,self.var_a_cod,26);self.cb_acod.pack(side="left",padx=(2,2))
         # (JMG, 15-11) al elegir Aften ya no se abre su ventana: va con «⚙», como las opciones de los demás
         self.btn_af=ttk.Button(ed,text="⚙",width=3,command=self._opc_audio);self.btn_af.pack(side="left",padx=(0,10))
         self._ayuda_flotante(self.btn_af,V_("Opciones avanzadas del códec de la pista (con Aften, sus ajustes)","Advanced options of the track's codec (with Aften, its settings)"));self._tra(self.var_a_cod,lambda *a:self._aften_estado(),o)
-        self.lbl_akbps=ttk.Label(ed,text="kbps:",width=5);self.lbl_akbps.pack(side="left")
+        self.lbl_akbps=ttk.Label(ed,text="kbps",width=5);self.lbl_akbps.pack(side="left")
         self.cb_akbps=ttk.Combobox(ed,textvariable=self.var_a_kbps,width=6,state="readonly");self.cb_akbps.pack(side="left",padx=(2,4))
         self.cb_akbps.bind("<Return>",lambda e:self._akbps_escrito());self.cb_akbps.bind("<FocusOut>",lambda e:self._akbps_escrito(),add="+")   # (JMG, 16-11) E-AC3 a mano
         self.lbl_afvbr=ttk.Label(ed,text="",foreground=CID,font=("",9,"bold"),width=8);self.lbl_afvbr.pack(side="left",padx=(0,10));self._ayuda_flotante(self.lbl_afvbr,V_("Con Aften en VBR: su calidad (0-1023).","With Aften in VBR: its quality (0-1023)."))   # (JMG, 10-11) «VBR 240» con Aften en VBR
+        ttk.Label(ed,text=V_("Canales","Channels")).pack(side="left")   # (JMG, 1-12) los canales de salida de la pista
+        self.cb_alay=ttk.Combobox(ed,width=8,state="readonly");self.cb_alay.pack(side="left",padx=(2,10));self.cb_alay.bind("<<ComboboxSelected>>",lambda e:self._alay_elegido())
+        self._ayuda_flotante(self.cb_alay,V_("Los canales con que sale la pista: «Original» (los suyos, si el códec los admite) o menos. Solo aparecen los que caben en la pista y el códec hace bien;\ncon AC3, E-AC3, DTS o TrueHD, hasta 5.1. Si se bajan, la tabla lo dice («7.1 → 5.1»).",
+                                             "The channels the track comes out with: «Original» (its own, if the codec allows them) or fewer. Only those that fit the track and the codec does well appear;\nwith AC3, E-AC3, DTS or TrueHD, up to 5.1. If they are reduced, the table says so («7.1 → 5.1»)."))
         ttk.Checkbutton(ed,text=V_("Por defecto","Default"),variable=self.var_a_def,style="G.TCheckbutton").pack(side="left")
         ex=ttk.Frame(top);ex.pack(fill="x",pady=(4,0))
         ttk.Button(ex,text="➕ "+V_("Añadir pista","Add track"),command=self._a_externa).pack(side="left")
@@ -3641,13 +3904,15 @@ class VideoEncoderGUI:
         S_=ttk.Frame(g);S_.grid(row=0,column=4,sticky="nw",padx=(4,12),pady=(4,6))
         ttk.Separator(g,orient="horizontal").grid(row=0,column=0,columnspan=5,sticky="new")   # (árbitro, 1-12) encima de las tres columnas
         self._sec(L,4,V_("Volumen por canal (dB)","Volume per channel (dB)"),"vol")
-        for i,(k,t) in enumerate((("fl",V_("Frontal izq. (FL)","Front left (FL)")),("fr",V_("Frontal der. (FR)","Front right (FR)")),("fc",V_("Central (FC)","Center (FC)")),("lfe","Subwoofer (LFE)"),("bl",V_("Trasero izq. (BL/SL)","Surround left (BL/SL)")),("br",V_("Trasero der. (BR/SR)","Surround right (BR/SR)")))):
-            self._sl(L,t,getattr(self,"var_"+k),-31,20,5+i,step=0.1,mute=True)   # (JMG, 19-11) hasta -30 y Mute   # (JMG, 18-11) de -20 a +20 dB y con décimas, como en Jmg AudioProcesador
+        _nomc={"fl":V_("Frontal izquierdo","Front left"),"fr":V_("Frontal derecho","Front right"),"fc":V_("Central","Center"),"lfe":"Subwoofer","bl":V_("Trasero izquierdo","Back left"),"br":V_("Trasero derecho","Back right"),"sl":V_("Lateral izquierdo","Side left"),"sr":V_("Lateral derecho","Side right")}   # (Julián, 7-12) solo las siglas; el nombre, en la descripción flotante
+        for i,(k,t) in enumerate((("fl","FL"),("fr","FR"),("fc","FC"),("lfe","LFE"),("bl","BL"),("br","BR"),("sl","SL"),("sr","SR"))):
+            w_=self._sl(L,t,getattr(self,"var_"+k),-31,20,5+i,step=0.1,mute=True,ancho=True);[self._ayuda_flotante(_w,_nomc[k]) for _w in L.grid_slaves(row=5+i,column=0)];self.__dict__.setdefault("_w_slsr",[]).extend(list(w_) if (k in ("sl","sr") and isinstance(w_,(list,tuple))) else ([w_] if k in ("sl","sr") else []))   # (JMG, 19-11) hasta -30 y Mute   # (JMG, 18-11) de -20 a +20 dB y con décimas, como en Jmg AudioProcesador
         self._sec(S_,0,V_("Sincronización","Synchronization"))
         self._fps_fila(S_,12,self.var_a_fps_de,self.var_a_fps_a,self.var_a_fps_met)
-        self._sl(S_,V_("Delay (ms)","Delay (ms)"),self.var_a_delay,-6000,6000,13)
-        fr=self._fila(S_,14,V_("Comparar con:","Compare with:"))
+        self._sl(S_,V_("Delay (ms)","Delay (ms)"),self.var_a_delay,-6000,6000,13,ancho=True)
+        fr=self._fila(S_,14,V_("Comparar con","Compare with"))
         self.cb_aref=ttk.Combobox(fr,width=30,state="readonly");self.cb_aref.pack(side="left")
+        self.cb_aref.bind("<<ComboboxSelected>>",lambda e:self._aref_elegir(),add="+")   # (JMG, 5-12) la elegida se queda
         fb=ttk.Frame(S_);fb.grid(row=15,column=0,columnspan=3,sticky="w",padx=5,pady=2)
         self.bt_sinc=ttk.Button(fb,text="🎯 "+V_("Calcular delay","Calculate delay"),command=self._sinc_calc);self.bt_sinc.pack(side="left")
         self.bt_tramos=ttk.Button(fb,text="✂ "+V_("Corregir por tramos","Fix by parts"),command=self._sinc_tramos);self.bt_tramos.pack(side="left",padx=6)
@@ -3672,11 +3937,11 @@ class VideoEncoderGUI:
             fe_.pack(side="left",padx=(2,2));ttk.Label(fq_,text="Hz").pack(side="left")
             for ev_ in ("<Return>","<KP_Enter>","<FocusOut>"):fe_.bind(ev_,lambda e,i=i_:self._eqf_poner(i))
             self._ayuda_flotante(fe_,V_("Frecuencia de la banda (20-20000 Hz). Intro para aplicarla.","Band frequency (20-20000 Hz). Enter to apply it."))
-            self._w_eq3+=list(self._sl(R,None,getattr(self,"var_"+k_),-15,15,5+i_))+[fe_]
+            self._w_eq3+=list(self._sl(R,None,getattr(self,"var_"+k_),-15,15,5+i_,ancho=True))+[fe_]
         self._w_eq3.append(self._auto_bts["eq3"])
         for v_ in (self.var_suav,self.var_eq_bass,self.var_eq_mids,self.var_eq_treble):self._tra(v_,lambda *a:self._ex_suav_eq(),o)
         self._sec(R,0,V_("Double Bass","Double Bass"),"db")
-        self._sl(R,V_("Intensidad","Amount"),self.var_db,0,6,1,step=1)
+        self._sl(R,V_("Intensidad","Amount"),self.var_db,0,6,1,step=1,ancho=True)
         self._nota(R,2,V_("Copia los graves del subwoofer a los altavoces, y los de los altavoces al subwoofer, sin quitarlos de donde están. Solo en pistas con subwoofer.","Copies the subwoofer bass to the speakers, and the speakers' bass to the subwoofer, without removing it from where it is. Only on tracks with a subwoofer."),wrap=420)
         self._nota(R,11,V_("Los efectos son de la pista seleccionada arriba. Con Passthrough el audio no se toca: al poner un efecto o un delay, la pista pasa a comprimirse con su mismo códec (o E-AC3 si ese no se puede). Cada «Auto» mide la pista con los demás efectos ya puestos; pulsado otra vez sin tocar nada, lo quita.",
                            "The effects belong to the track selected above. With Passthrough the audio is not touched: when you set an effect or a delay, the track is compressed again with its own codec (or E-AC3 if that one is not possible). Each «Auto» measures the track with the other effects already applied; pressed again without touching anything, it removes them."),wrap=420)
@@ -3686,7 +3951,7 @@ class VideoEncoderGUI:
         o=ttk.Frame(self.nb);self.nb.add(o,text=T("t_subs"))
         f=self._scroll(o);V_=self._vt
         top=ttk.Frame(f);top.pack(fill="x",padx=6,pady=(6,8))
-        ttk.Label(top,text=V_("Subtítulos (doble clic = incluir o no)","Subtitles (double-click = include or not)"),font=("",10,"bold")).pack(anchor="w",pady=(0,4))
+        ttk.Label(top,text=V_("Subtítulos","Subtitles"),font=("",10,"bold")).pack(anchor="w",pady=(0,4))   # (JMG, 3-12)
         fila=ttk.Frame(top);fila.pack(fill="x")   # (JMG, 21-11) la lista más estrecha y, a su derecha, la sincronización
         tw=ttk.Frame(fila);tw.pack(side="left",anchor="n")
         cols=("incl","n","lang","tit","fmt","def","forz")
@@ -3701,9 +3966,10 @@ class VideoEncoderGUI:
         ttk.Button(bb,text="⬇",width=3,command=lambda:self._mover("s",1)).pack(pady=1)
         ttk.Separator(top,orient="horizontal").pack(fill="x",pady=(10,4))   # (JMG, 29-11) la sincronización, enmarcada
         ed=ttk.Frame(top);ed.pack(fill="x",pady=(6,0))
-        ttk.Label(ed,text=V_("Idioma:","Language:")).pack(side="left")
-        ttk.Combobox(ed,textvariable=self.var_s_lang,values=IDIOMAS_PISTA,width=6).pack(side="left",padx=(2,10))
-        ttk.Label(ed,text=V_("Título:","Title:")).pack(side="left")
+        ttk.Label(ed,text=V_("Idioma","Language")).pack(side="left")
+        _cl=ttk.Combobox(ed,textvariable=self.var_s_lang,values=IDIOMAS_PISTA,width=6);_cl.pack(side="left",padx=(2,10))
+        self._ayuda_flotante(_cl,V_("El idioma del subtítulo seleccionado (tres letras: spa, eng...).","The language of the selected subtitle (three letters: spa, eng...)."))   # (JMG, 3-12)
+        ttk.Label(ed,text=V_("Título","Title")).pack(side="left")
         self._entry(ed,self.var_s_tit,30).pack(side="left",padx=(2,10),ipady=2)
         ttk.Checkbutton(ed,text=V_("Por defecto","Default"),variable=self.var_s_def,style="G.TCheckbutton").pack(side="left")
         ttk.Checkbutton(ed,text=V_("Forzado","Forced"),variable=self.var_s_forz,style="G.TCheckbutton").pack(side="left")
@@ -3712,7 +3978,7 @@ class VideoEncoderGUI:
         sy=ttk.Frame(fila);sy.pack(side="left",anchor="n")
         ttk.Label(sy,text=V_("Sincronización del subtítulo seleccionado","Synchronization of the selected subtitle"),font=("",9,"bold")).grid(row=0,column=0,columnspan=3,sticky="w",padx=5)
         self._fps_fila(sy,1,self.var_s_fps_de,self.var_s_fps_a,None)
-        self._sl(sy,V_("Delay (ms)","Delay (ms)"),self.var_s_delay,-6000,6000,2)
+        self._sl(sy,V_("Delay (ms)","Delay (ms)"),self.var_s_delay,-6000,6000,2,ancho=True)
         ex=ttk.Frame(top);ex.pack(fill="x",pady=(8,0))
         ttk.Button(ex,text="➕ "+V_("Añadir subtítulo externo...","Add external subtitle..."),command=self._s_externo).pack(side="left")
         ttk.Button(ex,text="➖ "+V_("Eliminar subtítulo","Delete subtitle"),command=self._s_quitar_ext).pack(side="left",padx=6)   # (JMG, 13-11) cualquiera
@@ -3735,7 +4001,7 @@ class VideoEncoderGUI:
         self._nota(L,2,V_("MKV admite todo (todas las pistas y subtítulos). MP4 se ve en más aparatos (móviles, teles). MOV es el de Apple, el habitual para ProRes.","MKV takes everything (all tracks and subtitles). MP4 plays on more devices (phones, TVs). MOV is Apple's, the usual one for ProRes."),wrap=440)
         self._sec(L,3,V_("Carpeta de destino","Destination folder"),raya=True)
         ttk.Radiobutton(L,text=V_("Junto al original","Next to the original"),variable=self.var_dest_modo,value="original",command=lambda:self._dest_disco_aviso(True),style="G.TRadiobutton").grid(row=4,column=0,columnspan=3,sticky="w")
-        ttk.Radiobutton(L,text=V_("Carpeta elegida:","Chosen folder:"),variable=self.var_dest_modo,value="carpeta",style="G.TRadiobutton").grid(row=5,column=0,columnspan=3,sticky="w")
+        ttk.Radiobutton(L,text=V_("Carpeta elegida","Chosen folder"),variable=self.var_dest_modo,value="carpeta",style="G.TRadiobutton").grid(row=5,column=0,columnspan=3,sticky="w")
         fd=ttk.Frame(L);fd.grid(row=6,column=0,columnspan=3,sticky="w",padx=6)
         _ed=self._entry(fd,self.var_dest,40);_ed.pack(side="left",ipady=2);self._ayuda_flotante(_ed,V_("La carpeta donde se guardan los vídeos (con «Carpeta elegida»).","The folder where the videos are saved (with «Chosen folder»)."))
         ttk.Button(fd,text="📁 "+V_("Elegir...","Choose..."),command=self._elegir_dest).pack(side="left",padx=4)
@@ -3756,7 +4022,7 @@ class VideoEncoderGUI:
         self._sec(R,0,V_("Nombre","Name"))
         fn=ttk.Frame(R);fn.grid(row=1,column=0,columnspan=3,sticky="w",padx=5)
         f1=ttk.Frame(fn);f1.pack(anchor="w")   # (JMG, 8-11) el nombre de cada vídeo se puede cambiar
-        ttk.Label(f1,text=V_("Nombre de este vídeo:","Name of this video:"),width=20).pack(side="left")
+        ttk.Label(f1,text=V_("Nombre de este vídeo","Name of this video"),width=20).pack(side="left")
         self._entry(f1,self.var_nom,40).pack(side="left",padx=6,ipady=2)
         ttk.Button(f1,text="↺",width=3,command=self._nom_def).pack(side="left")
         self.btn_ext=ttk.Button(f1,text="📤 "+V_("Extracción...","Extraction..."),command=self._ext_ventana);self.btn_ext.pack(side="left",padx=(16,0))   # (JMG, 15-11)
@@ -4014,10 +4280,10 @@ class VideoEncoderGUI:
         """una pista de audio del trabajo (ext = archivo de donde viene si no es el video)"""
         n=int(_num(s.get("channels"),2))
         bits=24 if (str(s.get("sample_fmt","")).startswith("s32") or int(_num(s.get("bits_per_raw_sample"),0))>16) else 16
-        return {"idx":s["index"],"ext":ext,"incl":True,"lang":_tag(s,"language") or "und","tit":_tag(s,"title") or (os.path.splitext(os.path.basename(ext))[0] if ext else ""),
+        return {"idx":s["index"],"ext":ext,"incl":True,"lang":_tag(s,"language") or "und","tit":(_a_nom_ext(s) if ext else (_tag(s,"title") or "")),   # (Julián, 7-12) de otro archivo: códec y bitrate
                 "codec_in":s.get("codec_name",""),"perfil":s.get("profile") or "","nch":n,"lay":_lay(s),"bits_in":bits,"start":_num(s.get("start_time")),
                 "orig":(f"{os.path.basename(ext)} · " if ext else "")+f"{_nombre_codec(s.get('codec_name'),s.get('profile'))} {_skbps(s) or ''}{' kbps' if _skbps(s) else ''}".strip(),"kbps_in":_skbps(s),
-                "cod":"ac3","aften":True,"kbps":_akbps_def("ac3",n),"def":False,"ef":{k:0 for k in AEF_KEYS},"delay":0,"tramos":None,"fps_de":"","fps_a":"","fps_met":"tono","conservar":True,"tit_proc":None,"tit0":_tag(s,"title") or (os.path.splitext(os.path.basename(ext))[0] if ext else "")}   # (JMG, 28-11) tit_proc None: el nombre de lo que sale
+                "cod":("flac" if n>6 else "ac3"),"aften":n<=6,"kbps":_akbps_def("flac" if n>6 else "ac3",n),"def":False,"ef":{k:0 for k in AEF_KEYS},"delay":0,"tramos":None,"fps_de":"","fps_a":"","fps_met":"tono","conservar":True,"tit_proc":None,"tit0":(_a_nom_ext(s) if ext else (_tag(s,"title") or ""))}   # (JMG, 28-11) tit_proc None: el nombre de lo que sale
     def _nuevo_trabajo(self,ruta):
         inf=self.info[ruta]
         a=[self._pista_a(s) for s in inf.get("streams",[]) if s.get("codec_type")=="audio"]
@@ -4059,7 +4325,7 @@ class VideoEncoderGUI:
         codec="hevc"   # (JMG, 28-11) «Auto»: HEVC, bitrate según la película, dos pasadas, lenta
         kb=_kbps_obj(codec,h,hdr)
         v={"codec":codec,"motor":"cpu","modo":"b","crf":CRF_DEF[codec],"kbps":kb,"pasadas2":True,"vel":"lenta","res":"orig","bits":"auto","color":"auto","lut":"","deint":"auto",
-           "log":_es_log(inf),"crop_on":False,"crop":""}
+           "log":_es_log(inf),"crop_on":False,"crop":"","a2d":False,"aspect":"auto"}
         v.update({k:0 for k in VIMG_KEYS})
         if src:kb=min(kb,max(500,int(round(src*0.8/100.0))*100));v["kbps"]=kb
         txt=V_(f"{dict(VCODECS)[codec]} a {kb} kbps en dos pasadas, lenta, {h}p","{0} at {1} kbps in two passes, slow, {2}p".format(dict(VCODECS)[codec],kb,h))
@@ -4068,7 +4334,7 @@ class VideoEncoderGUI:
         return v,txt+"."
     def _job(self):return self.jobs.get(self.actual) if self.actual else None
     _VVARS=(("codec","vcodec"),("motor","vmotor"),("modo","vmodo"),("crf","crf"),("kbps","kbps"),("pasadas2","2pass"),("vel","vel"),("res","res"),("bits","bits"),
-            ("color","color"),("lut","lut"),("deint","deint"),("log","log"),("crop_on","crop_on"))+tuple((k,k) for k in VIMG_KEYS)
+            ("color","color"),("lut","lut"),("deint","deint"),("log","log"),("crop_on","crop_on"),("a2d","a2d"),("aspect","aspect"))+tuple((k,k) for k in VIMG_KEYS)
     def _pintar_trabajo(self):
         """pasa los ajustes del trabajo activo a las pestañas"""
         j=self._job()
@@ -4090,7 +4356,7 @@ class VideoEncoderGUI:
             else:
                 self.lbl_act.configure(text=self._vt("Selecciona un vídeo y pulsa «Agregar».","Select a video and press «Add to queue»."))
                 self.lbl_csrc.configure(text="")
-            self._pintar_a();self._pintar_s();self._pintar_tramos();self._pintar_crop();self._pintar_portada();self._nom_pintar()
+            self._pintar_a();self._pintar_s();self._pintar_tramos();self._pintar_crop();self._pintar_3d();self._pintar_portada();self._nom_pintar()
         finally:self._cargando=False
         self._estado_general();self._estado_video();self._refrescar_estado()
         for i in (0,1):
@@ -4109,9 +4375,9 @@ class VideoEncoderGUI:
         formato con pérdida (las que van tal cual no se decodifican)"""
         try:
             hd=[t for t in j["a"] if t["incl"] and (t["ext"] or None)==ext and str(t.get("codec_in"))=="dts" and "DTS-HD" in str(t.get("perfil",""))]
-            cs=[(ACOD_DE_ORIGEN.get(t["codec_in"],"eac3") if (t["cod"]=="copy" and self._a_recodificar(t)) else t["cod"]) for t in hd]
+            cs=[(_acod_origen(t) if (t["cod"]=="copy" and self._a_recodificar(t)) else t["cod"]) for t in hd]
             cs=[x for x in cs if x!="copy"]
-            return bool(cs) and all(x in self._PERDIDA for x in cs)
+            return bool(cs) and all(x in self._PERDIDA for x in cs) and all(self._a_nch_sal(t)<=6 for t in hd if t["cod"]!="copy")   # (árbitro 7.1) un 7.1 entero
         except Exception:return False
     def _es_disco(self,ruta):
         """un disco en el lector o una imagen .iso (no se puede guardar «junto al original»)"""
@@ -4150,7 +4416,7 @@ class VideoEncoderGUI:
         """kbps a calidad fija (x264 veryfast CRF 19) de 5 trozos de 6 s repartidos por la película, a su altura"""
         inf=self.info[ruta];vs=_vstream(inf) or {};d=_dur(inf) or 0
         if not vs or d<60:return 0
-        ent=inf.get("entrada",ruta);dvd=["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else []
+        ent=inf.get("entrada",ruta);dvd=(["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else [])+_v3d_bsf(inf)
         tot=seg=0
         for p_ in (0.1,0.3,0.5,0.7,0.9):
             c=[FFMPEG,"-hide_banner","-v","error","-nostdin"]+dvd+["-ss",f"{d*p_:.1f}","-i",ent,"-map",f"0:{vs['index']}","-t","6","-an","-sn","-dn",
@@ -4195,7 +4461,7 @@ class VideoEncoderGUI:
         if self._cargando:return
         self._guardar_trabajo()
         j=self._job()
-        if j and j["v"]["codec"]=="copy" and (j["v"].get("crop_on") or any(j["v"].get(k) for k in VIMG_KEYS) or (j["v"].get("lut") and j["v"].get("log"))):
+        if j and j["v"]["codec"]=="copy" and (j["v"].get("crop_on") or j["v"].get("a2d") or str(j["v"].get("aspect") or "auto")!="auto" or any(j["v"].get(k) for k in VIMG_KEYS) or (j["v"].get("lut") and j["v"].get("log"))):
             # retocar la imagen obliga a recomprimir el video: el codec del Auto (o HEVC)
             nv,_=self._auto_video(self.actual);c=nv["codec"] if nv["codec"]!="copy" else "hevc"
             j["v"]["codec"]=c;self._cargando=True
@@ -4228,7 +4494,7 @@ class VideoEncoderGUI:
                     elif c in ("Entry","Listbox"):w.configure(state="normal" if hay else "disabled")
                 except Exception:pass
         if hay:   # (JMG, 14-11) al volver, lo que depende del códec, del motor o de otro ajuste se apaga otra vez (antes quedaba todo encendido)
-            for f in ("_estado_video","_opc_v_estado","_ex_suav_eq","_aften_estado","_nucleo_estado"):
+            for f in ("_estado_video","_opc_v_estado","_ex_suav_eq","_aften_estado","_nucleo_estado","_slsr_estado"):
                 try:getattr(self,f)()
                 except Exception:pass
     def _estado_video(self):
@@ -4317,6 +4583,8 @@ class VideoEncoderGUI:
         if getattr(self,"_bloq_n",0):return   # (JMG, 8-11) con una ventana emergente abierta, la principal queda bloqueada
         try:
             n=len(self.files);m=sum(1 for f in self.files if f in self.jobs)
+            try:self.btn_comb.state(["disabled"] if sum(1 for f_ in self.files if f_ in self.info)<2 else ["!disabled"])   # (JMG, 4-12) Combinar vídeos: dos o más
+            except Exception:pass
             self.lbl_f.configure(text=self._vt(f"{n} vídeo{'s' if n!=1 else ''} · {m} agregado{'s' if m!=1 else ''}",f"{n} video{'s' if n!=1 else ''} · {m} added"))
             for b in (self.btn_quit,self.btn_limp,self.btn_agr,self.btn_noagr):b.state(["!disabled"] if n and not self.procesando else ["disabled"])   # (JMG, 18-11) sin archivos, no se pasa nada al otro programa
             self.btn_otro.state(["disabled"] if self.procesando else ["!disabled"])   # (árbitro, 19-11) sin archivos sí; codificando, no
@@ -4330,7 +4598,7 @@ class VideoEncoderGUI:
             else:self.lbl_sal.configure(text="")
         except Exception:pass
     def _tab_vis(self):return getattr(self,"_avz",None)=="v"
-    def _tab_cambio(self,e=None):self._ajustar_alto();self._aj_si_log()
+    def _tab_cambio(self,e=None):self._sash_mano=False;self._ajustar_alto();self._aj_si_log()   # (JMG, 4-12) al salir de la pestaña, otra vez automático
     def _aj_si_log(self):
         try:
             if "log" in str(self.nb.tab(self.nb.select(),"text")).lower():self._aj_pintar()
@@ -4407,7 +4675,11 @@ class VideoEncoderGUI:
         if _fps_q(t):s+=f" · {t['fps_de'].replace('.',',')}→{t['fps_a'].replace('.',',')} fps"
         if t.get("delay"):s+=f" · {t['delay']:+d} ms"
         if t.get("tramos"):s+=self._vt(" · por tramos"," · by parts")
-        if _a_proc(t):s+=self._vt(" · efectos"," · effects")
+        try:   # (JMG, 1-12) si se bajan canales: «· 7.1 → 5.1»
+            lo_,_f=self._a_lay_sal(t)
+            if lo_:s+=f" · {str(t.get('lay') or '').split('(')[0]} → {lo_}"
+        except Exception:pass
+        if _ef_on(t.get("ef")):s+=self._vt(" · efectos"," · effects")
         if t.get("nucleo"):s+=self._vt(" · + núcleo"," · + core")   # (JMG, 15-11)
         if _a_proc(t):s+=(self._vt(" · la primera"," · first") if ((t["incl"] and t.get("pdef")) or self._n_proc(t)<2) else "")+(self._vt(" · + la original"," · + the original") if t.get("conservar",True) else self._vt(" · sin la original"," · without the original"))
         return s
@@ -4417,14 +4689,14 @@ class VideoEncoderGUI:
         def n_(v):
             try:return ("%+.1f"%float(v)).rstrip("0").rstrip(".")
             except (TypeError,ValueError):return str(v)
-        vol=[f"{c} {n_(ef[k])}" for k,c in (("fl","FL"),("fr","FR"),("fc","FC"),("lfe","LFE"),("bl","BL"),("br","BR")) if ef.get(k) and float(ef[k])>-30.5]
+        vol=[f"{c} {n_(ef[k])}" for k,c in (("fl","FL"),("fr","FR"),("fc","FC"),("lfe","LFE"),("bl","BL"),("br","BR"),("sl","SL"),("sr","SR")) if ef.get(k) and float(ef[k])>-30.5]
         if vol:p.append(V_("volumen ","volume ")+", ".join(vol)+" dB")
-        mu=[c for k,c in (("fl","FL"),("fr","FR"),("fc","FC"),("lfe","LFE"),("bl","BL"),("br","BR")) if ef.get(k) and float(ef[k])<=-30.5]
+        mu=[c for k,c in (("fl","FL"),("fr","FR"),("fc","FC"),("lfe","LFE"),("bl","BL"),("br","BR"),("sl","SL"),("sr","SR")) if ef.get(k) and float(ef[k])<=-30.5]
         if mu:p.append("Mute: "+", ".join(mu))   # (JMG, 19-11)
         pr=[f"{c} {n_(ef[k])}" for k,c in (("voz",V_("voz","voice")),("amb",V_("ambiente","ambience")),("efc",V_("efectos","effects")),("sub","subwoofer")) if ef.get(k)]
         if pr:p.append(V_("Presencia: ","Presence: ")+", ".join(pr))
         if int(ef.get("din_modo") or 0):   # (JMG, 22-11)
-            p.append(V_("Procesado dinámico: ","Dynamic processing: ")+self._din_nom(ef["din_modo"])+f" · F/T {int(ef.get('din_ft') or 0)} · C {int(ef.get('din_fc') or 0)} {self._din_nom(int(ef.get('din_modo_c') or 0) or ef['din_modo'])}"
+            p.append(V_("Procesado dinámico: ","Dynamic processing: ")+self._din_nom(ef["din_modo"])+f" · F {int(ef.get('din_ft') or 0)} · {V_('T/L','R/S')} {int(ef.get('din_tr',ef.get('din_ft')) or 0)} {self._din_nom((int(ef.get('din_modo_t') or 0) or 2) if 'din_modo_t' in ef else ef['din_modo'])} · C {int(ef.get('din_fc') or 0)} {self._din_nom(int(ef.get('din_modo_c') or 0) or ef['din_modo'])}"
                      +(" · "+{1:"-2 dBFS",2:"-1 dBFS",3:"-0,5 dBFS"}[int(ef.get("din_techo") or 0)] if int(ef.get("din_techo") or 0) in (1,2,3) else ""))
         eq=[f"{c} {n_(ef[k])}" for k,c in (("eq_bass",V_("graves","bass")),("eq_mids",V_("medios","mids")),("eq_treble",V_("agudos","treble"))) if ef.get(k)]
         if eq:p.append(V_("EQ de 3 bandas: ","3-band EQ: ")+", ".join(eq))
@@ -4448,16 +4720,28 @@ class VideoEncoderGUI:
             i=max(0,min(i,len(j["a"])-1));tv.selection_set(str(i));self._a_i=i;self._a_cargar()
         else:self._a_i=None;self._a_tiempo_txt()
         self._aref_vals()
+    def _aref_elegir(self):
+        try:
+            ops=getattr(self,"_aref_ops",[]);i=self.cb_aref.current()
+            if 0<=i<len(ops):self._aref_sel=(self.actual,ops[i][0])
+        except Exception:pass
     def _aref_vals(self):
-        """«Comparar con»: las demas pistas (la del idioma original suele ser la primera)"""
+        """«Comparar con»: las demás pistas. (JMG, 5-12) La elegida se queda; si no hay, la del idioma original (la marcada
+        «original» en el MKV; si no, la inglesa; si no, la primera)"""
         j=self._job();ops=[]
         if j and self._a_i is not None:
             ops=[(k,f"#{t['idx'] if not t['ext'] else 'ext.'} [{t['lang']}] {t['tit'] or t['codec_in'].upper()}") for k,t in enumerate(j["a"]) if k!=self._a_i]
         self._aref_ops=ops
         try:
             self.cb_aref.configure(values=[x for _,x in ops])
-            if ops:self.cb_aref.current(0)
-            else:self.cb_aref.set("")
+            if not ops:self.cb_aref.set("");return
+            ks=[k for k,_ in ops];prev=getattr(self,"_aref_sel",None)
+            if prev and prev[0]==self.actual and prev[1] in ks:i=ks.index(prev[1])
+            else:
+                orig={s.get("index") for s in (self.info.get(self.actual) or {}).get("streams",[]) if (s.get("disposition") or {}).get("original")}
+                k_=_ref_pref([(k,j["a"][k].get("lang"),(not j["a"][k].get("ext")) and j["a"][k].get("idx") in orig) for k in ks])
+                i=ks.index(k_) if k_ in ks else 0
+            self.cb_aref.current(i)
         except Exception:pass
     def _a_sel_cambio(self):
         s=self.tv_a.selection()
@@ -4472,17 +4756,17 @@ class VideoEncoderGUI:
             self.var_a_lang.set(t["lang"]);self.var_a_tit.set(t["tit"]);self.var_a_cod.set("aften" if (t["cod"]=="ac3" and t.get("aften",True) and AFTEN) else t["cod"]);self.var_a_def.set(t["def"]);self.var_a_delay.set(t.get("delay",0))
             vf=self._fps_video();self.var_a_fps_de.set(t.get("fps_de") or vf);self.var_a_fps_a.set(t.get("fps_a") or vf);self.var_a_fps_met.set(t.get("fps_met") or "tono")
             self.var_a_tit.set(self._a_tit_vis(t))   # (JMG, 28-11) el título que llevará: el escrito, o el nombre de lo que sale
-            self._akbps_vals(t)
-            for k in AEF_KEYS:getattr(self,"var_"+k).set(t["ef"].get(k,0))
+            self._akbps_vals(t);self._alay_cargar(t)
+            for k in AEF_KEYS:getattr(self,"var_"+k).set(t["ef"].get(k,t["ef"].get("din_ft",0) if k=="din_tr" else (t["ef"].get("din_modo",0) if k=="din_modo_t" else 0)))   # (JMG, 4-12) lo de antes, sin din_tr: el de frontales
             for i_,f_ in enumerate(t.get("eqf") or EQ3_F):self.var_eqf[i_].set(str(f_))   # (JMG, 28-11) las frecuencias del ecualizador, de la pista
             self.lbl_sinc.configure(text=self._sinc_txt(t))
         finally:self._cargando=prev
-        self._aften_estado();self._nucleo_estado();self._a_tiempo_pedir()
+        self._aften_estado();self._nucleo_estado();self._slsr_estado();self._a_tiempo_pedir()
     def _akbps_vals(self,t):
         vals=[str(x) for x in _akbps_lista(t["cod"],t["nch"])]
         libre=t["cod"]=="eac3"   # (JMG, 16-11) el E-AC3 admite cualquier bitrate: se puede escribir
         self.cb_akbps.configure(values=vals,state=("normal" if libre else "readonly") if vals else "disabled")
-        try:self.lbl_akbps.configure(text="bits:" if t["cod"] in ABITS else "kbps:")
+        try:self.lbl_akbps.configure(text="bits" if t["cod"] in ABITS else "kbps")
         except Exception:pass
         if vals:
             vale=lambda k:str(k) in vals or (libre and _eac3_ok(k,t["nch"]))
@@ -4504,7 +4788,7 @@ class VideoEncoderGUI:
         if str(k2)!=self.var_a_kbps.get():self.var_a_kbps.set(str(k2))
     def _a_recodificar(self,t):
         """efectos, delay o tramos necesitan recomprimir la pista: con su mismo códec (o E-AC3)"""
-        return any(t["ef"].values()) or t.get("delay") or t.get("tramos") or _fps_q(t)
+        return any(t["ef"].values()) or t.get("delay") or t.get("tramos") or _fps_q(t) or bool(t.get("_fade"))   # (JMG, 4-12) y el fundido entre tramos
     def _cambio_a(self):
         j=self._job()
         if self._cargando or not j or getattr(self,"_a_i",None) is None:return
@@ -4532,11 +4816,11 @@ class VideoEncoderGUI:
         else:t["fps_de"]=t["fps_a"]=""
         t["fps_met"]=self.var_a_fps_met.get() or "tono"
         if cod=="copy" and self._a_recodificar(t):
-            cod=ACOD_DE_ORIGEN.get(t["codec_in"],"eac3")
+            cod=_acod_origen(t)
             self._log("[i] "+V_(f"Pista #{t['idx']}: para aplicar los efectos o el delay se comprime en {dict(ACODECS)[cod]}.",f"Track #{t['idx']}: to apply the effects or the delay it is compressed as {dict(ACODECS)[cod]}."))
         if cod!=t["cod"]:
             t["cod"]=cod;t["kbps"]=0;self._cargando=True
-            try:self.var_a_cod.set("aften" if (cod=="ac3" and t.get("aften",True) and AFTEN) else cod);self._akbps_vals(t)
+            try:self.var_a_cod.set("aften" if (cod=="ac3" and t.get("aften",True) and AFTEN) else cod);self._akbps_vals(t);self._alay_cargar(t)   # (árbitro 7.1) «Canales:» al día
             finally:self._cargando=False
         else:
             try:t["kbps"]=int(self.var_a_kbps.get() or 0)
@@ -4570,22 +4854,58 @@ class VideoEncoderGUI:
         def w(t=t,k=k):
             try:r=self._a_medir_tiempo(t)
             except Exception:r=(0.0,None)
-            self._a_tiempos[k]=r;self._ui(self._a_tiempo_txt)
+            self._a_tiempos[k]=r;self._ui(lambda:(self._a_tiempo_txt(),self._ava_t_txt()))   # (JMG, 3-12) también arriba en «Visual / Ondas»
         threading.Thread(target=w,daemon=True).start()
+    def _ava_t_txt(self,p=None):
+        """(JMG, 3-12) arriba en «Visual / Ondas», como en Jmg AudioProcesador: la duración de la pista y, mientras suena, por dónde va"""
+        try:
+            l=getattr(self,"lbl_ava_t",None)
+            if l is None or not l.winfo_exists():return
+            t,k=self._a_tiempo_act();d=None
+            if t is not None:
+                r=getattr(self,"_a_tiempos",{}).get(k)
+                if r and r[1]:d=r[1]
+                elif k not in getattr(self,"_a_tiempos",{}):self._a_tiempo_pedir()   # se mide; al acabar, se pinta
+            V=self._vt;q=p if p is not None else (getattr(self,"_onda_pos",None) if getattr(self,"_onda_pausado",False) else None)
+            if not d:s=V("Duración: midiendo...","Duration: measuring...") if (t is not None and k in getattr(self,"_a_tiempos",{}) and getattr(self,"_a_tiempos",{}).get(k) is None) else ""
+            elif q is None:s=V("Duración: ","Duration: ")+_hms(d).split(".")[0]
+            else:s="%s / %s"%(_hms(max(0.0,q)).split(".")[0],_hms(d).split(".")[0])
+            if str(l.cget("text"))!=s:l.configure(text=s)
+        except Exception:pass
+    def _oir_sal_cambio(self):
+        """(JMG, 3-12) «en estéreo y 5.1/7.1 suena igual»: si está sonando, sigue desde el mismo punto con la nueva salida (como en el AP)"""
+        if getattr(self,"_repro",None) is None:return
+        try:p=self._oir_pos()
+        except Exception:p=None
+        if p is None:return
+        self.root.after(30,lambda p=p,q=getattr(self,"_oir_proc",True):self._oir(q,desde=p))
     def _a_medir_tiempo(self,t):
         """(inicio respecto al vídeo en s, duración en s o None): la duración, del último paquete de la pista (solo se lee el final)"""
         ent,idx,v0,f0,D=self._sinc_src(t);st=float(t.get("start") or 0);ini=st-v0
-        if D<=0:return (ini,None)
+        def ultimo(txt):
+            f_=None
+            for l in (txt or "").splitlines():
+                p_=l.strip().split(",")
+                try:a_=float(p_[0])
+                except (ValueError,IndexError):continue
+                try:b_=float(p_[1]) if len(p_)>1 else 0.0
+                except ValueError:b_=0.0   # (JMG, 3-12) «N/A»: el paquete vale igual
+                if f_ is None or a_+b_>f_:f_=a_+b_
+            return f_
         fin=None
-        for atras in (20,120):
+        for atras in ((20,120) if D>0 else ()):
             q=rh([FFPROBE,"-v","error","-select_streams",str(idx),"-read_intervals","%.3f%%"%max(0.0,f0+D-atras),
                   "-show_entries","packet=pts_time,duration_time","-of","csv=p=0",ent],timeout=40)
-            for l in (q.stdout or "").splitlines():
-                try:
-                    a_,b_=l.strip().split(",")[:2];e=float(a_)+float(b_ or 0)
-                    if fin is None or e>fin:fin=e
-                except (ValueError,IndexError):continue
+            fin=ultimo(q.stdout)
             if fin is not None:break
+        if fin is None:   # (JMG, 3-12) sin duración en la cabecera (un .dts o .thd suelto, DTS-HD MA) o sin paquetes al final: la pista entera, sin decodificar
+            try:
+                q=rh([FFPROBE,"-v","error","-select_streams",str(idx),"-show_entries","packet=pts_time,duration_time","-of","csv=p=0",ent],timeout=1800)
+                fin=ultimo(q.stdout)
+            except Exception:fin=None
+            if fin is not None and D<=0 and t.get("ext"):
+                try:(self._ext_info.get(t["ext"]) or {}).setdefault("format",{})["duration"]=str(fin)   # se recuerda: ya no hay que recorrerla
+                except Exception:pass
         return (ini,(fin-st) if fin is not None else None)
     @staticmethod
     def _hms_ms(seg):
@@ -4718,6 +5038,9 @@ class VideoEncoderGUI:
         """filtros de imagen: desentrelazar, bandas negras, color (LUT o HDR a SDR), brillo/contraste/nitidez/ruido y resolucion"""
         v=j["v"];vs=_vstream(self.info[ruta]) or {};f=[]
         if v["deint"]=="si" or (v["deint"]=="auto" and _entrelazado(vs)):f.append("bwdif=mode=send_frame:parity=auto:deint=all")
+        d3=_v3d(vs)   # (JMG, 3-12) vídeo 3D: a 2D, o sin la marca en los fotogramas (la del contenedor se queda)
+        if d3 and v.get("a2d"):f.append(_v3d_filtro(d3,vs))
+        elif d3:f.append("sidedata=mode=delete:type=STEREO3D")
         if v.get("crop_on") and v.get("crop") not in ("","no",None):f.append("crop="+v["crop"])
         if v["lut"] and v.get("log"):f.append("lut3d=file="+_ff_ruta(v["lut"]))
         elif v["color"]=="sdr" and _hdr_tipo(vs)!="SDR":
@@ -4726,6 +5049,7 @@ class VideoEncoderGUI:
         if v["res"]!="orig" and not vista:
             H=int(v["res"])
             if H<int(_num(vs.get("height"),0)):f.append(f"scale=-2:{H}:flags=lanczos")
+        if str(v.get("aspect") or "auto")!="auto":f.append("setdar="+str(v["aspect"]))   # (JMG, 3-12) Proporción
         return f
     def _venc(self,ruta,j,pase=None,log2=None):
         v=j["v"];enc=self._enc(v)
@@ -4888,7 +5212,7 @@ class VideoEncoderGUI:
                     if float(getattr(self,n_).get() or 0)>0:return True
                 except Exception:pass
             return False
-        act={"gama":on("var_gdin_front","var_gdin_tras","var_gdin_cent"),"pd":on("var_din_ft","var_din_fc")}
+        act={"gama":on("var_gdin_front","var_gdin_tras","var_gdin_cent"),"pd":on("var_din_ft","var_din_tr","var_din_fc")}
         vivos=[];bp=getattr(self,"_bloq_prev",None) or []
         for ef,b in getattr(self,"_ruedas",[]):
             try:
@@ -4943,7 +5267,7 @@ class VideoEncoderGUI:
             var.trace_add("write",pinta);pinta()
             sc.configure(takefocus=1);sc.bind("<Button-1>",lambda e,sc=sc:sc.focus_set(),add="+")
             sc.bind("<ButtonRelease-1>",mueve)
-            for ky,s_ in (("<Left>",-1),("<Down>",-1),("<Right>",1),("<Up>",1)):sc.bind(ky,lambda e,s_=s_,var=var,st=st,pon=pon:(pon(var.get()+s_*st),"break")[1])
+            for ky,s_ in (("<Left>",-1),("<Right>",1)):sc.bind(ky,lambda e,s_=s_,var=var,st=st,pon=pon:(pon(var.get()+s_*st),"break")[1])   # (Julián, 6-12) ↑ ↓: al de arriba o al de abajo
             sc.bind("<Double-1>",doble);en_.bind("<Double-1>",doble);en_.bind("<Return>",escribe);en_.bind("<FocusOut>",escribe)
         fb=ttk.Frame(f);fb.grid(row=len(self._ADV_PD)+2,column=0,columnspan=5,sticky="ew",pady=(12,0))
         def defecto():
@@ -4952,7 +5276,7 @@ class VideoEncoderGUI:
             cambio()
         ttk.Button(fb,text="↺ "+V("Por defecto","Default"),command=defecto).pack(side="left")
         fs_=ttk.Frame(fb);fs_.pack(side="left",padx=(24,0))
-        ttk.Label(fs_,text=V("Modo:","Mode:")).pack(side="left",padx=(0,6))
+        ttk.Label(fs_,text=V("Modo","Mode")).pack(side="left",padx=(0,6))
         def _cambia_sub(*_a):
             nonlocal dest
             dest=_dsub(var_sub.get())
@@ -4973,7 +5297,9 @@ class VideoEncoderGUI:
         m=int(ef.get("din_modo") or 0)
         if not m or c=="LFE":return None   # (JMG, 28-11) el subwoofer no se procesa: «no se puede contaminar»
         if c=="FC":m=int(ef.get("din_modo_c") or 0) or 3   # el central, con su modo; (JMG, 1-12) sin modo propio, el 3
-        return self._dp(m,ef.get("din_fc" if c=="FC" else "din_ft") or 0,adv=self._adv_m(adv,m))["f"]   # (JMG, 29-11) los de su modo
+        elif c not in ("FL","FR") and "din_modo_t" in ef:m=int(ef.get("din_modo_t") or 0) or 2   # (JMG, 4-12) traseros/laterales con el suyo (por defecto el 2)
+        k_="din_fc" if c=="FC" else ("din_ft" if c in ("FL","FR") else "din_tr")   # (JMG, 4-12) frontales, traseros/laterales o central
+        return self._dp(m,ef.get(k_,ef.get("din_ft")) or 0,adv=self._adv_m(adv,m))["f"]   # (JMG, 29-11) los de su modo
     def _dp_lim(self,ef,adv=None):
         """(JMG, 22-11) el techo del Procesado dinámico (None = sin límite)"""
         if not int(ef.get("din_modo") or 0):return None
@@ -4987,11 +5313,24 @@ class VideoEncoderGUI:
             if m==0:self.var_din_desc.set("Off\n\n\n");return
             mc=int(self.var_din_modo_c.get() or 0) or 3   # (JMG, 28-11) cada grupo con su modo; el subwoofer, nada; (1-12) el central, por defecto el 3
             par=[]
-            for et,var,m_ in ((self._vt("Frontales/traseros","Front/rear"),self.var_din_ft,m),(self._vt("Central","Center"),self.var_din_fc,mc)):
+            for et,var,m_ in ((self._vt("Frontales","Front"),self.var_din_ft,m),(self._vt("Traseros/laterales","Surround/side"),self.var_din_tr,int(self.var_din_modo_t.get() or 0) or 2),(self._vt("Central","Center"),self.var_din_fc,mc)):   # (JMG, 4-12)
                 p=self._dp(m_,var.get())
                 par.append(f"   {et} {int(var.get())} · {self._din_nom(m_)}: "+(p['d'] if p["f"] else self._vt("sin efecto","no effect")))
-            self.var_din_desc.set(self._vt("Procesado dinámico (el subwoofer no se toca)","Dynamic processing (the subwoofer is not touched)")+"\n"+"\n".join(par)+"\n")
+            self.var_din_desc.set(self._vt("Procesado dinámico (el subwoofer no se toca)","Dynamic processing (the subwoofer is not touched)")+"\n"+"\n".join(par))   # siempre 4 líneas
         except Exception:pass
+    def _din_t_sync(self,de):
+        """(JMG, 4-12) el modo de traseros/laterales (desplegable propio): din_modo_t; 0 = el 2"""
+        if getattr(self,"_dts_on",False):return
+        self._dts_on=True
+        try:
+            if de=="ui":
+                v=int(self.var_din_ui_t.get() or 2)
+                if int(self.var_din_modo_t.get() or 0)!=v:self.var_din_modo_t.set(v)
+            else:
+                v=int(self.var_din_modo_t.get() or 0) or 2
+                if int(self.var_din_ui_t.get() or 0)!=v:self.var_din_ui_t.set(v)
+        except Exception:pass
+        finally:self._dts_on=False
     def _din_c_sync(self,de):
         """(JMG, 28-11) el modo del central (desplegable propio): din_modo_c; 0 = el de frontales y traseros"""
         if getattr(self,"_dcs_on",False):return
@@ -5019,7 +5358,7 @@ class VideoEncoderGUI:
             return
         self._din_sync_on=True
         try:
-            sl=(self.var_din_ft,self.var_din_fc,self.var_din_lfe);hay=any(abs(float(v.get() or 0))>1e-9 for v in sl)
+            sl=(self.var_din_ft,self.var_din_tr,self.var_din_fc,self.var_din_lfe);hay=any(abs(float(v.get() or 0))>1e-9 for v in sl)
             if de=="modo":
                 m=int(self.var_din_modo.get() or 0)
                 if m:self.var_din_ui.set(m)
@@ -5041,7 +5380,7 @@ class VideoEncoderGUI:
         """filtros de una pista de audio: sincronizacion, y canal a canal volumen, gama dinamica / compresion, suavizado, EQ y
         Double Bass. None = no hace falta"""
         ef=dict(t["ef"])
-        for k in {"din":("din_modo",),"vol":("fl","fr","fc","lfe","bl","br"),"suav":("suav",),"eq3":("eq_bass","eq_mids","eq_treble"),"db":("db",),"pres":("voz","amb","efc","sub"),"separ":("separ",)}.get(sin,()):ef[k]=0
+        for k in {"din":("din_modo",),"vol":("fl","fr","fc","lfe","bl","br","sl","sr"),"suav":("suav",),"eq3":("eq_bass","eq_mids","eq_treble"),"db":("db",),"pres":("voz","amb","efc","sub"),"separ":("separ",)}.get(sin,()):ef[k]=0
         p=sal.strip("[]")
         pre=self._a_pre(t,ent,p+"pre",off)
         if pre:pre+=";";ent=f"[{p}pre]"
@@ -5089,13 +5428,66 @@ class VideoEncoderGUI:
         sp_=_separ_filtro(ef.get("separ",0),chans,t["lay"])   # (JMG, 27-11) Separación de canales
         # (JMG, 19-11) el volumen por canal, el ÚLTIMO (tras Double Bass y Separación): antes iba al principio y el Double Bass le devolvía
         # al subwoofer los graves de los altavoces (a -20 dB bajaba 1,4 dB). Lo que se pone es lo que baja (o sube)
-        vg=[float(ef.get(SLIDER_CH.get(c,""),0) or 0) for c in chans]
+        vg=[float(ef.get(_slk(c,chans),0) or 0) for c in chans]   # (JMG, 1-12) en un 7.1, los laterales con su deslizador
         vc=("pan="+t["lay"]+"|"+"|".join(f"c{i}={(0.0 if v<=-30.5 else 10**(v/20.0)):.6f}*c{i}" for i,v in enumerate(vg))+(",alimiter=limit=0.944:attack=5:release=80:level=0:latency=1" if any(v>0 for v in vg) else "")) if any(vg) else None   # (árbitro) si alguno sube, protección
         lim_=self._dp_lim(ef,self._adv_m(t.get("adv"),ef.get("din_modo")))   # (JMG, 22-11) el techo del Procesado dinámico
         return g+(","+lim_ if lim_ else "")+(","+sp_ if sp_ else "")+(","+vc if vc else "")+(","+post if post else "")+sal
+    def _alay_ops(self,t):
+        """(JMG, 1-12) los canales de salida que se pueden elegir para la pista: los que caben en ella y el códec hace bien"""
+        if t.get("cod")=="copy":return []
+        n=int(t.get("nch") or 0);ok=ALAY_COD.get(t.get("cod"),("5.1","5.0","2.0","1.0"))
+        return [x for x in ok if ALAY_N[x]<=n]
+    def _a_nch_sal(self,t):
+        lo,_=self._a_lay_sal(t);return ALAY_N[lo] if lo else int(t.get("nch") or 0)
+    def _a_lay_sal(self,t):
+        """(JMG, 1-12) -> (canales con que sale, en corto, o None si los del original; disposición de FFmpeg o None). (árbitro) se mira la
+        disposición, no solo cuántos canales: una que el códec no hace bien (6.1 con AAC, 6.0 con FLAC, 7.0 con Opus) se convierte"""
+        if t.get("cod")=="copy":return None,None
+        n=int(t.get("nch") or 0);ops=self._alay_ops(t);lo=str(t.get("lay_out") or "")
+        src=str(t.get("lay") or "").split("(")[0];src={"stereo":"2.0","mono":"1.0"}.get(src,src)
+        if lo and lo not in ops:lo=next((x for x in ops if ALAY_N[x]<=ALAY_N.get(lo,99)),"")   # el códec no lo hace: lo más cercano por debajo
+        if lo:return (None,None) if lo==src else (lo,ALAY_FF[lo])
+        if src in ops:return None,None
+        if n>6 or src in ("7.1","7.0","6.1","6.0"):   # la del original no la hace bien este códec: lo mejor que haga por debajo
+            b_=next((x for x in ops if ALAY_N[x]<=n and (x.endswith(".1") or not src.endswith(".1"))),None) or next((x for x in ops if ALAY_N[x]<=n),None)   # (árbitro, 7-12) con subwoofer en el original, una con subwoofer
+            return (b_,ALAY_FF[b_]) if b_ else (None,None)
+        return None,None
+    def _alay_cargar(self,t):
+        try:
+            ops=self._alay_ops(t);V_=self._vt
+            vals=[V_("Original","Original")]+ops
+            self.cb_alay.configure(values=vals,state="readonly" if ops else "disabled")
+            lo=str(t.get("lay_out") or "");self.cb_alay.set(lo if lo in ops else vals[0])
+        except Exception:pass
+    def _alay_elegido(self):
+        j=self._job();i=getattr(self,"_a_i",None)
+        if not j or i is None or i>=len(j["a"]):return
+        t=j["a"][i];v=self.cb_alay.get();t["lay_out"]="" if v not in ALAY_N else v
+        try:self.tv_a.item(str(i),values=self._a_fila(i,t),tags=self._a_tags(t))
+        except Exception:pass
+        self._cambio_a()
+    def _slsr_estado(self):
+        """(JMG, 1-12) los deslizadores de los laterales, solo con una pista 7.1 (con traseros y laterales)"""
+        try:
+            j=self._job();t=j["a"][self._a_i] if (j and self._a_i is not None and self._a_i<len(j["a"])) else None
+            ch=LAYCH.get(str((t or {}).get("lay") or ""),[]) if t else []
+            on=bool(t) and "BL" in ch and "SL" in ch and not getattr(self,"procesando",False)
+            for w in getattr(self,"_w_slsr",[]):
+                try:
+                    if w.winfo_class()=="Entry":w.configure(state="normal" if on else "disabled")
+                    else:w.state(["!disabled"] if on else ["disabled"])
+                except Exception:pass
+        except Exception:pass
     def _a_post(self,t):
+        """(JMG, 4-12) la conversión de canales y, al final, el fundido entre tramos"""
+        p=self._a_post0(t);f=t.get("_fade")
+        return ",".join(x for x in (p,f) if x) if f else p
+    def _a_post0(self,t):
         """conversion de canales que pide el códec de salida"""
-        if t["cod"]=="opus" and t["nch"]>2:return "aformat=channel_layouts="+("7.1" if t["nch"]>=8 else "5.1")
+        lo_,ff_=self._a_lay_sal(t)   # (JMG, 1-12) los canales elegidos (o los que da el códec): en coma flotante y con limitador
+        if ff_ and t["cod"]=="opus":ff_=ff_.replace("(side)","")   # libopus: sin «(side)»
+        if ff_:return f"aformat=sample_fmts=fltp:channel_layouts={ff_},alimiter=limit=0.97:attack=5:release=80:level=0:latency=1"+(",aresample=48000" if t["cod"]=="truehd" else "")
+        if t["cod"]=="opus" and t["nch"]>2 and str(t.get("lay") or "") not in ("7.1","6.1","5.1","5.0"):return "aformat=channel_layouts="+("7.1" if t["nch"]>=8 else "5.1")
         if t["cod"] in ("ac3","eac3","dts","truehd") and t["nch"]>6:return "aformat=sample_fmts=fltp:channel_layouts=5.1(side),alimiter=limit=0.97:attack=5:release=80:level=0:latency=1"   # (1-12) en coma flotante: el DTS salía 4,6 dB más bajo
         if t["cod"]=="truehd":return "aresample=48000"
         return None
@@ -5164,7 +5556,7 @@ class VideoEncoderGUI:
             ext="jpg" if "jpeg" in str(p.get("codec_name","")) else "png"
             out.append((p,os.path.join(self._tmp,f"cover_{abs(hash(ruta))}_{p['index']}.{ext}"),ext,"image/jpeg" if ext=="jpg" else "image/png"))
         return out
-    def _comando(self,ruta,j,sal,pase=None,log2=None,portadas=True,tramo=None,parte=False,previos=None):
+    def _comando(self,ruta,j,sal,pase=None,log2=None,portadas=True,tramo=None,parte=False,previos=None,fundir=None):
         """comando de FFmpeg de un trabajo (tramo = (ini, fin) en segundos; None = entero; parte = trozo que luego se une:
         sin portada ni adjuntos, que se ponen al unir)"""
         inf=self.info[ruta];vs=_vstream(inf);cont=self._cont(j,ruta)
@@ -5173,8 +5565,8 @@ class VideoEncoderGUI:
         # con el video en Passthrough, el corte cae en el fotograma clave (todas las pistas desde el mismo sitio)
         ss0=max(0.0,ini-5.0) if (ini>0 and j["v"]["codec"]!="copy") else ini;ss1=ini-ss0
         seek=["-ss",f"{ss0:.3f}"] if ss0>0 else []
-        dvd=["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else []
-        c=[FFMPEG,"-hide_banner","-nostdin","-y","-v","error","-progress","pipe:1","-nostats"]+dvd+seek+(["-core_only","1"] if self._nucleo_dts(j) else [])+(["-hwaccel","auto"] if j["v"]["codec"]!="copy" else [])+["-i",inf.get("entrada",ruta)]   # (JMG, 25-11) decodifica la gráfica si puede: el procesador, para el códec
+        dvd=(["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else [])+_v3d_bsf(inf)
+        c=[FFMPEG,"-hide_banner","-nostdin","-y","-v","error","-progress","pipe:1","-nostats"]+(dvd if j["v"]["codec"]!="copy" else [x for x in dvd if x not in _V3D_BSF])+seek+(["-core_only","1"] if self._nucleo_dts(j) else [])+(["-hwaccel","auto"] if j["v"]["codec"]!="copy" else [])+["-i",inf.get("entrada",ruta)]   # (JMG, 25-11) decodifica la gráfica si puede: el procesador, para el códec
         ent={None:0};n_in=1;burn=None   # entradas: 0 = el video; luego los archivos de las pistas de audio añadidas, subtitulos externos y portada
         aent={(None,1.0):0};sent={}   # audio: (archivo, velocidad) -> entrada; subtitulos: n.º -> "entrada:pista"
         if pase!=1:
@@ -5209,6 +5601,11 @@ class VideoEncoderGUI:
         vf=self._vfiltros(ruta,j);vfc=None
         if burn and not burn[2]:   # (JMG, 11-11) de texto (SRT, ASS): se dibuja sobre la imagen final (ya recortada o escalada)
             vf=vf+["subtitles=filename='"+burn[1].replace("\\","/").replace(":","\\:").replace("'","\\'")+"'"]
+        fd_a=None
+        if fundir and fin>ini and (fundir[0] or fundir[1]):   # (JMG, 4-12) fundido entre tramos: medio segundo a negro al entrar y al salir
+            _d=min(0.5,(fin-ini)/3.0)
+            vf=vf+([f"fade=t=in:st={ss1:.3f}:d={_d:.3f}"] if fundir[0] else [])+([f"fade=t=out:st={ss1+fin-ini-_d:.3f}:d={_d:.3f}"] if fundir[1] else [])
+            fd_a=",".join(([f"afade=t=in:st={ss1:.3f}:d={_d:.3f}"] if fundir[0] else [])+([f"afade=t=out:st={ss1+fin-ini-_d:.3f}:d={_d:.3f}"] if fundir[1] else []))
         if burn and burn[2]:   # de imagen (PGS, DVD): encima del fotograma original y después los ajustes de imagen
             vf=vf+self._vk_subir(ruta,j)   # (JMG, 21-11) con Vulkan, a la tarjeta al final
             vfc=f"[0:{vs['index']}][{sent[burn[0]]}]overlay=(W-w)/2:(H-h):eof_action=pass"+(","+",".join(vf) if vf else "")+"[vquema]";c+=["-map","[vquema]"]
@@ -5217,6 +5614,7 @@ class VideoEncoderGUI:
             vf=vf+self._vk_subir(ruta,j)   # (JMG, 21-11) con Vulkan, los fotogramas a la tarjeta, al final de los filtros
             if vf and j["v"]["codec"]!="copy":c+=["-filter:v:0",",".join(vf)]
         c+=self._venc(ruta,j,pase,log2)
+        if j["v"]["codec"]!="copy" and j["v"].get("a2d") and _v3d(vs):c+=["-metadata:s:v:0","stereo_mode=mono"]   # (JMG, 3-12) ya no es 3D
         try:   # (JMG, 28-11) la pista de vídeo: «Título (año) hevc»
             _vc=str(vs.get("codec_name") or "") if j["v"]["codec"]=="copy" else j["v"]["codec"]
             c+=["-metadata:s:v:0","title="+_peli_tit(os.path.splitext(os.path.basename(sal))[0],_vc)]   # (JMG, 29-11) el nombre de lo que sale
@@ -5235,11 +5633,12 @@ class VideoEncoderGUI:
         fc=[];K=0;prim=[];resto=[]   # como en Jmg AudioProcesador: las procesadas las primeras (la 1.ª por defecto), luego las demas y las originales
         for t in j["a"]:
             if not t["incl"]:continue
+            if fd_a:t=dict(t,_fade=fd_a)   # (JMG, 4-12) fundido entre tramos
             proc=_a_proc(t)   # (JMG, 8-11) procesada = con efectos; otro códec, bitrate, delay, tramos o framerate: se recomprime en su sitio
             cod=t["cod"];src=f"{aent[(t['ext'] or None,_fps_f(t))]}:{t['idx']}"
             if cod=="copy" and cont in ("mp4","mov") and str(t["codec_in"]).startswith("pcm"):cod="flac"
             if cod=="truehd" and cont!="mkv":cod="eac3"
-            if cod=="copy" and self._a_recodificar(t):cod=ACOD_DE_ORIGEN.get(t["codec_in"],"eac3")
+            if cod=="copy" and self._a_recodificar(t):cod=_acod_origen(t)
             if cont=="avi" and not self._avi_audio_ok(dict(t,cod=cod)):cod="ac3"   # AVI: AC3, MP3 o DTS
             if cont=="webm" and not self._webm_audio_ok(dict(t,cod=cod)):cod="opus"   # WebM: Opus
             if proc:
@@ -5304,8 +5703,13 @@ class VideoEncoderGUI:
             S+=1
         c+=["-map_chapters","0" if (self.var_caps.get() and not tramo and cont!="avi") else "-1","-map_metadata","0" if self.var_meta.get() else "-1"]
         if cont=="mkv" and self.var_adj.get() and not parte:
-            c+=["-map","0:t?","-c:t","copy"]
-            na=sum(1 for s in inf.get("streams",[]) if s.get("codec_type")=="attachment")
+            _img=[s for s in inf.get("streams",[]) if s.get("codec_type")=="attachment" and str((s.get("tags") or {}).get("mimetype","")).lower().startswith("image/")] if (pt and os.path.isfile(pt)) else []   # (Julián, 7-12) otra portada: la que ya llevaba, fuera
+            if _img:
+                for s in inf.get("streams",[]):
+                    if s.get("codec_type")=="attachment" and s not in _img:c+=["-map",f"0:{s.get('index')}"]
+                c+=["-c:t","copy"]
+            else:c+=["-map","0:t?","-c:t","copy"]
+            na=sum(1 for s in inf.get("streams",[]) if s.get("codec_type")=="attachment")-len(_img)
             if pt:
                 if os.path.isfile(pt):
                     e_=os.path.splitext(pt)[1].lower().lstrip(".").replace("jpeg","jpg")
@@ -5334,7 +5738,8 @@ class VideoEncoderGUI:
         for k,(a,b) in enumerate(tr):
             pf=os.path.join(self._tmp,f"parte{i}_{k}.{cont}");partes.append(pf)
             for p in ((1,2) if n==2 else (None,)):
-                pv=[];c_=self._comando(ruta,j,pf,p,lg+f"_{k}",portadas,(a,b),parte=True,previos=pv);out["pasos"]+=[(x,(b-a) if isinstance(x,dict) else 1.0) for x in pv]+[(c_,b-a)]
+                fu_=(k>0,k<len(tr)-1) if (j["rec"].get("fund",True) and j["v"]["codec"]!="copy") else None   # (JMG, 4-12) fundido entre tramos
+                pv=[];c_=self._comando(ruta,j,pf,p,lg+f"_{k}",portadas,(a,b),parte=True,previos=pv,fundir=fu_);out["pasos"]+=[(x,(b-a) if isinstance(x,dict) else 1.0) for x in pv]+[(c_,b-a)]
         lista=os.path.join(self._tmp,f"partes{i}.txt");inf=self.info[ruta]
         fin=[FFMPEG,"-hide_banner","-nostdin","-y","-v","error","-progress","pipe:1","-nostats","-f","concat","-safe","0","-i",lista]
         mp=["-map","0","-c","copy","-map_chapters","-1"];pt=j.get("portada")
@@ -5588,8 +5993,8 @@ class VideoEncoderGUI:
         ttk.Button(top,text=V_("Cancelar la suspensión","Cancel sleep"),command=no).pack(pady=(0,20))
         top.protocol("WM_DELETE_WINDOW",no)
     # ---------- «Auto» ----------
-    _AUTO_PROPIAS={"video":("codec","motor","modo","crf","kbps","pasadas2","vel","res","bits","deint"),"din":("din_modo","din_ft","din_fc","din_lfe"),
-                   "vol":("fl","fr","fc","lfe","bl","br"),"suav":("suav",),"eq3":("eq_bass","eq_mids","eq_treble"),"db":("db",),"pres":("voz","amb","efc","sub"),"separ":("separ",)}
+    _AUTO_PROPIAS={"video":("codec","motor","modo","crf","kbps","pasadas2","vel","res","bits","deint"),"din":("din_modo","din_ft","din_tr","din_fc","din_lfe"),
+                   "vol":("fl","fr","fc","lfe","bl","br","sl","sr"),"suav":("suav",),"eq3":("eq_bass","eq_mids","eq_treble"),"db":("db",),"pres":("voz","amb","efc","sub"),"separ":("separ",)}
     def _auto(self,ef):
         j=self._job();V_=self._vt
         if not j:self._toast(T("info_tit"),V_("Primero agrega un vídeo.","First add a video."),seg=3);return
@@ -5603,8 +6008,8 @@ class VideoEncoderGUI:
                 v["codec"]="copy";self._auto_hecho.pop(k,None);self._pintar_trabajo()
                 self._toast(T("info_tit"),V_("«Auto» otra vez: el vídeo vuelve a Passthrough (sin tocar).","«Auto» again: the video goes back to Passthrough (untouched)."),seg=4);return
             nv,txt=self._auto_video(self.actual)
-            for x in ("lut","color","log","crop","crop_on","opc")+VIMG_KEYS:nv[x]=v.get(x,nv.get(x))   # la imagen y el color no son cosa del Auto del codec
-            if nv["codec"]=="copy" and (nv.get("crop_on") or any(nv.get(x) for x in VIMG_KEYS)):nv["codec"]="hevc"
+            for x in ("lut","color","log","crop","crop_on","opc","a2d","aspect")+VIMG_KEYS:nv[x]=v.get(x,nv.get(x))   # la imagen y el color no son cosa del Auto del codec
+            if nv["codec"]=="copy" and (nv.get("crop_on") or nv.get("a2d") or str(nv.get("aspect") or "auto")!="auto" or any(nv.get(x) for x in VIMG_KEYS)):nv["codec"]="hevc"
             nv["motor_pref"]=j["v"].get("motor_pref");j["v"]=nv;self._pintar_trabajo();self._estado_video()   # (JMG, 16-11) con el motor elegido
             self._auto_hecho[k]={x:j["v"][x] for x in self._AUTO_PROPIAS["video"]}
             self._medir_kbps_pedir(self.actual)   # (JMG, 17-11) el bitrate, según la película
@@ -5665,7 +6070,7 @@ class VideoEncoderGUI:
         k=(t["ext"] or ruta,t["idx"])
         if k in self._muestras and os.path.isfile(self._muestras[k]):return self._muestras[k]
         inf=self._ext_info.get(t["ext"],{}) if t["ext"] else self.info[ruta];d=_dur(inf);ent=t["ext"] or inf.get("entrada",ruta)
-        dvd=["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else []
+        dvd=(["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else [])   # (JMG, 3-12) solo audio: sin el bsf del vídeo 3D (FFmpeg se cae)
         if d>=180:
             N=12;ps=[d*0.05+i*(d*0.9-10)/(N-1) for i in range(N)];c=[FFMPEG,"-hide_banner","-v","error","-y"]
             for p in ps:c+=dvd+["-ss",f"{p:.2f}","-t","10","-i",ent]
@@ -5679,7 +6084,7 @@ class VideoEncoderGUI:
         """(JMG, 8-11) graves de 63 Hz y 1 kHz de FL, FR y el subwoofer, medidos igual que Jmg AudioProcesador: 12 trozos de 20 s
         repartidos por la película y los mismos filtros de octava -> {canal: {63: dB, 1000: dB}}"""
         inf=self._ext_info.get(t["ext"],{}) if t["ext"] else self.info[ruta];d=_dur(inf);ent=t["ext"] or inf.get("entrada",ruta)
-        dvd=["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else []
+        dvd=(["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else [])   # (JMG, 3-12) solo audio: sin el bsf del vídeo 3D (FFmpeg se cae)
         chans=[c for c in ("FL","FR","LFE") if c in (LAYCH.get(t["lay"]) or [])]
         if d<=1 or not chans:return {}
         n=12 if d>=300 else max(1,min(12,int(d//10)));L=min(20.0,d/n)
@@ -5752,30 +6157,30 @@ class VideoEncoderGUI:
             a=[R[c] for c in ("FL","FR","BL","BR","SL","SR") if ok(c) and c in R] or [R[c] for c in ("FC",) if ok(c) and c in R]
             if not a:return None,V_("la pista está casi en silencio.","the track is almost silent.")
             ex=med(a)-17.0
-            if ex<=3.0:return {"din_modo":0,"din_ft":0,"din_fc":0,"din_lfe":0},V_(f"Rango dinámico {med(a):.0f} LU: no hace falta, apagado.",f"Dynamic range {med(a):.0f} LU: not needed, off.")
+            if ex<=4.0:return {"din_modo":0,"din_ft":0,"din_tr":0,"din_fc":0,"din_lfe":0},V_(f"Rango dinámico {med(a):.0f} LU: no hace falta, apagado.",f"Dynamic range {med(a):.0f} LU: not needed, off.")
             mm=int((t.get("ef") or {}).get("din_modo") or getattr(self,"_din_ui_val",2) or 2)   # (JMG, 27-11) el modo es el del usuario: el «Auto» solo pone la cantidad
-            v=int(cl(round(ex+3),2,9));aj={"din_modo":mm,"din_ft":v,"din_fc":0,"din_lfe":0}   # el modo del usuario; el central es la referencia: no se toca
+            v=int(cl(round(0.6*ex+1),1,6));aj={"din_modo":mm,"din_ft":v,"din_tr":v,"din_fc":0,"din_lfe":0}   # el modo del usuario; el central es la referencia: no se toca
             return aj,V_(f"Rango dinámico {med(a):.0f} LU · ",f"Dynamic range {med(a):.0f} LU · ")+self._din_nom(mm)+" · "+V_("F/T ","F/R ")+f"{v} · C 0 · Sub 0"
         if ef=="separ":   # (JMG, 28-11) la separación que le va a la película: más en las de acción, menos en las tranquilas; el central no se toca
             s_,txt=_separ_auto(_separ_medida(wav,{c:i for i,c in enumerate(LAYCH.get(t["lay"]) or [])}),I,R,V_)
             return (None,txt) if s_ is None else ({"separ":s_},txt[:1].upper()+txt[1:])
         if ef=="vol":
             if not ok("FC"):return None,V_("esta pista no tiene canal central: no hay con qué equilibrar.","this track has no center channel: nothing to balance against.")
-            fc=I["FC"];obj={"FL":0.0,"FR":0.0,"BL":0.0,"BR":0.0,"SL":0.0,"SR":0.0};aj={k:0 for k in ("fl","fr","bl","br","lfe")};lv=[fc];vist=set()   # (JMG, 19-11) los que no se miden, a 0; (27-11) todos al nivel del central
+            fc=I["FC"];obj={"FL":0.0,"FR":0.0,"BL":0.0,"BR":0.0,"SL":0.0,"SR":0.0};aj={k:0 for k in ("fl","fr","bl","br","sl","sr","lfe")};lv=[fc];vist=set()   # (JMG, 19-11) los que no se miden, a 0; (27-11) todos al nivel del central
             for c,o in obj.items():
-                if ok(c):k_=SLIDER_CH[c];v_=int(cl(round(o-(I[c]-fc)),-6,6));aj[k_]=v_ if k_ not in vist else min(aj[k_],v_);vist.add(k_)   # (JMG, 27-11) frontales y traseros al nivel del central (sube o baja hasta 6 dB)
-            lv=lv+[I[c]+aj[SLIDER_CH[c]] for c in obj if ok(c)];aj["lfe"]=int(cl(math.floor(min(lv)-2.0-I["LFE"]),-6,3)) if ok("LFE") else aj["lfe"]   # (JMG, 27-11) el subwoofer, siempre un poco por debajo de los demás
+                if ok(c):k_=_slk(c,list(I));v_=int(cl(round(0.7*(o-(I[c]-fc))),-4,4));aj[k_]=v_ if k_ not in vist else min(aj[k_],v_);vist.add(k_)   # (JMG, 27-11) frontales y traseros al nivel del central (sube o baja hasta 6 dB)
+            lv=lv+[I[c]+aj[_slk(c,list(I))] for c in obj if ok(c)];aj["lfe"]=int(cl(math.floor(0.7*(min(lv)-2.0-I["LFE"])),-4,2)) if ok("LFE") else aj["lfe"]   # (JMG, 27-11) el subwoofer, siempre un poco por debajo de los demás
             aj["fc"]=0
             return aj,V_("Equilibrado entre todos (el central no se toca; frontales y traseros a su nivel; el subwoofer, un poco por debajo de los demás): ","Balanced across all (the center is not touched; fronts and surrounds at its level; the subwoofer, a little below the others): ")+" · ".join(f"{k.upper()} {v:+d}" for k,v in aj.items() if k!="fc" and (v or ok({"fl":"FL","fr":"FR","bl":"BL","br":"BR","lfe":"LFE"}.get(k,""))) and k!="fc")
         if ef=="suav":
             a=[B[f] for f in (4000,8000) if f in B];b=[B[f] for f in (500,1000,2000) if f in B]
             if not a or not b:return None,V_("no se ha podido medir el tono.","could not measure the tone.")
-            ex=med(a)-med(b)+18.0;n=int(cl(round((ex-2.0)/4.0),0,5))
+            ex=med(a)-med(b)+18.0;n=int(cl(round((ex-3.0)/5.0),0,3))   # (JMG, 4-12) más prudente: hasta 3
             return {"suav":n},V_(f"Agudos {ex:+.0f} dB respecto a lo normal · intensidad {n}","Treble {0:+.0f} dB against normal · amount {1}".format(ex,n))
         if ef=="eq3":
             if not all(f in B for f in (125,1000,4000,8000)):return None,V_("no se ha podido medir el tono.","could not measure the tone.")
-            dg=cl(0.5*(-2.0-(B[125]-B[1000])),-3.0,3.0)
-            da=0.0 if t["ef"].get("suav") else cl(0.5*(-9.0-(med([B[4000],B[8000]])-B[1000])),-2.0,3.0)
+            dg=cl(0.35*(-2.0-(B[125]-B[1000])),-2.0,2.0)   # (JMG, 4-12) más prudente
+            da=0.0 if t["ef"].get("suav") else cl(0.35*(-9.0-(med([B[4000],B[8000]])-B[1000])),-1.5,2.0)
             aj={"eq_bass":int(round(dg*1.5)),"eq_mids":0,"eq_treble":int(round(da*1.5))}   # (JMG, 20-11) de -15 a +15
             return aj,V_("graves ","bass ")+f"{aj['eq_bass']:+d} · "+V_("medios ","mids ")+"0 · "+V_("agudos ","treble ")+f"{aj['eq_treble']:+d}"+(V_("\n(con Suavizado no se devuelven los agudos que quita)","\n(with Smoothing the treble it removes is not given back)") if t["ef"].get("suav") else "")
         if ef=="pres":   # las mismas cuentas que el «Auto» de Presencia de Jmg AudioProcesador
@@ -5784,19 +6189,19 @@ class VideoEncoderGUI:
             Bc=m.get("bc") or {};aj={}
             band=lambda D,fs:(med([D[f] for f in fs if f in D]) if any(f in D for f in fs) else None)
             # (JMG, 27-11) el central es la referencia: la voz no se sube; si el central va bajo frente a los frontales, se bajan los demás
-            baja=max(0.0,min(6.0,0.0-(fc-med(fr)))) if (fc is not None and fr) else 0.0   # (27-11) con el equilibrio del «Auto» del volumen: todos al nivel del central
+            baja=max(0.0,min(4.0,0.0-(fc-med(fr)))) if (fc is not None and fr) else 0.0   # (27-11) con el equilibrio del «Auto» del volumen: todos al nivel del central
             if fc is not None and fr:aj["voz"]=0
-            if fr:aj["amb"]=_eff_inv(cl((cl((med(fr)-med(tr))*0.25,-1.0,1.5) if tr else 0.0)-0.6*baja,-6.0,1.5),7,14)
+            if fr:aj["amb"]=_eff_inv(cl((cl((med(fr)-med(tr))*0.25,-1.0,1.0) if tr else 0.0)-0.6*baja,-6.0,1.0),7,14)
             a_=band(B,(4000,8000));b_=band(Bc,(4000,8000))
-            if fr:aj["efc"]=_eff_inv(cl((cl((-6.0-(a_-b_))*0.2,-1.0,1.5) if (a_ is not None and b_ is not None) else 0.0)-0.6*baja,-6.0,1.5),7,14)
-            if ok("LFE") and fc is not None:aj["sub"]=_eff_inv(cl(-6.0-(I["LFE"]-fc),-6.0,6.0),9,20)
+            if fr:aj["efc"]=_eff_inv(cl((cl((-6.0-(a_-b_))*0.2,-1.0,1.0) if (a_ is not None and b_ is not None) else 0.0)-0.6*baja,-6.0,1.0),7,14)
+            if ok("LFE") and fc is not None:aj["sub"]=_eff_inv(cl(0.7*(-6.0-(I["LFE"]-fc)),-4.0,3.0),9,20)   # (JMG, 4-12) más prudente
             if not aj:return None,V_("no se aplica a esta pista.","it does not apply to this track.")
             return aj," · ".join(f"{n} {aj[k]:+d}" for k,n in (("voz",V_("Voz","Voice")),("amb",V_("Ambiente","Ambience")),("efc",V_("Efectos","Effects")),("sub","Subwoofer")) if k in aj)+(
                 V_(f"\nEl central va {baja:.1f} dB bajo frente a los frontales: se bajan los demás (la voz no se sube).",f"\nThe center is {baja:.1f} dB low against the fronts: the others are lowered (the voice is not raised).") if baja>=0.5 else "")
         if ef=="db":   # (JMG, 8-11) el mismo criterio y la misma medida que Jmg AudioProcesador: altavoces flojos de graves o subwoofer flojo
             D=self._db_medir(ruta,t);fr=[D[c] for c in ("FL","FR") if 63 in D.get(c,{}) and 1000 in D.get(c,{})]
             if not fr:return None,V_("no se ha podido medir el tono.","could not measure the tone.")
-            n,txt=_db_auto(med([x[63] for x in fr]),med([x[1000] for x in fr]),(D.get("LFE") or {}).get(63),3,V_)
+            n,txt=_db_auto(med([x[63] for x in fr]),med([x[1000] for x in fr]),(D.get("LFE") or {}).get(63),2,V_)
             return {"db":n},(V_("intensidad ","amount ")+f"{n} · {DB_CORTE} Hz · " if n else "")+txt
         return None,"?"
 
@@ -5884,7 +6289,7 @@ class VideoEncoderGUI:
         var=tk.StringVar()
         if guardar:
             fn=ttk.Frame(f);fn.pack(fill="x",pady=(8,0))
-            ttk.Label(fn,text=V_("Nombre:","Name:")).pack(side="left")
+            ttk.Label(fn,text=V_("Nombre","Name")).pack(side="left")
             en=tk.Entry(fn,textvariable=var,bg=CDN,fg=CT,insertbackground=CT,relief="flat",highlightthickness=1,highlightbackground=CSB,highlightcolor=CID,borderwidth=0)
             en.pack(side="left",fill="x",expand=True,padx=(6,0),ipady=3);en.focus_set()
             lb.bind("<<ListboxSelect>>",lambda e:var.set(lb.get(lb.curselection()[0])) if lb.curselection() else None)
@@ -5907,6 +6312,33 @@ class VideoEncoderGUI:
         ttk.Button(bf,text=V_("Cancelar","Cancel"),command=top.destroy).pack(side="right")
         ttk.Button(bf,text=V_("Aceptar","OK"),command=ok).pack(side="right",padx=(0,6))
         lb.bind("<Double-Button-1>",ok);top.bind("<Return>",ok);top.bind("<Escape>",lambda e:top.destroy())
+        def menu_lb(e):   # (Julián, 7-12) botón derecho en la lista: copiar el nombre, pegarlo y eliminar el preset
+            i_=lb.nearest(e.y)
+            if i_<0 or i_>=lb.size():return "break"
+            lb.selection_clear(0,"end");lb.selection_set(i_);lb.activate(i_);n_=lb.get(i_)
+            if guardar:var.set(n_)
+            m=tk.Menu(top,tearoff=0)
+            def copiar():
+                try:top.clipboard_clear();top.clipboard_append(n_)
+                except Exception:pass
+            def pegar():
+                try:t_=str(top.clipboard_get()).strip()
+                except Exception:t_=""
+                if t_:var.set(t_[:120])
+            def eliminar():
+                if not messagebox.askyesno(top.title(),V_("¿Elimino el preset «%s»? No se puede deshacer.","Delete the preset «%s»? It cannot be undone.")%n_,parent=top):return
+                try:os.remove(os.path.join(pdir,n_+".json"))
+                except OSError as e_:messagebox.showerror(top.title(),str(e_),parent=top);return
+                lb.delete(i_)
+                if guardar and var.get()==n_:var.set("")
+            m.add_command(label=V_("Copiar nombre","Copy name"),command=copiar)
+            m.add_command(label=V_("Pegar nombre","Paste name"),command=pegar,state="normal" if guardar else "disabled")
+            m.add_separator()
+            m.add_command(label=V_("Eliminar preset","Delete preset"),command=eliminar)
+            try:m.tk_popup(e.x_root,e.y_root)
+            finally:m.grab_release()
+            return "break"
+        lb.bind("<Button-3>",menu_lb)
         try:
             self.root.update_idletasks();top.update_idletasks()
             x=self.root.winfo_rootx()+(self.root.winfo_width()-top.winfo_reqwidth())//2;y=self.root.winfo_rooty()+(self.root.winfo_height()-top.winfo_reqheight())//2
@@ -6054,11 +6486,26 @@ class VideoEncoderGUI:
     # ---------- Visualización / Edición: tramos, fotogramas, imagen y bandas negras ----------
     def _pintar_tramos(self):
         j=self._job();lb=self.lb_tramos
+        try:   # (JMG, 4-12) en la ventana principal: el recorte que hay
+            tr_=(j["rec"].get("tramos") or []) if j else []
+            try:
+                self.var_tr_fund.set(bool(j["rec"].get("fund",True)) if j else True)
+                self.ck_tr_fund.state(["disabled"] if (not j or j["v"]["codec"]=="copy" or len(tr_)<2) else ["!disabled"])
+            except Exception:pass
+            if tr_:self.lbl_rec_main.configure(text="✂ "+self._vt(f"Recorte: {len(tr_)} tramo{'s' if len(tr_)!=1 else ''} · ",f"Trim: {len(tr_)} part{'s' if len(tr_)!=1 else ''} · ")+_hms(sum(max(0.0,b-a) for a,b in tr_)).split('.')[0])
+            else:self.lbl_rec_main.configure(text="")
+        except Exception:pass
         try:
             st=lb.cget("state");lb.configure(state="normal");lb.delete(0,"end")
             if j:
                 for i,(a,b) in enumerate(j["rec"].get("tramos") or [],1):lb.insert("end",f"{i}) {_hms(a)} → {_hms(b)}  ({_hms(b-a).split('.')[0]})")
             lb.configure(state=st)
+        except Exception:pass
+    def _tr_fund_cambio(self):
+        """(JMG, 4-12) «🌗 Fundido entre tramos»: se guarda en el trabajo"""
+        j=self._job()
+        if j:j["rec"]["fund"]=bool(self.var_tr_fund.get())
+        try:self._refrescar_estado()
         except Exception:pass
     def _tramo_add(self):
         j=self._job();V_=self._vt
@@ -6116,7 +6563,7 @@ class VideoEncoderGUI:
         if not j:return
         self._guardar_trabajo()
         ruta=self.actual;inf=self.info[ruta];vs=_vstream(inf);t=float(self.var_pos.get() or 0)
-        ent=inf.get("entrada",ruta);dvd=["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else []
+        ent=inf.get("entrada",ruta);dvd=(["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else [])+_v3d_bsf(inf)
         vf=self._vfiltros(ruta,j,vista=True)
         w,h=self._prev_tam(vs)
         fit=f"scale=iw*sar:ih,scale=w={w}:h={h}:force_original_aspect_ratio=decrease"
@@ -6161,12 +6608,14 @@ class VideoEncoderGUI:
                 img=tk.PhotoImage(data=d) if d else None
                 setattr(self,"_img%d"%i,img);getattr(self,"lbl_img%d"%i).configure(image=img or "")
             except Exception as e:self._log(f"[VIS] {e}")
+        if getattr(self,"_avz_geo_prev",False) and getattr(self,"_avz",None)=="v":   # (JMG, 3-12) la 1.ª previa al entrar: crece si no cabe (solo esa vez: si luego se encoge a mano, se respeta)
+            self._avz_geo_prev=False;self.root.after(100,lambda:self._avz_geo_entrar("v"))
     def _prev_grande(self,_e=None):
         """(JMG, 25-11) el antes y el después a tamaño real (1:1), uno al lado del otro: arrastrar = mover los dos a la vez; rueda = zoom x1-x4"""
         j=self._job()
         if not j or not self.actual:return
         V_=self._vt;ruta=self.actual;inf=self.info[ruta];vs=_vstream(inf);t=float(self.var_pos.get() or 0)
-        ent=inf.get("entrada",ruta);dvd=["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else []
+        ent=inf.get("entrada",ruta);dvd=(["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else [])+_v3d_bsf(inf)
         vf=self._vfiltros(ruta,j,vista=True);fit="scale=iw*sar:ih";penc=None
         if getattr(self,"var_prev_cod",None) is not None and self.var_prev_cod.get() and j["v"]["codec"]!="copy":
             try:penc=(self._vfiltros(ruta,j)+self._vk_subir(ruta,j),self._venc(ruta,j))
@@ -6247,19 +6696,29 @@ class VideoEncoderGUI:
             if W-w:q.append(V_(f"{x} px a la izquierda y {W-w-x} a la derecha",f"{x} px left and {W-w-x} right"))
             self.lbl_crop.configure(text=V_("Bandas negras: ","Black bars: ")+", ".join(q)+f" → {w}x{h}")
         except Exception:pass
+    def _pintar_3d(self):
+        """(JMG, 3-12) si el vídeo es 3D, de qué tipo; la casilla «3D → 2D», solo entonces"""
+        try:
+            V_=self._vt;inf=self.info.get(self.actual) if self.actual else None;d3=_v3d(_vstream(inf)) if inf else None
+            self.ck_a2d.state(["!disabled"] if d3 else ["disabled"])
+            if not d3:self.lbl_3d.configure(text=V_("No es un vídeo 3D.","It is not a 3D video.") if inf else "");return
+            t=V_("lado a lado","side by side") if d3[0]=="sbs" else V_("arriba y abajo","top and bottom")
+            self.lbl_3d.configure(text=V_("Vídeo 3D: ","3D video: ")+t+(V_(", cada ojo a mitad de resolución",", each eye at half resolution") if d3[1] else "")+".")
+        except Exception:pass
     def _crop_detectar(self,ruta=None,callado=False):
         """busca las bandas negras en 8 puntos de la pelicula; se queda con lo que tiene imagen en alguno (las escenas oscuras no recortan de mas)"""
         ruta=ruta or self.actual
         if not ruta or ruta not in self.jobs:return
         inf=self.info[ruta];vs=_vstream(inf) or {};d=_dur(inf) or 60.0;ent=inf.get("entrada",ruta)
-        dvd=["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else []
+        dvd=(["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else [])+_v3d_bsf(inf)
         if not callado:self._st(self._vt("Buscando bandas negras...","Looking for black bars..."))
+        d3_=_v3d(vs);_c3d=(_v3d_filtro(d3_,vs)+",") if (d3_ and ((self.jobs.get(ruta) or {}).get("v") or {}).get("a2d")) else ""   # (JMG, 3-12) en la imagen en 2D
         def hilo():
             cs=[]
             for k in range(8):
                 p=d*(0.1+0.8*k/7)
                 try:
-                    r=rh([FFMPEG,"-hide_banner"]+dvd+["-ss",f"{p:.2f}","-i",ent,"-map",f"0:{vs['index']}","-t","2","-vf","cropdetect=limit=24:round=2:reset=0","-f","null","-"],timeout=60)
+                    r=rh([FFMPEG,"-hide_banner"]+dvd+["-ss",f"{p:.2f}","-i",ent,"-map",f"0:{vs['index']}","-t","2","-vf",_c3d+"cropdetect=limit=24:round=2:reset=0","-f","null","-"],timeout=60)
                     m=re.findall(r"crop=(\d+):(\d+):(\d+):(\d+)",r.stderr or "")
                     if m:cs.append([int(x) for x in m[-1]])
                 except Exception:pass
@@ -6854,64 +7313,115 @@ class VideoEncoderGUI:
     # ---------- Combinar vídeos: trozos de varios vídeos en uno solo ----------
     def _combinar(self):
         V_=self._vt
+        if sum(1 for f_ in self.files if f_ in self.info)<2:   # (JMG, 4-12) con un solo vídeo no: para eso, los cortes de «Más opciones»
+            self._toast(T("info_tit"),V_("«Combinar vídeos» necesita al menos dos vídeos en la lista. Para cortar uno solo, usa los cortes de «Más opciones».","«Combine videos» needs at least two videos in the list. To cut a single one, use the cuts in «More options»."),seg=5);return
         if getattr(self,"_cb_top",None) is not None:
             try:self._cb_top.deiconify();self._cb_top.lift();return
             except Exception:self._cb_top=None
         if not hasattr(self,"_clips"):self._clips=[]
-        top=tk.Toplevel(self.root);self._cb_top=top;top.title(V_("Combinar vídeos","Combine videos"));top.configure(bg=CF);top.transient(self.root)
+        top=tk.Toplevel(self.root);self._cb_top=top;top.title(V_("Combinar vídeos","Combine videos"));top.configure(bg=CF);top.transient(self.root);self._fin_bloq(True)
         top.protocol("WM_DELETE_WINDOW",self._cb_cerrar)
-        f=ttk.Frame(top);f.pack(fill="both",expand=True,padx=14,pady=10)
+        f=ttk.Frame(top);f.pack(fill="both",expand=True,padx=20,pady=14)   # (JMG, 4-12) más aire
         ttk.Label(f,text="🎬 "+V_("Combinar vídeos","Combine videos"),font=("",11,"bold")).pack(anchor="w")
         ttk.Label(f,text=V_("Une trozos de varios vídeos (o del mismo) en uno solo, en este orden, con el tamaño y los fotogramas por segundo del primero. Lleva las pistas de audio marcadas de cada vídeo (o la que elijas para cada trozo) y sus subtítulos de texto marcados. El resultado entra en la lista de vídeos.",
                             "Joins parts of several videos (or of the same one) into a single one, in this order, with the size and frame rate of the first one. It carries the marked audio tracks of each video (or the one you choose for each part) and its marked text subtitles. The result goes into the video list."),
-                  foreground=CA,font=("",8,"italic"),wraplength=760,justify="left").pack(anchor="w",pady=(2,8))
+                  foreground=CA,font=("",8,"italic"),wraplength=940,justify="left").pack(anchor="w",pady=(2,8))
+        ttk.Label(f,text=V_("1 · Los trozos: elige un vídeo, «➕ Añadir», y ordénalos con ⬆ ⬇","1 · The parts: choose a video, «➕ Add», and order them with ⬆ ⬇"),font=("",9,"bold")).pack(anchor="w",pady=(0,3))   # (JMG, 4-12) paso a paso
         tw=ttk.Frame(f);tw.pack(fill="x")
         cols=("n","vid","ini","fin","dur","aud")
-        self.tv_cb=ttk.Treeview(tw,columns=cols,show="headings",height=6,selectmode="browse")
-        for c,t,w in zip(cols,("#",V_("Vídeo","Video"),V_("Inicio","Start"),V_("Fin","End"),V_("Duración","Length"),"Audio"),(30,330,100,100,90,170)):
+        self.tv_cb=ttk.Treeview(tw,columns=cols,show="headings",height=8,selectmode="browse")
+        for c,t,w in zip(cols,("#",V_("Vídeo","Video"),V_("Inicio","Start"),V_("Fin","End"),V_("Duración","Length"),"Audio"),(30,440,100,100,90,190)):
             self.tv_cb.heading(c,text=t);self.tv_cb.column(c,width=w,anchor="w" if c=="vid" else "center",stretch=c=="vid")
         self.tv_cb.pack(side="left",fill="x",expand=True);self.tv_cb.bind("<<TreeviewSelect>>",lambda e:self._cb_sel())
         bb=ttk.Frame(tw);bb.pack(side="left",padx=6,anchor="n")
-        ttk.Button(bb,text="⬆",width=3,command=lambda:self._cb_mover(-1)).pack(pady=1)
-        ttk.Button(bb,text="⬇",width=3,command=lambda:self._cb_mover(1)).pack(pady=1)
+        b_=ttk.Button(bb,text="⬆",width=3,command=lambda:self._cb_mover(-1));b_.pack(pady=1);self._ayuda_flotante(b_,V_("Sube el trozo elegido: sale antes.","Moves the chosen part up: it comes earlier."))
+        b_=ttk.Button(bb,text="⬇",width=3,command=lambda:self._cb_mover(1));b_.pack(pady=1);self._ayuda_flotante(b_,V_("Baja el trozo elegido: sale después.","Moves the chosen part down: it comes later."))
         fb=ttk.Frame(f);fb.pack(fill="x",pady=(6,0))
         fa0=ttk.Frame(f);fa0.pack(fill="x",pady=(6,0),before=fb)   # (JMG, 8-11) el vídeo se elige aquí (la ventana principal queda bloqueada)
-        ttk.Label(fa0,text=V_("Vídeo:","Video:")).pack(side="left")
+        ttk.Label(fa0,text=V_("Vídeo","Video")).pack(side="left")
         self.cb_cb_vid=ttk.Combobox(fa0,width=46,state="readonly",postcommand=self._cb_vids);self.cb_cb_vid.pack(side="left",padx=6)
-        ttk.Button(fa0,text="➕ "+V_("Añadir","Add"),command=self._cb_add).pack(side="left")
-        ttk.Button(fa0,text="➖ "+V_("Quitar","Remove"),command=self._cb_quitar).pack(side="left",padx=6)
-        ttk.Button(fa0,text="↺ "+V_("Resetear","Reset"),command=self._cb_reset).pack(side="left")
+        b_=ttk.Button(fa0,text="➕ "+V_("Añadir","Add"),command=self._cb_add);b_.pack(side="left")
+        b_t=ttk.Button(fa0,text="➕ "+V_("Añadir todos","Add all"),command=lambda:self._cb_add(todos=True));b_t.pack(side="left",padx=(4,0))
+        self._ayuda_flotante(b_t,V_("Añade de golpe todos los vídeos de la lista, en su orden: los capítulos de una serie, por ejemplo. Luego puedes trocearlos o dejarlos enteros.","Adds all the videos in the list at once, in their order: the episodes of a series, for example. Then you can cut them or leave them whole."))
+        self._ayuda_flotante(b_,V_("Añade el vídeo elegido al final. Si en la ventana principal tiene tramos, entra cada tramo; si no, entero.","Adds the chosen video at the end. If it has parts in the main window, each part goes in; otherwise, the whole video."))
+        b_=ttk.Button(fa0,text="➖ "+V_("Quitar","Remove"),command=self._cb_quitar);b_.pack(side="left",padx=6)
+        self._ayuda_flotante(b_,V_("Quita de la lista el trozo elegido; el vídeo no se toca.","Removes the chosen part from the list; the video is not touched."))
+        b_=ttk.Button(fa0,text="↺ "+V_("Resetear","Reset"),command=self._cb_reset);b_.pack(side="left")
+        self._ayuda_flotante(b_,V_("Vacía la lista de trozos; con ↶ vuelve.","Empties the list of parts; ↶ brings it back."))
         self.btn_cb_ud=ttk.Button(fa0,text="↶",width=3,command=lambda:self._cb_ud_mover(-1));self.btn_cb_ud.pack(side="left",padx=(12,2))
         self.btn_cb_ur=ttk.Button(fa0,text="↷",width=3,command=lambda:self._cb_ud_mover(1));self.btn_cb_ur.pack(side="left")
         self._ayuda_flotante(self.btn_cb_ud,V_("Deshacer (Ctrl+Z)","Undo (Ctrl+Z)"));self._ayuda_flotante(self.btn_cb_ur,V_("Rehacer (Ctrl+Y)","Redo (Ctrl+Y)"))
         self._cb_vids()
         self.var_cb_ini=tk.StringVar();self.var_cb_fin=tk.StringVar()
-        ttk.Label(fb,text=V_("Inicio:","Start:")).pack(side="left",padx=(16,2))
-        self._entry(fb,self.var_cb_ini,12).pack(side="left",ipady=2)
-        ttk.Label(fb,text=V_("Fin:","End:")).pack(side="left",padx=(8,2))
-        self._entry(fb,self.var_cb_fin,12).pack(side="left",ipady=2)
-        ttk.Button(fb,text="✔ "+V_("Poner","Set"),command=self._cb_poner).pack(side="left",padx=6)
+        ttk.Label(fb,text=V_("Inicio","Start")).pack(side="left",padx=(16,2))
+        e_i=self._entry(fb,self.var_cb_ini,12);e_i.pack(side="left",ipady=2)
+        ttk.Label(fb,text=V_("Fin","End")).pack(side="left",padx=(8,2))
+        e_f=self._entry(fb,self.var_cb_fin,12);e_f.pack(side="left",ipady=2)
+        for e_ in (e_i,e_f):   # (JMG, 4-12) sin «✔ Poner»: con la imagen se ponen solos; escritos, con Intro
+            e_.bind("<Return>",lambda e:self._cb_poner(True));e_.bind("<KP_Enter>",lambda e:self._cb_poner(True))
+            self._ayuda_flotante(e_,V_("Inicio y fin del trozo elegido, en horas:minutos:segundos. Con la imagen se ponen solos; si los escribes, pulsa Intro. Vacíos = desde el principio y hasta el final.","Start and end of the chosen part, in hours:minutes:seconds. With the picture they are set by themselves; if you type them, press Enter. Empty = from the beginning and to the end."))
+        ttk.Label(f,text=V_("2 · Inicio y fin de cada trozo: elígelo en la lista y muévete por la imagen","2 · Start and end of each part: choose it in the list and move through the picture"),font=("",9,"bold")).pack(anchor="w",pady=(10,3),before=fb)
         self._cb_vista(f)   # (JMG, 8-11) la imagen para elegir inicio y fin, y la pista de audio del trozo
         ttk.Label(f,text=V_("Al añadir un vídeo agregado que tiene tramos (Visualización / Edición), entra cada tramo. Inicio y fin vacíos = el vídeo entero.","When you add an added video that has parts (Visualization / Editing), each part goes in. Empty start and end = the whole video."),
-                  foreground=CA,font=("",8,"italic"),wraplength=760,justify="left").pack(anchor="w",pady=(4,6))
-        self.var_cb_color=tk.BooleanVar(value=True)
-        ttk.Checkbutton(f,text="🎨 "+V_("Igualar color y brillo con el primero (mide cada trozo y lo ajusta)","Match color and brightness to the first one (measures each part and adjusts it)"),variable=self.var_cb_color,style="G.TCheckbutton").pack(anchor="w")
-        self.lbl_cb=ttk.Label(f,text="",foreground=CID,wraplength=760,justify="left");self.lbl_cb.pack(anchor="w",pady=(4,0))
+                  foreground=CA,font=("",8,"italic"),wraplength=940,justify="left").pack(anchor="w",pady=(4,6))
+        ttk.Label(f,text=V_("3 · La salida","3 · The output"),font=("",9,"bold")).pack(anchor="w",pady=(8,3))   # (JMG, 4-12)
+        fc_=ttk.Frame(f);fc_.pack(fill="x")
+        ttk.Label(fc_,text=V_("Vídeo de salida","Output video")).pack(side="left")
+        self.cb_cb_cod=ttk.Combobox(fc_,width=22,state="readonly",values=[V_("Como el vídeo 1","Like video 1"),"H.265 · HEVC","H.264","AV1","ProRes 422 HQ","DNxHR HQ","Passthrough"])
+        self.cb_cb_cod.current(getattr(self,"_cb_cod_i",0));self.cb_cb_cod.pack(side="left",padx=6)
+        self.cb_cb_cod.bind("<<ComboboxSelected>>",lambda e:(setattr(self,"_cb_cod_i",self.cb_cb_cod.current()),setattr(self,"_cb_cod_usr",True),self._cb_cod_cambio()))
+        self._cb_cod_usr=False   # (JMG, 5-12) hasta que se elija a mano: Passthrough si los trozos lo permiten
+        self._ayuda_flotante(self.cb_cb_cod,V_("Cómo sale el vídeo combinado. «Como el vídeo 1»: el códec y la calidad que tenga el primer vídeo en la ventana principal; si está en Passthrough, H.265. "
+                                               "H.265, H.264 o AV1: recomprime todos los trozos con ese códec. ProRes 422 HQ o DNxHR HQ: sin pérdida visible, para seguir editando; archivos grandes, en MOV o MKV, con el audio en PCM 24 bits. «Passthrough»: sin recomprimir, rápido y sin pérdida; solo con trozos de la misma película "
+                                               "o de vídeos iguales, corta en el fotograma clave más cercano y sale en MKV.",
+                                               "How the combined video comes out. «Like video 1»: the codec and quality the first video has in the main window; if it is on Passthrough, H.265. "
+                                               "H.265, H.264 or AV1: re-encodes all the parts with that codec. «Passthrough»: no re-encoding, fast and lossless; only with parts of the same movie "
+                                               "or of identical videos, it cuts at the nearest keyframe and comes out as MKV."))
+        self.lbl_cb_pt=ttk.Label(fc_,text="",foreground=CA,font=("",8,"italic"),wraplength=600,justify="left");self.lbl_cb_pt.pack(side="left",padx=(8,0))
+        self.var_cb_color=tk.BooleanVar(value=False)   # (JMG, 4-12) desmarcado por defecto
+        self.ck_cb_color=ttk.Checkbutton(f,text="🎨 "+V_("Igualar color y brillo con el primero","Match color and brightness to the first one"),variable=self.var_cb_color,style="G.TCheckbutton");self.ck_cb_color.pack(anchor="w",pady=(6,0))
+        self._ayuda_flotante(self.ck_cb_color,V_("Mide el brillo, el contraste y la saturación de cada trozo y los acerca a los del primero, para que no se note el salto. Con Passthrough no se puede: no se recomprime.",
+                                                 "Measures the brightness, contrast and saturation of each part and brings them close to the first one, so the jump is not noticeable. Not possible with Passthrough: nothing is re-encoded."))
+        if not hasattr(self,"var_cb_fund"):self.var_cb_fund=tk.BooleanVar(value=True)   # (JMG, 4-12) fundido en los cortes
+        self.ck_cb_fund=ttk.Checkbutton(f,text="🌗 "+V_("Fundido entre trozos","Fade between parts"),variable=self.var_cb_fund,style="G.TCheckbutton");self.ck_cb_fund.pack(anchor="w",pady=(2,0))
+        self._ayuda_flotante(self.ck_cb_fund,V_("En cada corte, la imagen y el sonido se funden a negro y vuelven en medio segundo, para que el paso de un trozo a otro no sea de golpe. Con Passthrough no se puede: no se recomprime.",
+                                                "At each cut, picture and sound fade to black and back in half a second, so the change from one part to the next is not abrupt. Not possible with Passthrough: nothing is re-encoded."))
+        if not hasattr(self,"var_cb_subir"):self.var_cb_subir=tk.BooleanVar(value=False)
+        if not hasattr(self,"var_cb_lista"):self.var_cb_lista=tk.BooleanVar(value=True)
+        self.ck_cb_subir=ttk.Checkbutton(f,text="🔍 "+V_("Subir a la resolución del mayor","Upscale to the largest resolution"),variable=self.var_cb_subir,style="G.TCheckbutton");self.ck_cb_subir.pack(anchor="w",pady=(2,0))
+        self._ayuda_flotante(self.ck_cb_subir,V_("Sin marcar, todos los trozos salen al tamaño del primer vídeo. Marcada, los más pequeños se agrandan al del vídeo de más resolución: por ejemplo, 720 y 576 a 1080. Un vídeo tiene un solo tamaño para todos sus trozos. Con Passthrough no se recomprime nada.",
+                                                   "Unticked, all parts come out at the size of the first video. Ticked, the smaller ones are enlarged to the highest-resolution video: for example, 720 and 576 to 1080. A video has a single size for all its parts. With Passthrough nothing is re-encoded."))
+        ck_l=ttk.Checkbutton(f,text="➕ "+V_("Añadir a la lista","Add to the list"),variable=self.var_cb_lista,style="G.TCheckbutton");ck_l.pack(anchor="w",pady=(2,0))
+        self._ayuda_flotante(ck_l,V_("El vídeo combinado entra en la lista de vídeos de la ventana principal al terminar.","The combined video goes into the video list of the main window when it finishes."))
+        b_s=ttk.Button(getattr(self,"_cb_fa",None) or f,text="💬 "+V_("Subtítulos","Subtitles"),command=self._cb_subs);b_s.pack(side="left",padx=(6,0))   # (JMG, 4-12) al lado del audio y su idioma
+        self._ayuda_flotante(b_s,V_("Elige qué subtítulos de texto van en el vídeo combinado. Por defecto, todos los de texto de cada vídeo. Los de imagen, PGS o DVD, no se pueden unir.","Choose which text subtitles go in the combined video. All by default. Image ones, PGS or DVD, cannot be joined."))
+        self.lbl_cb=ttk.Label(f,text="",foreground=CID,wraplength=940,justify="left");self.lbl_cb.pack(anchor="w",pady=(4,0))
+        self.pb_cb=ttk.Progressbar(f,mode="determinate",style="V.Horizontal.TProgressbar",maximum=100);self.pb_cb.pack(fill="x",pady=(10,2))   # (JMG, 4-12) su propia barra, como «Combinar pistas» de AP
+        self.var_cb_est=tk.StringVar(value="");ttk.Label(f,textvariable=self.var_cb_est,foreground=CA,wraplength=940,justify="left").pack(anchor="w")
         bf=ttk.Frame(f);bf.pack(fill="x",pady=(10,0))
         self.btn_cb=ttk.Button(bf,text="🎬 "+V_("Combinar","Combine"),command=self._cb_empezar);self.btn_cb.pack(side="left")
+        self._ayuda_flotante(self.btn_cb,V_("Une los trozos, en este orden, en un vídeo nuevo junto al primero (o en la carpeta de destino), y lo añade a la lista de vídeos.","Joins the parts, in this order, into a new video next to the first one (or in the destination folder), and adds it to the video list."))
         self.btn_cb_canc=ttk.Button(bf,text=T("cancelar"),command=self._cancel,state="disabled");self.btn_cb_canc.pack(side="left",padx=6)
-        ttk.Button(bf,text=T("cerrar"),command=self._cb_cerrar).pack(side="right")
+        _fv=[("nada",T("al_nada")),("salir",T("al_salir")),("apagar",T("al_apagar")),("suspender",T("al_suspender"))];self._cb_fin_k=[a for a,_ in _fv]   # (Julián, 7-12) su «Al terminar»
+        _lt=ttk.Label(bf,text=T("al_terminar"),font=("",10))
+        self.cmb_cb_fin=ttk.Combobox(bf,values=[b for _,b in _fv],width=16,state="readonly");self.cmb_cb_fin.current(0);self.cmb_cb_fin.pack(side="right");_lt.pack(side="right",padx=(18,2))   # (Julián, 7-12) a la derecha, como en la ventana principal
+        self._ayuda_flotante(self.cmb_cb_fin,V_("Qué hacer cuando acabe de combinar: nada, salir del programa, apagar o suspender el PC (con un minuto para cancelarlo). Se puede cambiar mientras combina. El de la ventana principal queda apagado mientras esta ventana está abierta.",
+                                                "What to do when combining finishes: nothing, exit the program, shut down or put the PC to sleep (with one minute to cancel). It can be changed while combining. The one in the main window is off while this window is open."))
+        ttk.Button(bf,text=T("cerrar"),command=self._cb_cerrar).pack(side="left")   # (Julián, 7-12) con los demás botones, a la izquierda
         self._cb_pintar()
-        try:top.update_idletasks();top.geometry(f"+{self.root.winfo_rootx()+60}+{self.root.winfo_rooty()+60}")
+        try:   # (JMG, 4-12) más grande: «está todo muy encajonado»
+            top.update_idletasks();w_=min(max(top.winfo_reqwidth()+40,1060),top.winfo_screenwidth()-40);h_=min(top.winfo_reqheight()+30,top.winfo_screenheight()-80)
+            top.geometry(f"{w_}x{h_}+{max(0,min(self.root.winfo_rootx()+60,top.winfo_screenwidth()-w_-10))}+{max(0,min(self.root.winfo_rooty()+40,top.winfo_screenheight()-h_-60))}")
         except Exception:pass
         # (JMG, 8-11) ventana modal: la principal no responde mientras está abierta; flechas, Ctrl+Z / Ctrl+Y
         self._cb_ud=[];self._cb_ur=[];self._cb_teclas(top);self._bloquear_principal(True)
+        self._cb_hecho=None;self.root.after(500,self._cb_vigila)   # (JMG, 4-12)
         try:top.grab_set()
         except Exception:pass
     def _cb_cerrar(self):
         try:self._cb_top.grab_release();self._cb_top.destroy()
         except Exception:pass
-        if self._cb_top is not None:self._cb_top=None;self._bloquear_principal(False)
+        if self._cb_top is not None:self._cb_top=None;self._bloquear_principal(False);self._fin_bloq(False)
     def _cb_pintar(self,sel=None):
         tv=self.tv_cb;tv.delete(*tv.get_children())
         for k,c in enumerate(self._clips):
@@ -6923,6 +7433,8 @@ class VideoEncoderGUI:
             tot=sum((c["fin"] or _dur(self.info.get(c["ruta"],{})))-c["ini"] for c in self._clips)
             self.lbl_cb.configure(text=self._vt(f"{len(self._clips)} trozos · {_hms(tot).split('.')[0]} · salida {vs.get('width')}x{vs.get('height')} a {_fps(vs):.3f} fps",f"{len(self._clips)} parts · {_hms(tot).split('.')[0]} · output {vs.get('width')}x{vs.get('height')} at {_fps(vs):.3f} fps"))
         else:self.lbl_cb.configure(text=self._vt("Selecciona vídeos en la lista de la ventana principal y pulsa «Añadir».","Select videos in the main window list and press «Add»."))
+        try:self._cb_cod_cambio()   # (JMG, 4-12) si Passthrough se puede con estos trozos
+        except Exception:pass
     def _cb_vids(self):
         """los vídeos de la lista, para elegirlos en Combinar (por defecto, el seleccionado en la ventana principal)"""
         self._cb_vid_l=[f for f in self.files if f in self.info]
@@ -6933,9 +7445,10 @@ class VideoEncoderGUI:
                 s=[self.files[i] for i in self.la.curselection() if i<len(self.files)]
                 self.cb_cb_vid.current(self._cb_vid_l.index(s[0]) if s and s[0] in self._cb_vid_l else 0)
         except Exception:pass
-    def _cb_add(self):
+    def _cb_add(self,todos=False):
         k=self.cb_cb_vid.current() if getattr(self,"cb_cb_vid",None) else -1
-        sel=[self._cb_vid_l[k]] if 0<=k<len(getattr(self,"_cb_vid_l",[])) else [self.files[i] for i in self.la.curselection() if i<len(self.files) and self.files[i] in self.info]
+        if todos:k=-2;self._cb_vids()   # (JMG, 4-12) «Añadir todos»: los vídeos de la lista de ahora, en su orden
+        sel=list(getattr(self,"_cb_vid_l",None) or [f for f in self.files if f in self.info]) if todos else [self._cb_vid_l[k]] if 0<=k<len(getattr(self,"_cb_vid_l",[])) else [self.files[i] for i in self.la.curselection() if i<len(self.files) and self.files[i] in self.info]
         if not sel:return
         self._cb_ud_antes()
         for f in sel:
@@ -6959,21 +7472,23 @@ class VideoEncoderGUI:
     def _cb_sel(self):
         s=self.tv_cb.selection()
         if s:
-            c=self._clips[int(s[0])];self.var_cb_ini.set(_hms(c["ini"]) if c["ini"] else "");self.var_cb_fin.set(_hms(c["fin"]) if c["fin"] else "")
+            c=self._clips[int(s[0])];self.var_cb_ini.set(_hms(c["ini"]));self.var_cb_fin.set(_hms(c["fin"]) if c["fin"] else "")
             if getattr(self,"_cb_vis_i",None)!=(int(s[0]),c["ruta"]):self._cb_vista_ir(int(s[0]))
-    def _cb_poner(self):
+    def _cb_poner(self,callado=False):
         V_=self._vt;s=self.tv_cb.selection()
         if not s and len(self._clips)==1:s=("0",)
+        if not s and callado:return
         if not s:self._toast(T("info_tit"),V_("Elige primero un trozo de la lista.","First choose a part from the list."),seg=4);return
         i=int(s[0]);c=self._clips[i];a=_seg(self.var_cb_ini.get());b=_seg(self.var_cb_fin.get())
+        if callado and c["ini"]==a and c["fin"]==b:return
         if a is None or b is None or (b and b<=a):self._toast(T("warn_tit"),V_("Revisa el inicio y el fin.","Check the start and the end."),tipo="warning",seg=4);return
         self._cb_ud_antes();c["ini"]=a;c["fin"]=b;self._cb_pintar(i)
         self.var_cb_pos.set(a);self.lbl_cb_t.configure(text=_hms(a));self._cb_foto()   # (JMG, 8-11) se ve dónde empieza
-        self._toast(T("info_tit"),V_(f"Trozo {i+1}: de {_hms(a).split('.')[0]} a {_hms(b).split('.')[0] if b else 'el final'}",f"Part {i+1}: from {_hms(a).split('.')[0]} to {_hms(b).split('.')[0] if b else 'the end'}"),seg=3)
+        if not callado:self._toast(T("info_tit"),V_(f"Trozo {i+1}: de {_hms(a).split('.')[0]} a {_hms(b).split('.')[0] if b else 'el final'}",f"Part {i+1}: from {_hms(a).split('.')[0]} to {_hms(b).split('.')[0] if b else 'the end'}"),seg=3)
     def _cb_medir(self,c):
         """brillo medio, contraste (de lo oscuro a lo claro) y saturacion de un trozo"""
         inf=self.info[c["ruta"]];vs=_vstream(inf);d=(c["fin"] or _dur(inf))-c["ini"]
-        dvd=["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else []
+        dvd=(["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else [])+_v3d_bsf(inf)
         r=rh([FFMPEG,"-hide_banner","-v","error"]+dvd+["-ss",f"{c['ini']+d*0.1:.2f}","-t",f"{max(2.0,min(30.0,d*0.8)):.2f}","-i",inf.get("entrada",c["ruta"]),"-map",f"0:{vs['index']}",
                 "-vf","fps=2,scale=320:-2,signalstats,metadata=print:file=-","-f","null","-"],timeout=300)
         v={}
@@ -6986,19 +7501,32 @@ class VideoEncoderGUI:
         if len(self._clips)<2:self._toast(T("info_tit"),V_("Añade al menos dos trozos.","Add at least two parts."),seg=4);return
         if self.procesando:return
         c0=self._clips[0];inf0=self.info[c0["ruta"]];vs0=_vstream(inf0) or {}
-        W=int(_num(vs0.get("width"),1920))//2*2;H=int(_num(vs0.get("height"),1080))//2*2;F=_fps(vs0) or 25.0
+        try:_sa=[float(x) for x in str(vs0.get("sample_aspect_ratio") or "1:1").split(":")];_sa=_sa[0]/_sa[1] if _sa[0]>0 and _sa[1]>0 else 1.0   # (JMG, 4-12) píxel no cuadrado (DVD 720x576 16:9)
+        except Exception:_sa=1.0
+        W=int(_num(vs0.get("width"),1920)*_sa)//2*2;H=int(_num(vs0.get("height"),1080))//2*2;F=_fps(vs0) or 25.0
+        if getattr(self,"var_cb_subir",None) is not None and self.var_cb_subir.get():   # (JMG, 4-12) todos a la resolución del mayor
+            for c_ in self._clips:
+                vs_=_vstream(self.info.get(c_["ruta"]) or {}) or {}
+                try:sa_=[float(x) for x in str(vs_.get("sample_aspect_ratio") or "1:1").split(":")];sa_=sa_[0]/sa_[1] if sa_[0]>0 and sa_[1]>0 else 1.0
+                except Exception:sa_=1.0
+                w_=int(_num(vs_.get("width"),0)*sa_)//2*2;h_=int(_num(vs_.get("height"),0))//2*2
+                if w_*h_>W*H:W,H=w_,h_
         j0=self._cb_job(c0["ruta"])
         jv={"v":dict(j0["v"])}
+        cod_=self._cb_cod()   # (JMG, 4-12) el vídeo de salida elegido
+        if cod_=="copy":return self._cb_pt_empezar()
+        if cod_:jv["v"]["codec"]=cod_
+        if cod_=="prores":jv["v"]["opc"]=dict(jv["v"].get("opc") or {},prores_ks={"perfil":3})   # (JMG, 4-12) ProRes 422 HQ
         if jv["v"]["codec"]=="copy":jv["v"]["codec"]="hevc"
         if self.var_cont.get()=="avi":jv["v"]["codec"]="h264"   # AVI: H.264 y audio AC3
         if self.var_cont.get()=="webm" and jv["v"]["codec"] not in ("vp9","av1"):jv["v"]["codec"]="vp9"   # WebM: VP9 y Opus
         cont=self.var_cont.get();cont="mov" if (jv["v"]["codec"] in INTRA and cont=="mp4") else ("mp4" if (jv["v"]["codec"]=="vp9" and cont=="mov") else cont)
         base=self._base(c0["ruta"])
         d=self._dir_orig(c0["ruta"]) if self.var_dest_modo.get()!="carpeta" or not self.var_dest.get().strip() else self.var_dest.get().strip()
-        sal=os.path.join(d,base+V_(" (combinado).",' (combined).')+cont);n=1;b0,e0=os.path.splitext(sal)
+        sal=os.path.join(d,V_("Video combinado.","Combined video.")+cont);n=1;b0,e0=os.path.splitext(sal)
         while os.path.exists(sal):sal=f"{b0}_{n}{e0}";n+=1
         venc=self._venc(c0["ruta"],jv)
-        clips=[dict(c) for c in self._clips];color=bool(self.var_cb_color.get())
+        clips=[dict(c) for c in self._clips];color=bool(self.var_cb_color.get());fund=bool(self.var_cb_fund.get());sub_no=set(getattr(self,"_cb_sub_no",set()))
         # (JMG, 8-11) pistas: las de audio marcadas de cada vídeo (o la elegida para el trozo) y sus subtítulos de texto marcados;
         # la pista k de la salida sale de la k-ésima de cada trozo (si un trozo no la tiene: silencio / sin subtítulo)
         datos=[]
@@ -7006,14 +7534,15 @@ class VideoEncoderGUI:
             inf=self.info[c["ruta"]];vs=_vstream(inf);jc=self._cb_job(c["ruta"])
             if c.get("a") is not None:la=[c["a"]]
             else:la=[t["idx"] for t in jc["a"] if t["incl"] and not t["ext"]] or [s["index"] for s in inf.get("streams",[]) if s.get("codec_type")=="audio"][:1]
-            ls=[s for s in jc["s"] if s["incl"] and not s["ext"]] if cont!="avi" else []
+            ls=[s for s in jc["s"] if not s["ext"] or (s["fmt"] not in IMG_SUB and os.path.isfile(str(s["ext"])))] if cont!="avi" else []   # (Julián, 7-12) también los externos de texto;   # (JMG, 4-12) todos; se eligen con «💬 Subtítulos»
             datos.append({"c":c,"ent":inf.get("entrada",c["ruta"]),"dvd":bool(inf.get("dvd")),"v":vs["index"],"a":la,"s":ls,"inf":inf,"dur":(c["fin"] or _dur(inf))-c["ini"],"deint":_entrelazado(vs)})
         def st_de(inf,idx):return next((s for s in inf.get("streams",[]) if s.get("index")==idx),{})
         pa=[]   # pistas de audio de la salida: (disposición, layout, canales, idioma, título)
         for k,idx in enumerate(datos[0]["a"] or [None]):
             s=st_de(inf0,idx) if idx is not None else {};nch=int(_num(s.get("channels"),2)) or 2;lay=str(s.get("channel_layout") or "")
             if nch>6 or lay in ("","unknown") or "(" in lay and lay not in ("5.1(side)","7.1(wide)"):lay={1:"mono",2:"stereo",6:"5.1(side)"}.get(min(nch,6),"stereo")
-            if nch>6:lay="5.1(side)";nch=6
+            if nch>6 and cont not in ("mkv","webm"):lay="5.1(side)";nch=6
+            elif nch>6:lay="7.1" if nch>=8 else "6.1"   # (árbitro 7.1) en MKV y WebM, entero (FLAC / Opus)
             t0=next((t for t in j0["a"] if t["idx"]==idx and not t["ext"]),None)
             pa.append({"lay":lay,"nch":nch,"lang":(t0 or {}).get("lang") or (s.get("tags") or {}).get("language","und"),"tit":(t0 or {}).get("tit") or (s.get("tags") or {}).get("title","")})
         ps=[s for s in datos[0]["s"] if s["fmt"] not in IMG_SUB and not (cont=="webm" and s["fmt"] in IMG_SUB)]
@@ -7022,7 +7551,11 @@ class VideoEncoderGUI:
         try:self.btn_cb.state(["disabled"]);self.btn_cb_canc.state(["!disabled"])
         except Exception:pass
         self._bp_poner(True)   # (JMG, 14-11)
+        self._cb_tick()   # (JMG, 4-12) su barra
+        self._ventana_bloq(self._cb_top,True,keep=(self.btn_cb_canc,self.pb_cb,self.cmb_cb_fin))   # (JMG, 4-12) mientras combina, la ventana quieta (Julián, 7-12: menos su «Al terminar»)
         def acod_de(nch):
+            if jv["v"]["codec"] in INTRA and cont in ("mov","mkv"):return ("pcm_s24le",0)   # (JMG, 4-12) sin pérdida para editar
+            if nch>6 and cont in ("mkv","webm"):return ("flac",0) if cont=="mkv" else ("libopus",512)   # (árbitro 7.1)
             if cont=="avi":return "ac3",640 if nch>2 else 224
             if cont=="webm":return "libopus",384 if nch>2 else 160
             return ("eac3",640) if nch>2 else ("aac",224)
@@ -7049,25 +7582,32 @@ class VideoEncoderGUI:
                 if sin_img:self._ls("[COMBINAR] "+V_(f"{sin_img} subtítulo(s) de imagen (PGS / DVD) no se pueden unir: se quedan fuera.",f"{sin_img} image subtitle(s) (PGS / DVD) cannot be joined: they are left out."))
                 for k,s0 in enumerate(ps):
                     if self._cancelar.is_set():break
+                    if k in sub_no:continue   # (JMG, 4-12) quitado en «💬 Subtítulos»
                     self._st(V_(f"Preparando los subtítulos {k+1}/{len(ps)}...",f"Preparing subtitles {k+1}/{len(ps)}..."))
                     cues=[];off=0.0
                     for i,dd in enumerate(datos):
                         tx=[s for s in dd["s"] if s["fmt"] not in IMG_SUB]
                         if k<len(tx):
-                            for a,b,t in self._cb_srt(dd,tx[k]["idx"],os.path.join(self._tmp,f"cb_s{k}_{i}.srt")):
+                            for a,b,t in self._cb_srt(dd,tx[k],os.path.join(self._tmp,f"cb_s{k}_{i}.srt")):
                                 if a<dd["dur"]:cues.append((a+off,min(b,dd["dur"])+off,t))
                         off+=dd["dur"]
                     if cues:
                         ruta_s=os.path.join(self._tmp,f"cb_s{k}.srt");_srt_escribir(cues,ruta_s);subs.append((ruta_s,s0))
                 cmd=[FFMPEG,"-hide_banner","-nostdin","-y","-v","error","-progress","pipe:1","-nostats"]
                 fc=[];K=len(pa)
+                pf_=venc[venc.index("-pix_fmt")+1] if (jv["v"]["codec"] in INTRA and "-pix_fmt" in venc) else "yuv420p"   # (JMG, 4-12) ProRes/DNxHR: 4:2:2
+                def fv_(i,du,a=""):   # (JMG, 4-12) fundido a negro en los cortes: medio segundo al salir y al entrar
+                    if not fund or du<2.0:return []
+                    return ([f"{a}fade=t=in:st=0:d=0.5"] if i>0 else [])+([f"{a}fade=t=out:st={du-0.5:.3f}:d=0.5"] if i<len(datos)-1 else [])
+                def fa_(i,du):
+                    x=fv_(i,du,"a");return ("," if x else "")+",".join(x)
                 for i,dd in enumerate(datos):
-                    c=dd["c"];cmd+=(["-analyzeduration","100M","-probesize","100M"] if dd["dvd"] else [])+(["-ss",f"{c['ini']:.3f}"] if c["ini"] else [])+["-t",f"{dd['dur']:.3f}","-i",dd["ent"]]
-                    vf=(["bwdif=mode=send_frame:parity=auto:deint=all"] if dd["deint"] else [])+[f"scale={W}:{H}:force_original_aspect_ratio=decrease",f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2","setsar=1",f"fps={F:.6f}"]+([eqs[i]] if eqs[i] else [])+["format=yuv420p"]
+                    c=dd["c"];cmd+=(["-analyzeduration","100M","-probesize","100M"] if dd["dvd"] else [])+(["-ss",f"{c['ini']:.3f}"] if c["ini"] else [])+["-t",f"{dd['dur']:.3f}"]+_v3d_bsf(dd.get("inf") or {})+["-i",dd["ent"]]
+                    vf=(["bwdif=mode=send_frame:parity=auto:deint=all"] if dd["deint"] else [])+["scale=iw*sar:ih",f"scale={W}:{H}:force_original_aspect_ratio=decrease",f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2","setsar=1",f"fps={F:.6f}"]+([eqs[i]] if eqs[i] else [])+fv_(i,dd["dur"])+[f"format={pf_}"]   # (JMG, 4-12) con su proporción de píxel
                     fc.append(f"[{i}:{dd['v']}]"+",".join(vf)+f"[v{i}]")
                     for k,p_ in enumerate(pa):
                         src=dd["a"][k] if k<len(dd["a"]) else None
-                        if src is not None:fc.append(f"[{i}:{src}]aformat=sample_rates=48000:channel_layouts={p_['lay']},aresample=async=1,apad,atrim=end={dd['dur']:.3f}[a{i}_{k}]")
+                        if src is not None:fc.append(f"[{i}:{src}]aformat=sample_rates=48000:channel_layouts={p_['lay']},aresample=async=1,apad,atrim=end={dd['dur']:.3f}{fa_(i,dd['dur'])}[a{i}_{k}]")
                         else:fc.append(f"anullsrc=r=48000:cl={p_['lay']},atrim=end={dd['dur']:.3f}[a{i}_{k}]")
                 fc.append("".join(f"[v{i}]"+"".join(f"[a{i}_{k}]" for k in range(K)) for i in range(len(datos)))+f"concat=n={len(datos)}:v=1:a={K}[v]"+"".join(f"[a{k}]" for k in range(K)))
                 ve=list(venc)
@@ -7080,7 +7620,7 @@ class VideoEncoderGUI:
                 cmd+=ve
                 for k,p_ in enumerate(pa):
                     ac,kb=acod_de(p_["nch"])
-                    cmd+=[f"-c:a:{k}",ac,f"-b:a:{k}",f"{kb}k",f"-metadata:s:a:{k}","language="+(p_["lang"] or "und"),f"-metadata:s:a:{k}","title="+(p_["tit"] or ""),f"-disposition:a:{k}","default" if k==0 else "0"]
+                    cmd+=[f"-c:a:{k}",ac]+([f"-b:a:{k}",f"{kb}k"] if kb else [])+[f"-metadata:s:a:{k}","language="+(p_["lang"] or "und"),f"-metadata:s:a:{k}","title="+(p_["tit"] or ""),f"-disposition:a:{k}","default" if k==0 else "0"]
                     if ac=="libopus" and p_["nch"]>2:cmd+=[f"-mapping_family:a:{k}","1"]
                 for q,(_,s0) in enumerate(subs):
                     dsp="+".join(x for x,on in (("default",s0.get("def")),("forced",s0.get("forz"))) if on) or "0"
@@ -7091,16 +7631,195 @@ class VideoEncoderGUI:
             except Exception as e:err=[str(e)]
             self._ui(self._cb_fin,ok,err,sal)
         threading.Thread(target=hilo,daemon=True).start()
+    def _vis_bloq_tick(self):
+        """(JMG, 4-12) en Visualización, «Procesar» y «Resetear» inactivos; al salir, como les toque"""
+        try:
+            en=getattr(self,"_avz",None) in ("v","a")   # (JMG, 4-12) en VE, Visualización va en «Más opciones»
+            ws=[w for w in (getattr(self,"btn_p",None),getattr(self,"_btn_rst_",None)) if w is not None]
+            if en:
+                for w in ws:
+                    if not w.instate(["disabled"]):w.state(["disabled"])
+                self._vis_bl=True
+            elif getattr(self,"_vis_bl",False):
+                self._vis_bl=False
+                if not self.procesando:
+                    self.btn_rst.state(["!disabled"]);self._refrescar_estado()
+        except Exception:pass
+        try:self.root.after(300,self._vis_bloq_tick)
+        except Exception:pass
+    def _ventana_bloq(self,raiz,bloq,keep=()):
+        """(JMG, 4-12) mientras combina: toda la ventana quieta (no se puede tocar nada) menos lo de keep; al terminar, como estaba"""
+        keep={str(k) for k in keep}
+        if bloq:
+            if getattr(raiz,"_bloq_l",None):return
+            l=[]
+            def rec(w):
+                for c in w.winfo_children():
+                    if str(c) in keep:continue
+                    try:
+                        k_=c.winfo_class()
+                        if k_=="Treeview":l.append((c,str(c.cget("selectmode"))));c.configure(selectmode="none")   # (JMG, 4-12) la lista, quieta
+                        if isinstance(c,ttk.Widget) and k_ not in ("TFrame","TLabelframe","TLabel","TSeparator","TProgressbar","TScrollbar","TPanedwindow","TNotebook"):
+                            if not c.instate(["disabled"]):c.state(["disabled"]);l.append(c)
+                        elif k_ in ("Scale","Entry","Spinbox","Button","Checkbutton","Radiobutton","Listbox","Text"):
+                            if str(c.cget("state"))!="disabled":c.configure(state="disabled");l.append(c)
+                    except Exception:pass
+                    rec(c)
+            rec(raiz);raiz._bloq_l=l
+        else:
+            for c in getattr(raiz,"_bloq_l",None) or []:
+                try:
+                    if isinstance(c,tuple):c[0].configure(selectmode=c[1]);continue
+                    if isinstance(c,ttk.Widget):c.state(["!disabled"])
+                    else:c.configure(state="normal")
+                except Exception:pass
+            raiz._bloq_l=None
+    def _cb_subs(self):
+        """(JMG, 4-12) «Combinar vídeos»: qué subtítulos van en el vídeo combinado; por defecto, todos"""
+        V_=self._vt
+        if not self._clips:self._toast(T("info_tit"),V_("Añade primero los vídeos.","First add the videos."),seg=3);return
+        try:ls=[s for s in self._cb_job(self._clips[0]["ruta"])["s"] if s["fmt"] not in IMG_SUB and (not s["ext"] or os.path.isfile(str(s["ext"])))]   # (Julián, 7-12) también los externos de texto
+        except Exception:ls=[]
+        if not ls:
+            try:ni=sum(1 for s in self._cb_job(self._clips[0]["ruta"])["s"] if s["fmt"] in IMG_SUB)
+            except Exception:ni=0
+            self._toast(T("info_tit"),(V_(f"Los subtítulos del primer vídeo son de imagen (PGS / DVD, {ni}): no se pueden unir en el vídeo combinado. Solo se unen los de texto (SRT, ASS...).",
+                                         f"The first video's subtitles are image ones (PGS / DVD, {ni}): they cannot be joined into the combined video. Only text ones (SRT, ASS...) are joined.") if ni else
+                                      V_("El primer vídeo no tiene subtítulos de texto que se puedan unir.","The first video has no text subtitles that can be joined.")),seg=7);return   # (Julián, 7-12) decía que no tenía
+        no=getattr(self,"_cb_sub_no",set());g_=None
+        try:g_=self.root.grab_current()
+        except Exception:pass
+        top=tk.Toplevel(self._cb_top);top.title(V_("Subtítulos","Subtitles"));top.configure(bg=CF);top.transient(self._cb_top)
+        ttk.Label(top,text=V_("Subtítulos del vídeo combinado","Subtitles of the combined video"),font=("",10,"bold")).pack(anchor="w",padx=16,pady=(14,6))
+        vs_=[]
+        for k,s in enumerate(ls):
+            v=tk.BooleanVar(value=k not in no);vs_.append(v)
+            ttk.Checkbutton(top,text=(f"{k+1}. [{s.get('lang') or 'und'}] "+str(s.get('tit') or '')).rstrip(),variable=v).pack(anchor="w",padx=24,pady=1)
+        def cer():
+            try:top.destroy()
+            except Exception:pass
+            try:
+                if g_ is not None and g_.winfo_exists():g_.grab_set()
+            except Exception:pass
+        def ok_():
+            self._cb_sub_no={k for k,v in enumerate(vs_) if not v.get()};cer()
+        bf=tk.Frame(top,bg=CF);bf.pack(pady=12)
+        ttk.Button(bf,text=V_("Aceptar","OK"),command=ok_).pack(side="left",padx=6);ttk.Button(bf,text=V_("Cancelar","Cancel"),command=cer).pack(side="left",padx=6)
+        top.protocol("WM_DELETE_WINDOW",cer);self._cb_subs_top=top
+        try:top.update_idletasks();top.geometry(f"+{self._cb_top.winfo_rootx()+200}+{self._cb_top.winfo_rooty()+200}");top.grab_set()
+        except Exception:pass
+    def _cb_firma(self):
+        """(JMG, 4-12) lo que decide el resultado de «Combinar vídeos»: si no cambia, «Combinar» sigue apagado"""
+        try:return json.dumps([self._clips,self._cb_cod(),bool(self.var_cb_color.get()),self.var_cont.get(),bool(self.var_cb_fund.get()),sorted(getattr(self,"_cb_sub_no",set())),bool(self.var_cb_subir.get())],sort_keys=True,default=str)
+        except Exception:return None
+    def _cb_vigila(self):
+        try:
+            if self._cb_top is None or not self._cb_top.winfo_exists():return
+            if not self.procesando:
+                ig=getattr(self,"_cb_hecho",None) is not None and self._cb_firma()==self._cb_hecho
+                self.btn_cb.state(["disabled"] if ig else ["!disabled"])
+            self.root.after(400,self._cb_vigila)
+        except Exception:pass
+    def _cb_cod(self):
+        """(JMG, 4-12) el vídeo de salida de «Combinar vídeos»: None (como el vídeo 1), hevc, h264, av1 o copy (Passthrough)"""
+        try:i=self.cb_cb_cod.current()
+        except Exception:i=getattr(self,"_cb_cod_i",0)
+        return [None,"hevc","h264","av1","prores","dnxhr","copy"][i] if 0<=i<7 else None   # (JMG, 4-12) + sin pérdida para editar
+    def _cb_pt_ok(self):
+        """(JMG, 4-12) Passthrough solo con trozos de la misma película o de vídeos iguales -> (sí/no, motivo)"""
+        V_=self._vt;ref=None
+        if not self._clips:return False,V_("Añade primero los trozos.","Add the parts first.")
+        for c in self._clips:
+            inf=self.info.get(c["ruta"]) or {}
+            if inf.get("dvd") or _v3d_bsf(inf):return False,V_("Passthrough no sirve con DVD ni con 3D: elige un códec.","Passthrough does not work with DVD or 3D: choose a codec.")
+            vs=_vstream(inf) or {}
+            f_=(vs.get("codec_name"),vs.get("width"),vs.get("height"),round(_fps(vs) or 0,2),tuple((s.get("codec_type"),s.get("codec_name"),s.get("channels")) for s in inf.get("streams",[]) if s.get("codec_type") in ("video","audio")))
+            if ref is None:ref=f_
+            elif f_!=ref:return False,V_("Passthrough solo sirve con trozos de la misma película o de vídeos iguales: mismo códec, tamaño, fotogramas y pistas. Elige un códec.",
+                                         "Passthrough only works with parts of the same movie or of identical videos: same codec, size, frame rate and tracks. Choose a codec.")
+        return True,""
+    def _cb_cod_cambio(self):
+        """(JMG, 4-12) con Passthrough: si se puede, cómo sale; si no, por qué. El color no se iguala (no se recomprime)"""
+        V_=self._vt
+        if not getattr(self,"_cb_cod_usr",False):   # (JMG, 5-12) por defecto, Passthrough si se puede; si no, «Como el vídeo 1»
+            try:
+                i_=6 if (self._clips and self._cb_pt_ok()[0]) else 0
+                if self.cb_cb_cod.current()!=i_:self.cb_cb_cod.current(i_);self._cb_cod_i=i_
+            except Exception:pass
+        pt=self._cb_cod()=="copy";txt=""
+        if pt:
+            ok_,mot=self._cb_pt_ok()
+            txt=V_("Sin recomprimir: rápido y sin pérdida. Corta en el fotograma clave más cercano y sale en MKV.","No re-encoding: fast and lossless. It cuts at the nearest keyframe and comes out as MKV.") if ok_ else "⚠ "+mot
+        try:self.lbl_cb_pt.configure(text=txt);self.ck_cb_color.state(["disabled"] if pt else ["!disabled"]);self.ck_cb_fund.state(["disabled"] if pt else ["!disabled"]);self.ck_cb_subir.state(["disabled"] if pt else ["!disabled"])
+        except Exception:pass
+    def _cb_tick(self):
+        """(JMG, 4-12) la barra y el estado de la ventana, al paso de los de abajo"""
+        try:
+            if self._cb_top is None or not self.pb_cb.winfo_exists():return
+            if self.procesando:
+                self.pb_cb.configure(value=float(self.prog.cget("value") or 0));self.var_cb_est.set(self.var_progreso.get())
+                self.root.after(250,self._cb_tick)
+        except Exception:pass
+    def _cb_pb_fin(self,ok,sal):
+        V_=self._vt
+        try:
+            if self._cb_top is None or not self.pb_cb.winfo_exists():return
+            bien=bool(ok) and os.path.isfile(sal)
+            self.pb_cb.configure(value=100 if bien else 0)
+            self.var_cb_est.set((V_("Hecho: ","Done: ")+os.path.basename(sal)) if bien else (V_("Cancelado.","Cancelled.") if self._cancelar.is_set() else V_("No se ha podido combinar (mira Edit/Log).","Could not combine (see Edit/Log).")))
+        except Exception:pass
+    def _cb_pt_empezar(self):
+        """(JMG, 4-12) «Combinar vídeos» en Passthrough: los trozos tal cual, uno detrás de otro (concat de FFmpeg), sin recomprimir"""
+        V_=self._vt
+        ok_,mot=self._cb_pt_ok()
+        if not ok_:self._toast(T("warn_tit"),mot,tipo="warning",seg=6);return
+        c0=self._clips[0];inf0=self.info[c0["ruta"]];vs0=_vstream(inf0) or {};F=_fps(vs0) or 25.0;j0=self._cb_job(c0["ruta"])
+        la=[c0["a"]] if c0.get("a") is not None else ([t["idx"] for t in j0["a"] if t["incl"] and not t["ext"]] or [s["index"] for s in inf0.get("streams",[]) if s.get("codec_type")=="audio"][:1])
+        ls=[s["idx"] for s in j0["s"] if s["incl"] and not s["ext"]]
+        base=self._base(c0["ruta"])
+        d=self._dir_orig(c0["ruta"]) if self.var_dest_modo.get()!="carpeta" or not self.var_dest.get().strip() else self.var_dest.get().strip()
+        sal=os.path.join(d,V_("Video combinado.","Combined video.")+"mkv");n=1;b0,e0=os.path.splitext(sal)
+        while os.path.exists(sal):sal=f"{b0}_{n}{e0}";n+=1
+        lst=os.path.join(self._tmp,"cb_lista.ffconcat");L=["ffconcat version 1.0"];tot=0.0
+        for c in self._clips:
+            inf=self.info[c["ruta"]];p=str(inf.get("entrada",c["ruta"])).replace("\\","/").replace("'","'\\''")
+            L.append(f"file '{p}'")
+            if c["ini"]:L.append(f"inpoint {c['ini']:.3f}")
+            if c["fin"]:L.append(f"outpoint {c['fin']:.3f}")
+            tot+=(c["fin"] or _dur(inf))-c["ini"]
+        with open(lst,"w",encoding="utf-8") as fh:fh.write("\n".join(L)+"\n")
+        cmd=[FFMPEG,"-hide_banner","-nostdin","-y","-v","error","-progress","pipe:1","-nostats","-f","concat","-safe","0","-i",lst,"-map",f"0:{vs0.get('index',0)}"]+\
+            sum((["-map",f"0:{a}"] for a in la),[])+sum((["-map",f"0:{s}?"] for s in ls),[])+["-c","copy","-avoid_negative_ts","make_zero",sal]
+        self._ls("[COMBINAR] Passthrough: "+" | ".join(L[1:]))
+        self.procesando=True;self._cancelar.clear();self.btn_c.state(["!disabled"]);self._refrescar_estado()
+        try:self.btn_cb.state(["disabled"]);self.btn_cb_canc.state(["!disabled"])
+        except Exception:pass
+        self._bp_poner(True);self._cb_tick();self._ventana_bloq(self._cb_top,True,keep=(self.btn_cb_canc,self.pb_cb,self.cmb_cb_fin))
+        def hilo():
+            ok=False;err=[]
+            try:ok,err=self._ejecutar(cmd,tot,0.0,100.0,V_("Combinando","Combining"),fps=F)
+            except Exception as e:err=[str(e)]
+            self._ui(self._cb_fin,ok,err,sal)
+        threading.Thread(target=hilo,daemon=True).start()
     def _cb_fin(self,ok,err,sal):
+        self._cb_pb_fin(ok,sal)   # (JMG, 4-12) su barra: «Hecho: ...»
+        try:self._ventana_bloq(self._cb_top,False)
+        except Exception:pass
+        self._cb_hecho=self._cb_firma() if (ok and os.path.isfile(sal)) else None   # (JMG, 4-12) ya combinado: «Combinar» apagado hasta que cambie algo
         V_=self._vt;self.procesando=False;self._bp_poner(False);self.btn_c.state(["disabled"]);self._refrescar_estado();self._st("");self.prog.configure(value=0)
         try:self.btn_cb.state(["!disabled"]);self.btn_cb_canc.state(["disabled"])
         except Exception:pass
         if ok and os.path.isfile(sal):
             self._log("[OK] "+sal);self._toast(T("info_tit"),V_("Vídeo combinado:\n","Combined video:\n")+sal,seg=8)
-            self._addl([sal])   # (JMG, 8-11) el combinado entra en la lista de vídeos
-            if self.var_abrir.get() and self.var_al_terminar.get()!="apagar":
+            if getattr(self,"var_cb_lista",None) is None or self.var_cb_lista.get():self._addl([sal])   # (JMG, 8-11) el combinado entra en la lista de vídeos; (4-12) si está marcado
+            try:acc_=self._cb_fin_k[self.cmb_cb_fin.current()]
+            except Exception:acc_="nada"   # (Julián, 7-12) el «Al terminar» de «Combinar vídeos»
+            if self.var_abrir.get() and acc_!="apagar":
                 try:_abrir_marcado(sal)
                 except Exception:pass
+            if acc_=="salir":self.root.after(1500,lambda:self._on_close(forzar=True))
+            elif acc_=="apagar":self._apagar()
+            elif acc_=="suspender":self._suspender()
         else:
             try:
                 if os.path.isfile(sal):os.remove(sal)
@@ -7128,7 +7847,7 @@ class VideoEncoderGUI:
             ttk.Label(cab_,text=t,font=("",9,"bold")).pack(side="left")
             im=tk.Label(c,bg="#000000");im.pack()
             setattr(self,"lbl_img%d"%i,im)
-            im.configure(cursor="hand2");im.bind("<Double-1>",self._prev_grande)   # (JMG, 25-11) doble clic = en grande
+            im.configure(cursor="hand2");im.bind("<Double-1>",lambda e:self._vplay_ab())   # (JMG, 3-12) doble clic = «Visualizar» (ya no «Ver en grande»)
         self.fr_imgs.bind("<Configure>",lambda e:self._prev_pronto(500),add="+")
         bar=ttk.Frame(f);bar.pack(fill="x",padx=10,pady=(4,0))
         self.var_pos=tk.DoubleVar(value=0.0)
@@ -7136,18 +7855,16 @@ class VideoEncoderGUI:
         self.sc_pos=ttk.Scale(bar,from_=0,to=100,variable=self.var_pos,orient="horizontal");self.sc_pos.pack(side="left",fill="x",expand=True,padx=4)
         ttk.Button(bar,text="▶",width=3,command=lambda:self._paso(1)).pack(side="left")
         self.lbl_pos=ttk.Label(bar,text="0:00:00.000",font=("Consolas",10));self.lbl_pos.pack(side="left",padx=(8,12))
-        ttk.Button(bar,text="🔍 "+V_("Ver en grande","View large"),command=self._prev_grande).pack(side="left",padx=(0,12))   # (JMG, 25-11)
-        _vb=ttk.Button(bar,text="▶ "+V_("Original","Original"),command=lambda:self._vplay(False));_vb.pack(side="left",padx=(4,2));self._verde_reg(_vb,lambda:self._vp_vivo(2) and getattr(self,"_vplay_proc",None) is False)
-        _vb=ttk.Button(bar,text="▶ "+V_("Con los ajustes","With the settings"),command=lambda:self._vplay(True));_vb.pack(side="left",padx=2);self._verde_reg(_vb,lambda:self._vp_vivo(2) and getattr(self,"_vplay_proc",None) is True)
+        _vb=ttk.Button(bar,text="▶ "+V_("Visualizar","Visualize"),command=self._vplay_ab);_vb.pack(side="left",padx=(4,2));self._verde_reg(_vb,lambda:self._vp_vivo(2) and getattr(self,"_vplay_proc",None)=="ab")   # (JMG, 3-12) solo este
         ttk.Button(bar,text="⏹",width=3,command=self._vplay_parar).pack(side="left",padx=(2,6))
         self._combo(bar,[("mc",V_("Multicanal","Multichannel")),("st",V_("Estéreo","Stereo"))],self.var_oir_sal,12).pack(side="left")
         self.sc_pos.bind("<ButtonRelease-1>",lambda e:self._prev_pronto(50),add="+")
         self.sc_pos.configure(takefocus=1);self.sc_pos.bind("<Button-1>",lambda e:self.sc_pos.focus_set(),add="+")
-        for k,s in (("<Left>",-1),("<Right>",1),("<Down>",-1),("<Up>",1)):self.sc_pos.bind(k,lambda e,s=s:(self._paso(s),"break")[1])
+        for k,s in (("<Left>",-1),("<Right>",1)):self.sc_pos.bind(k,lambda e,s=s:(self._paso(s),"break")[1])   # (Julián, 6-12) ↑ ↓: al de arriba o al de abajo
         for k,s in (("<Shift-Left>",-1),("<Shift-Right>",1)):self.sc_pos.bind(k,lambda e,s=s:(self._paso(s,seg=True),"break")[1])
         self._tra(self.var_pos,lambda *a:self.lbl_pos.configure(text=_hms(self.var_pos.get())),self.sc_pos)
-        ttk.Label(f,text=V_("Clic en la barra: las flechas ← → la mueven fotograma a fotograma (con Mayúsculas, de segundo en segundo). «▶ Original» o «▶ Con los ajustes» abre una ventana de vídeo con sonido desde ese punto (con la primera pista de audio incluida); se cierra con ⏹ o con su X.",
-                            "Click the bar: the ← → arrows move it frame by frame (with Shift, second by second). «▶ Original» or «▶ With the settings» opens a video window with sound from that point (with the first included audio track); close it with ⏹ or its X."),
+        ttk.Label(f,text=V_("Clic en la barra: las flechas ← → la mueven fotograma a fotograma (con Mayúsculas, de segundo en segundo). «▶ Visualizar» abre una ventana de vídeo con el antes a la izquierda y el después a la derecha, en movimiento y con sonido desde ese punto (la primera pista de audio incluida); se cierra con ⏹ o con su X.",
+                            "Click the bar: the ← → arrows move it frame by frame (with Shift, second by second). «▶ Visualize» opens a video window with the before on the left and the after on the right, moving and with sound from that point (the first included audio track); close it with ⏹ or its X."),
                   foreground=CA,font=("",8,"italic"),wraplength=1200,justify="left").pack(anchor="w",padx=10)
         ttk.Separator(f,orient="horizontal").pack(fill="x",padx=10,pady=4)
         ops=ttk.Frame(f);ops.pack(fill="x",padx=10,pady=(0,6))
@@ -7156,10 +7873,10 @@ class VideoEncoderGUI:
         B=ttk.Frame(ops);B.grid(row=0,column=1,sticky="nw",padx=10)
         C=ttk.Frame(ops);C.grid(row=0,column=2,sticky="nw",padx=(10,0))
         self._sec(A,0,V_("Recorte por tramos","Trimming by parts"))
-        for r,(t,var) in enumerate(((V_("Inicio:","Start:"),self.var_ini),(V_("Fin:","End:"),self.var_fin)),start=1):
+        for r,(t,var) in enumerate(((V_("Inicio","Start"),self.var_ini),(V_("Fin","End"),self.var_fin)),start=1):
             fr=self._fila(A,r,t,lw=7)
             self._entry(fr,var,13).pack(side="left",ipady=2)
-            ttk.Button(fr,text="⏱ "+V_("Aquí","Here"),command=lambda v=var:v.set(_hms(self.var_pos.get()))).pack(side="left",padx=6)
+            ttk.Button(fr,text=("⏮ "+V_("Inicio aquí","Start here")) if var is self.var_ini else (V_("Fin aquí","End here")+" ⏭"),command=lambda v=var:(v.set(_hms(self.var_pos.get())),self._tramo_add() if v is self.var_fin else None)).pack(side="left",padx=6)   # (JMG, 4-12) como en Combinar: «Fin aquí» añade el tramo
         fb=ttk.Frame(A);fb.grid(row=3,column=0,columnspan=3,sticky="w",padx=5,pady=2)
         ttk.Button(fb,text="➕ "+V_("Añadir tramo","Add part"),command=self._tramo_add).pack(side="left")
         ttk.Button(fb,text="➖ "+V_("Quitar","Remove"),command=self._tramo_quitar).pack(side="left",padx=4)
@@ -7167,24 +7884,35 @@ class VideoEncoderGUI:
         self.lb_tramos=tk.Listbox(A,height=4,width=42,bg=CDN,fg=CT,relief="flat",highlightthickness=1,highlightbackground=CSB,font=("Consolas",9),activestyle="none",exportselection=False)
         self.lb_tramos.grid(row=4,column=0,columnspan=3,sticky="w",padx=6,pady=2)
         self.lb_tramos.bind("<Double-Button-1>",lambda e:self._tramo_ir())
+        if not hasattr(self,"var_tr_fund"):self.var_tr_fund=tk.BooleanVar(value=True)   # (JMG, 4-12) como «Fundido entre trozos» de Combinar
+        self.ck_tr_fund=ttk.Checkbutton(A,text="🌗 "+V_("Fundido entre tramos","Fade between parts"),variable=self.var_tr_fund,style="G.TCheckbutton",command=self._tr_fund_cambio)
+        self.ck_tr_fund.grid(row=6,column=0,columnspan=3,sticky="w",padx=5,pady=(2,0))
+        self._ayuda_flotante(self.ck_tr_fund,V_("Medio segundo de fundido a negro, en la imagen y en el sonido, donde se unen los tramos.\nSolo con el vídeo recomprimido: con Passthrough la imagen no se toca.","Half a second of fade to black, in the picture and in the sound, where the parts are joined.\nOnly with the video re-encoded: with Passthrough the picture is not touched."))
         self._nota(A,5,V_("Varios tramos se unen, en orden, en un solo vídeo (doble clic = ir a él). Con Passthrough los cortes caen en el fotograma clave más cercano.","Several parts are joined, in order, into one video (double-click = go to it). With Passthrough the cuts land on the nearest keyframe."),wrap=360)
         self._sec(B,0,V_("Imagen","Picture"),"img")
         for i,(k,t,a,b) in enumerate((("brillo",V_("Brillo","Brightness"),-10,10),("contraste",V_("Contraste","Contrast"),-10,10),("satur",V_("Saturación","Saturation"),-10,10),("tono",V_("Tono","Hue"),-10,10),("nitidez",V_("Nitidez","Sharpness"),0,10),("ruido",V_("Quitar ruido","Denoise"),0,10)),start=1):
-            self._sl(B,t,getattr(self,"var_"+k),a,b,i,sl=150)
+            self._sl(B,t,getattr(self,"var_"+k),a,b,i,sl=200,ancho=True)   # (Julián, 7-12) «Más opciones», también anchos
         self._sec(C,0,V_("Bandas negras","Black bars"))
         fc=ttk.Frame(C);fc.grid(row=1,column=0,columnspan=3,sticky="w",padx=2)
         ttk.Checkbutton(fc,text=V_("Quitarlas","Remove them"),variable=self.var_crop_on,style="G.TCheckbutton").pack(side="left")
         ttk.Button(fc,text="🔍 "+V_("Detectar","Detect"),command=self._crop_detectar).pack(side="left",padx=6)
         self.lbl_crop=ttk.Label(C,text="",foreground=CID,wraplength=330,justify="left");self.lbl_crop.grid(row=2,column=0,columnspan=3,sticky="w",padx=6)
         self._nota(C,3,V_("Las bandas se buscan solas al agregar el vídeo. Retocar la imagen o quitar las bandas obliga a recomprimir el vídeo.","The bars are looked for by themselves when the video is added. Touching up the picture or removing the bars requires re-encoding the video."),wrap=330)
+        self._sec(C,4,"3D")   # (JMG, 3-12) 3D -> 2D
+        f3=ttk.Frame(C);f3.grid(row=5,column=0,columnspan=3,sticky="w",padx=2)
+        self.ck_a2d=ttk.Checkbutton(f3,text="3D → 2D",variable=self.var_a2d,style="G.TCheckbutton");self.ck_a2d.pack(side="left")
+        self.lbl_3d=ttk.Label(C,text="",foreground=CID,wraplength=330,justify="left");self.lbl_3d.grid(row=6,column=0,columnspan=3,sticky="w",padx=6)
         for v in (self.var_ini,self.var_fin):self._tra(v,lambda *a:self._cambio(),f)
-        for k in ("brillo","contraste","satur","tono","nitidez","ruido","crop_on"):
+        for k in ("brillo","contraste","satur","tono","nitidez","ruido","crop_on","a2d"):
             self._tra(getattr(self,"var_"+k),lambda *a:(self._cambio(),self._prev_pronto(400)),f)
+        self._tra(self.var_a2d,lambda *a:(None if self._cargando else self._crop_detectar(callado=True)),f)   # las bandas, en la imagen en 2D
     def _av_audio(self):
         """vista avanzada de audio: las ondas de cada canal antes y despues (todos los efectos se suman), escucha, tramo y Presencia"""
         V_=self._vt
         f=ttk.Frame(self.root);self._ava=f
         self.lbl_ava=self._av_cab(f,V_("Audio · Visual / Ondas","Audio · Visual / Waves"))
+        self.lbl_ava_t=ttk.Label(self.lbl_ava.master,text="",foreground=CID,font=("",10,"bold"));self.lbl_ava_t.pack(side="left",padx=(6,0))   # (JMG, 3-12) la duración, como en el AP
+        self._ayuda_flotante(self.lbl_ava_t,V_("Lo que dura la pista y, mientras suena, por dónde va (hora:minuto:segundo).","How long the track lasts and, while playing, where it is (hour:minute:second)."))
         self.cv_onda=tk.Canvas(f,bg="#1e1e1e",highlightthickness=1,highlightbackground=CSB,cursor="hand2")
         self.cv_onda.pack(fill="both",expand=True,padx=10)
         _fsb=ttk.Frame(f,height=16);_fsb.pack(fill="x",padx=10);_fsb.pack_propagate(False)   # (JMG, 25-11) su sitio, siempre: al hacer zoom no se mueven las letras
@@ -7193,16 +7921,16 @@ class VideoEncoderGUI:
         self.cv_onda.bind("<Button-1>",self._onda_clic)
         self.cv_onda.bind("<MouseWheel>",self._onda_rueda)   # (JMG, 19-11 noche) la rueda: el zoom marcado; Mayús + rueda: a los lados
         bar=ttk.Frame(f);bar.pack(fill="x",padx=10,pady=(4,2))
-        ttk.Label(bar,text=V_("Tramo:","Segment:")).pack(side="left")
+        ttk.Label(bar,text=V_("Tramo","Segment")).pack(side="left")
         self.var_onda_tr=tk.StringVar(value="300")
         self._combo(bar,[("300",V_("Primeros 5 min","First 5 min")),("600",V_("Primeros 10 min","First 10 min")),("1800",V_("Primeros 30 min","First 30 min")),("0",V_("Todo el archivo","The whole file"))],self.var_onda_tr,16).pack(side="left",padx=(2,6))
         _vb=ttk.Button(bar,text="🔄 "+V_("Generar visualización","Generate visualization"),command=self._onda_generar);_vb.pack(side="left",padx=(0,8));self._verde_reg(_vb,lambda:getattr(self,"_onda_calc",False))
         self.var_onda_ztipo=tk.StringVar(value="v")   # el zoom que mueve la rueda: v = ↕ altura (Zoom), h = ↔ tiempo (Detalle)
-        ttk.Radiobutton(bar,text="↕ Zoom:",variable=self.var_onda_ztipo,value="v").pack(side="left")
+        ttk.Radiobutton(bar,text="↕ Zoom",variable=self.var_onda_ztipo,value="v").pack(side="left")
         self.var_onda_zoom=tk.StringVar(value="1")   # (JMG, 25-11) x1 de entrada
         self._combo(bar,[("1","x1"),("2","x2"),("4","x4"),("8","x8"),("16","x16")],self.var_onda_zoom,5).pack(side="left",padx=(2,8))
         self._tra(self.var_onda_zoom,lambda *a:(self.var_onda_ztipo.set("v"),self._onda_pintar()),bar)
-        ttk.Radiobutton(bar,text="↔ "+V_("Detalle:","Detail:"),variable=self.var_onda_ztipo,value="h").pack(side="left")
+        ttk.Radiobutton(bar,text="↔ "+V_("Detalle","Detail"),variable=self.var_onda_ztipo,value="h").pack(side="left")
         self.var_onda_det=tk.StringVar(value="1")
         self._combo(bar,[("1","x1"),("2","x2"),("4","x4"),("8","x8"),("16","x16"),("32","x32"),("64","x64"),("128","x128"),("256","x256"),("512","x512"),("1024","x1024")],self.var_onda_det,5).pack(side="left",padx=(2,12))
         self._tra(self.var_onda_det,lambda *a:(self.var_onda_ztipo.set("h"),self._onda_detalle()),bar)
@@ -7213,6 +7941,7 @@ class VideoEncoderGUI:
         _vb=ttk.Button(bar,text="⏸",width=3,command=self._onda_pausa);_vb.pack(side="left",padx=(2,2));self._verde_reg(_vb,lambda:getattr(self,"_onda_pausado",False) and getattr(self,"_repro",None) is None)   # (JMG, 26-11) en pausa, en verde
         ttk.Button(bar,text="⏹",width=3,command=self._onda_parar).pack(side="left",padx=(2,6))
         self._combo(bar,[("mc",V_("Multicanal (5.1 / 7.1)","Multichannel (5.1 / 7.1)")),("st",V_("Estéreo","Stereo"))],self.var_oir_sal,20).pack(side="left")
+        self._tra(self.var_oir_sal,lambda *a:self._oir_sal_cambio(),bar)   # (JMG, 3-12) lo que suena sigue con la nueva salida
         self.lbl_onda=ttk.Label(bar,text="",foreground=CID,font=("",9,"italic"));self.lbl_onda.pack(side="left",padx=10)
         self.lbl_oir=ttk.Label(bar,text="",foreground=CID,font=("",8,"italic"));self.lbl_oir.pack(side="left",padx=4)
         ttk.Label(f,text=V_("Clic en las ondas = escuchar desde ahí · ⏸ = pausa (otra vez, sigue) · ⏹ = parar y volver al principio · «Detalle» = más resolución (la rueda o la barra para moverse). Los efectos se suman: el «Después» lleva todos los de la pista.",
@@ -7238,24 +7967,29 @@ class VideoEncoderGUI:
         if not hasattr(self,"var_din_ui"):self.var_din_ui=tk.IntVar(value=2)   # (JMG, 1-12) por defecto: frontales y traseros en el modo 2 (el central, en el 3)   # (JMG, 26-11) sin el 0: por defecto el 2 (a 0 lo dejan los deslizadores)
         if not hasattr(self,"var_din_ui_c"):self.var_din_ui_c=tk.IntVar(value=3)   # el central, en el modo 3
         cm_=ttk.Combobox(G_,textvariable=self.var_din_ui,values=[1,2,3],width=4,state="readonly");cm_.grid(row=2,column=3,sticky="w",padx=(6,0),pady=3)
-        cmc_=ttk.Combobox(G_,textvariable=self.var_din_ui_c,values=[1,2,3],width=4,state="readonly");cmc_.grid(row=3,column=3,sticky="w",padx=(6,0),pady=3)
+        if not hasattr(self,"var_din_ui_t"):self.var_din_ui_t=tk.IntVar(value=2)   # (JMG, 4-12) traseros/laterales, en el modo 2
+        cmt_=ttk.Combobox(G_,textvariable=self.var_din_ui_t,values=[1,2,3],width=4,state="readonly");cmt_.grid(row=3,column=3,sticky="w",padx=(6,0),pady=3)
+        self._ayuda_flotante(cmt_,self._vt('Modo de traseros y laterales: 1 Elevación · 2 Impacto · 3 las dos cosas','Surround and side mode: 1 Lift · 2 Impact · 3 both'))
+        self._tra(self.var_din_ui_t,lambda *a:self._din_t_sync("ui"),f);self._tra(self.var_din_modo_t,lambda *a:self._din_t_sync("modo"),f)
+        cmc_=ttk.Combobox(G_,textvariable=self.var_din_ui_c,values=[1,2,3],width=4,state="readonly");cmc_.grid(row=4,column=3,sticky="w",padx=(6,0),pady=3)
         self._tra(self.var_din_ui_c,lambda *a:self._din_c_sync("ui"),f);self._tra(self.var_din_modo_c,lambda *a:self._din_c_sync("modo"),f);self._tra(self.var_din_ui,lambda *a:self._din_c_sync("modo"),f)
-        self._din_c_sync("modo")
+        self._din_c_sync("modo");self._din_t_sync("modo")
         self._tra(self.var_din_ui,lambda *a:self._din_sync("ui"),f);self._tra(self.var_din_modo,lambda *a:self._din_sync("modo"),f)
-        for _v in (self.var_din_ft,self.var_din_fc,self.var_din_lfe):self._tra(_v,lambda *a:self._din_sync("sl"),f)
+        for _v in (self.var_din_ft,self.var_din_tr,self.var_din_fc,self.var_din_lfe):self._tra(_v,lambda *a:self._din_sync("sl"),f)
         try:
             if int(self.var_din_modo.get() or 0):self.var_din_ui.set(int(self.var_din_modo.get()))
         except Exception:pass
         self._ayuda_flotante(cm_,V_('Modo de frontales y traseros: 1 Elevación · 2 Impacto · 3 las dos cosas','Front and rear mode: 1 Lift · 2 Impact · 3 both'));self._ayuda_flotante(cmc_,V_('Modo del central: 1 Elevación · 2 Impacto · 3 las dos cosas','Center mode: 1 Lift · 2 Impact · 3 both'))
-        ttk.Label(fm_,text=V_("Techo limitador:","Limiter ceiling:")).pack(side="left")
+        ttk.Label(fm_,text=V_("Techo limitador","Limiter ceiling")).pack(side="left")
         ct_=self._combo(fm_,[(0,V_("Sin límite","No limit")),(1,"-2 dBFS"),(2,"-1 dBFS"),(3,"-0,5 dBFS")],self.var_din_techo,10);ct_.pack(side="left",padx=(6,0))
         self._ayuda_flotante(ct_,V_("Ningún pico pasará de este nivel. «Sin límite» puede saturar si subes mucho el efecto.","No peak will go above this level. «No limit» can clip if you raise the effect a lot."))
-        self._sl(G_,V_("Front./traseros:","Front/rear:"),self.var_din_ft,0,15,2)
-        self._sl(G_,V_("Central:","Center:"),self.var_din_fc,0,15,3)
+        self._sl(G_,V_("Frontales","Front"),self.var_din_ft,0,15,2)   # (JMG, 4-12) como la Gama dinámica: frontales, traseros/laterales y central
+        self._sl(G_,V_("Traseros/laterales","Surround/side"),self.var_din_tr,0,15,3)
+        self._sl(G_,V_("Central","Center"),self.var_din_fc,0,15,4)
         self._nota(G_,5,V_("Modo: 1 Elevación: sube lo flojo · 2 Impacto: lo fuerte destaca · 3 las dos cosas. Cada grupo con su intensidad (0 = sin efecto) y su modo. El subwoofer no se toca.",
                            "Mode: 1 Lift: raises quiet sounds · 2 Impact: loud sounds stand out · 3 both. Each group with its strength (0 = no effect) and its mode. The subwoofer is not touched."),wrap=300)
         self.var_din_desc=tk.StringVar(value="Off\n\n\n")
-        for k in ("din_modo","din_ft","din_fc","din_modo_c","din_techo"):self._tra(getattr(self,"var_"+k),lambda *a:(self._din_lbl(),self._onda_pronto(1200),self._oir_ajuste()),f)
+        for k in ("din_modo","din_ft","din_tr","din_fc","din_modo_c","din_modo_t","din_techo"):self._tra(getattr(self,"var_"+k),lambda *a:(self._din_lbl(),self._onda_pronto(1200),self._oir_ajuste()),f)
         self._tra(self.var_din_modo,lambda *a:self._din_8(),f);self._din_lbl()
         ttk.Separator(ops,orient="vertical").grid(row=0,column=3,sticky="ns",padx=10)   # (JMG, 27-11) a la derecha de la Gama dinámica
         S_=ttk.Frame(ops);S_.grid(row=0,column=4,sticky="nsew")
@@ -7305,13 +8039,15 @@ class VideoEncoderGUI:
         self._guardar_trabajo();self._avz_volver(pintar=False)
         self.vpan.pack_forget();self._avz=tipo
         (self._avv if tipo=="v" else self._ava).pack(side="top",fill="both",expand=True)
+        self._avz_geo_prev=(tipo=="v")
+        for t_ in (200,800,1600):self.root.after(t_,lambda t=tipo:self._avz_geo_entrar(t))   # (JMG, 3-12) crece si hace falta (otra vez cuando llega la previa)
         if not getattr(self,"_avz_bloq",False):self._avz_bloq=True;self._bloquear_principal(True)
         if tipo=="v":
             self.lbl_avv.configure(text=self._vt("Vídeo · más opciones · ","Video · more options · ")+self._nombre(self.actual))
             self._pintar_tramos();self._pintar_crop();self._prev_pronto(150)
         else:
             t=j["a"][self._a_i]
-            self.lbl_ava.configure(text=self._vt("Audio · Visual / Ondas · pista ","Audio · Visual / Waves · track ")+f"#{t['idx'] if not t['ext'] else 'ext.'} [{t['lang']}] {t['tit']}")
+            self.lbl_ava.configure(text=self._vt("Audio · Visual / Ondas · pista ","Audio · Visual / Waves · track ")+f"#{t['idx'] if not t['ext'] else 'ext.'} [{t['lang']}] {t['tit']}");self._ava_t_txt()
             if getattr(self,"_onda_de",None)!=(self.actual,self._a_i):self._onda=None;self._onda_pintar()
             self._onda_id=self.root.after(200,self._onda_entrar)   # al entrar (árbitro: guardado, para anularlo si se sale antes): el «Después» lleva los efectos de ahora
     def _onda_entrar(self):
@@ -7446,8 +8182,30 @@ class VideoEncoderGUI:
             try:p.kill()
             except Exception:pass
         if not getattr(self,"procesando",False):self._set_prog(0);self._st("")   # (árbitro) sin «Calculando las ondas · 46 %» colgado (por la cola: tras lo pendiente)
+    def _avz_geo_entrar(self,tipo=None):
+        """(JMG, 3-12) al entrar en una vista, la ventana crece lo que pida su contenido (dentro de la pantalla; si se sale, encoge);
+        se guarda cómo estaba para volver a ella al salir"""
+        try:
+            r=self.root;v={"v":self._avv,"a":self._ava}.get(getattr(self,"_avz",None))
+            if v is None or str(r.state())!="normal" or (tipo and tipo!=self._avz):return
+            r.update_idletasks()
+            g=re.match(r"(\d+)x(\d+)\+(-?\d+)\+(-?\d+)",r.geometry());w,h,x,y=map(int,g.groups())
+            ax,ay,aw,ah=_area_trabajo(r)
+            nw=min(aw-10,w+max(0,v.winfo_reqwidth()-v.winfo_width()));nh=min(ah-_MARCO,h+max(0,v.winfo_reqheight()-v.winfo_height()))
+            nx=max(ax,min(x,ax+aw-nw));ny=max(ay,min(y,ay+ah-_MARCO-nh))
+            if (nw,nh,nx,ny)!=(w,h,x,y):
+                if getattr(self,"_avz_geo",None) is None:self._avz_geo=(w,h,x,y)
+                _geo_suave(r,nw,nh,nx,ny)
+        except Exception:pass
+    def _avz_geo_salir(self):
+        """(JMG, 3-12) al salir de la vista, la ventana vuelve a su tamaño y su sitio de antes"""
+        g=getattr(self,"_avz_geo",None);self._avz_geo=None
+        if g and str(self.root.state())=="normal":
+            try:_geo_suave(self.root,*g)
+            except Exception:pass
     def _avz_volver(self,pintar=True):
         if not getattr(self,"_avz",None):return
+        if pintar:self._avz_geo_salir()   # (JMG, 3-12) vuelve a como estaba (al pasar de una vista a otra, no)
         (None if getattr(self,"_vcod_on",False) else self._vplay_parar());self._oir_parar();self._onda_cancelar();self._onda_pausado=False   # (no _onda_parar: ese es el ⏹; la previa de «Previsualizar» sigue)
         for w in (self._avv,self._ava):w.pack_forget()
         self._avz=None
@@ -7462,7 +8220,7 @@ class VideoEncoderGUI:
         if not j:return
         self._vplay_parar();self._oir_parar();self._guardar_trabajo()
         ruta=self.actual;inf=self.info[ruta];vs=_vstream(inf);pos=float(self.var_pos.get() or 0)
-        dvd=["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else []
+        dvd=(["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else [])+_v3d_bsf(inf)
         c=[FFMPEG,"-hide_banner","-v","error"]+dvd+["-ss",f"{pos:.3f}","-i",inf.get("entrada",ruta)]
         t=next((x for x in j["a"] if x["incl"]),None);fa=_fps_f(t) if (t and proc) else 1.0
         if t and (t["ext"] or fa!=1.0):c+=["-ss",f"{pos*fa:.3f}"]+(dvd if not t["ext"] else [])+["-i",t["ext"] or inf.get("entrada",ruta)]
@@ -7485,6 +8243,43 @@ class VideoEncoderGUI:
         except FileNotFoundError:
             self._toast(T("warn_tit"),V_("No se encuentra ffplay (tiene que estar en la carpeta «bin», junto a ffmpeg).","ffplay not found (it must be in the «bin» folder, next to ffmpeg)."),tipo="warning",seg=6)
         except Exception as e:self._toast(T("error_tit"),str(e),tipo="error")
+    def _vplay_ab(self):
+        """(JMG, 3-12) «▶ Visualizar» de «Más opciones»: el antes (izquierda) y el después con los ajustes de imagen (derecha), en movimiento,
+        cada uno con su proporción, y el sonido de la primera pista incluida con sus efectos"""
+        self._vplay_proc="ab";j=self._job();V_=self._vt
+        if not j:return
+        self._vplay_parar();self._oir_parar();self._guardar_trabajo();self._vplay_proc="ab"
+        ruta=self.actual;inf=self.info[ruta];vs=_vstream(inf);pos=float(self.var_pos.get() or 0)
+        dvd=(["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else [])+_v3d_bsf(inf)
+        c=[FFMPEG,"-hide_banner","-v","error"]+dvd+["-ss",f"{pos:.3f}","-i",inf.get("entrada",ruta)]
+        t=next((x for x in j["a"] if x["incl"]),None);fa=_fps_f(t) if t else 1.0
+        if t and (t["ext"] or fa!=1.0):c+=["-ss",f"{pos*fa:.3f}"]+["-i",t["ext"] or inf.get("entrada",ruta)]
+        try:vf=self._vfiltros(ruta,j)
+        except Exception as e:self._toast(T("error_tit"),str(e),tipo="error");return
+        W,H=960,540   # cada mitad (las dos, 1920 de ancho): en tiempo real
+        fit=f"scale=iw*sar:ih,scale={W}:{H}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=bicubic,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+        g=f"[0:{vs['index']}]split=2[va][vb];[va]{fit}[ia];[vb]{(','.join(vf)+',') if vf else ''}{fit}[ib];[ia][ib]hstack=inputs=2,format=yuv420p[v]"
+        mp=["-map","[v]"]
+        if t:
+            src=f"{1 if (t['ext'] or fa!=1.0) else 0}:{t['idx']}"
+            ga=self._a_grafo(t,f"[{src}]","[ao]",off=pos)
+            if ga:g+=";"+ga;mp+=["-map","[ao]"]
+            else:g+=f";[{src}]anull[ao]";mp+=["-map","[ao]"]   # (árbitro, 7-12) por el grafo: la escucha en estéreo se cuelga del último «[..]»
+        c+=["-filter_complex",g]+mp
+        if t:
+            if self.var_oir_sal.get()=="st":c=_estereo_cmd(c,LAYCH.get(t["lay"]) or t["nch"])
+            c+=["-c:a","pcm_s16le"]
+        c+=["-c:v","libx264","-preset","ultrafast","-tune","zerolatency","-crf","18","-f","matroska","-"]
+        tit="Jmg VideoEncoder · "+V_("antes (izquierda) · después con los ajustes (derecha)","before (left) · after with the settings (right)")+" · "+self._nombre(ruta)
+        ff=[FFPLAY,"-hide_banner","-loglevel","error","-autoexit","-window_title",tit,"-x","1600","-y","450","-i","-"]
+        try:
+            p1=subprocess.Popen(c,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,creationflags=CNW)
+            p2=subprocess.Popen(ff,stdin=p1.stdout,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,creationflags=CNW)
+            p1.stdout.close();self._vproc=(p1,p2)
+            self._log("[VER] "+subprocess.list2cmdline(c))
+        except FileNotFoundError:
+            self._toast(T("warn_tit"),V_("No se encuentra ffplay (tiene que estar en la carpeta «bin», junto a ffmpeg).","ffplay not found (it must be in the «bin» folder, next to ffmpeg)."),tipo="warning",seg=6)
+        except Exception as e:self._toast(T("error_tit"),str(e),tipo="error")
     def _vplay_cod(self):
         """(JMG, 27-11) previa de la codificación en tiempo real: a la izquierda el original y a la derecha codificado con los ajustes de
         verdad (mismo tamaño, con el recorte de las bandas en los dos), con el sonido de la primera pista; ffplay se puede maximizar
@@ -7497,7 +8292,7 @@ class VideoEncoderGUI:
         if j["v"]["codec"]=="copy":
             self._toast(T("info_tit"),V_("El vídeo va tal cual (Passthrough): no se recodifica, así que se ve igual que el original.","The video is passed through: it is not re-encoded, so it looks the same as the original."),seg=6);return
         inf=self.info[ruta];vs=_vstream(inf);pos=(float(getattr(self,"_lote_ss",0.0) or 0)+float(getattr(self,"_lote_t",0.0) or 0)) if getattr(self,"_lote_on",False) else (float(self.var_pos.get() or 0) if getattr(self,"var_pos",None) is not None else 0.0);ent=inf.get("entrada",ruta)   # (JMG, 25-11) la previa, por donde va la codificación
-        dvd=["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else []
+        dvd=(["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else [])+_v3d_bsf(inf)
         try:vf=self._vfiltros(ruta,j)+self._vk_subir(ruta,j);venc=self._venc(ruta,j)
         except Exception as e:self._toast(T("error_tit"),str(e),tipo="error");return
         c1=[FFMPEG,"-hide_banner","-v","error"]+dvd+["-ss",f"{pos:.3f}","-i",ent,"-map",f"0:{vs['index']}"]+(["-filter:v:0",",".join(vf)] if vf else [])+list(venc)+["-an","-sn","-dn","-f","matroska","-"]
@@ -7507,14 +8302,18 @@ class VideoEncoderGUI:
             a_,b_=str(vs.get("sample_aspect_ratio","1:1")).split(":");sar=float(a_)/float(b_) if float(b_) and float(a_) else 1.0
         except Exception:sar=1.0
         W=int(_num(vs.get("width"),1920));H=int(_num(vs.get("height"),1080));cr=""
+        d3=_v3d(vs)   # (JMG, 3-12) «3D → 2D»: el original, también con el ojo izquierdo (antes la 2D salía estirada al doble de ancho)
+        if d3 and j["v"].get("a2d"):
+            cr=_v3d_filtro(d3,vs)+",";sar=1.0
+            if not d3[1]:W,H=((W//2,H) if d3[0]=="sbs" else (W,H//2))
         cp=j["v"].get("crop","")
         if j["v"].get("crop_on") and cp not in ("","no",None):
-            try:cw,ch,cx,cy=[int(q) for q in cp.split(":")];W,H=cw,ch;cr=f"crop={cp},"
+            try:cw,ch,cx,cy=[int(q) for q in cp.split(":")];W,H=cw,ch;cr=f"{cr}crop={cp},"
             except Exception:cr=""
         W=int(W*sar)//2*2;H=H//2*2
         if W>1920:H=int(H*1920/W)//2*2;W=1920   # cada mitad, como mucho 1920 de ancho
         t=next((x for x in j["a"] if x["incl"]),None)
-        g=f"[0:{vs['index']}]{cr}scale={W}:{H},setsar=1,format=yuv420p[ia];[1:v]scale={W}:{H}:flags=lanczos,setsar=1,format=yuv420p[ib];[ia][ib]hstack=inputs=2:shortest=1[v]"
+        g=f"[0:{vs['index']}]{cr}scale={W}:{H},setsar=1,format=yuv420p[ia];[1:v]scale=iw*sar:ih,scale={W}:{H}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[ib];[ia][ib]hstack=inputs=2:shortest=1[v]"   # (JMG, 3-12) con su proporción
         c2=[FFMPEG,"-hide_banner","-v","error"]+dvd+["-ss",f"{pos:.3f}","-i",ent,"-f","matroska","-i","pipe:0","-filter_complex",g,"-map","[v]"]
         if t and not t["ext"]:c2+=["-map",f"0:{t['idx']}","-c:a","pcm_s16le","-ac","2"]
         c2+=["-c:v","rawvideo","-f","nut","-"]
@@ -7580,7 +8379,7 @@ class VideoEncoderGUI:
         else:inf=self.info[ruta];src=inf.get("entrada",ruta)
         d=_dur(inf) or 0.0;tr=float(self.var_onda_tr.get() or 0);T_=min(d,tr) if tr>0 and d else (d or tr or 300.0)
         g=self._a_grafo(t,f"[0:{t['idx']}]","[o]")
-        dvd=["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else []
+        dvd=(["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else [])   # (JMG, 3-12) solo audio: sin el bsf del vídeo 3D (FFmpeg se cae)
         try:W=max(400,self.cv_onda.winfo_width()-112)
         except Exception:W=1100
         K=max(1,int(round(48000.0*T_/(W*32))));self._onda_K=K   # (JMG, 25-11) más resolución: 32 columnas por píxel (el «Detalle» x32, de la señal entera)
@@ -7601,7 +8400,7 @@ class VideoEncoderGUI:
                     if r_ is not None or n!=getattr(self,"_onda_n",0):res.append(r_);continue
                     self._ls(self._vt("[ONDAS] a trozos no ha podido: de una vez","[WAVES] not in pieces: in one go"))   # (árbitro) como antes
                 fd=["-map","[dd]","-c:a","flac","-compression_level","0",dfs[int(proc)]] if dfs else []
-                sp="asplit=2[o1][d0];[d0]aresample=48000,aformat=sample_fmts=s16[dd];[o1]" if dfs else ""
+                sp="asplit=2[o1][d0];[d0]aresample=48000,asetnsamples=n=4096:p=0,aformat=sample_fmts=s16[dd];[o1]" if dfs else ""   # (JMG, 3-12) bloques fijos para el FLAC
                 if proc and g:i_=g.rfind("[o]");arg=["-filter_complex",g[:i_]+"[o0];[o0]"+sp+env+g[i_:]]+fd+["-map","[o]"]
                 elif dfs:arg=["-filter_complex",f"[0:{t['idx']}]"+sp+env+"[o]"]+fd+["-map","[o]"]
                 else:arg=["-map",f"0:{t['idx']}","-af",env]
@@ -7670,7 +8469,7 @@ class VideoEncoderGUI:
         def uno(i):
             s=B[i];e=B[i+1];p=min(s,PRE)
             tr="atrim=start_sample=%d%s,asetpts=PTS-STARTPTS,"%(p,(":end_sample=%d"%(p+e-s)) if e is not None else "")
-            G=gz[:i_]+"[o0];[o0]"+tr+"asplit=2[o1][d0];[d0]aresample=48000,aformat=sample_fmts=s16[dd];[o1]"+env+gz[i_:]
+            G=gz[:i_]+"[o0];[o0]"+tr+"asplit=2[o1][d0];[d0]aresample=48000,asetnsamples=n=4096:p=0,aformat=sample_fmts=s16[dd];[o1]"+env+gz[i_:]   # (JMG, 3-12)
             c=([FFMPEG,"-hide_banner","-nostats","-v","error"]+(["-ss","%.6f"%((s-p)/float(SR))] if s>p else [])+["-i",dfs[0],"-filter_complex",G,
                "-map","[dd]","-c:a","flac","-compression_level","0",piezas[i],"-map","[o]","-progress","pipe:2","-f","null","-"])
             pr=subprocess.Popen(c,stdout=subprocess.PIPE,stderr=subprocess.PIPE,creationflags=CNW);self._onda_ps.append(pr)
@@ -7764,7 +8563,12 @@ class VideoEncoderGUI:
         t,T_,res=self._onda;chans=LAYCH.get(t["lay"]) or [f"c{i}" for i in range(t["nch"])]
         try:zoom=float(self.var_onda_zoom.get() or 1)
         except Exception:zoom=1.0
-        izq=110;n=len(chans);fila=(H-44)/(2*max(1,n));ancho=W-izq-1   # (JMG, 19-11 noche) hasta el borde (1 px de marco)
+        izq=110
+        try:   # (JMG, 4-12) el margen, a la medida de la etiqueta más larga: antes se cortaba («BFS»)
+            import tkinter.font as tkf
+            izq=max(110,tkf.Font(root=cv,font=("",8)).measure(self._vt("pico ","peak ")+"-99.9 dBFS")+16,tkf.Font(root=cv,font=("",8)).measure(self._vt("silencio","silence"))+16)
+        except Exception:pass
+        n=len(chans);fila=(H-44)/(2*max(1,n));ancho=W-izq-1   # (JMG, 19-11 noche) hasta el borde (1 px de marco)
         det=self._onda_det();x0=self._onda_x0;tot=ancho*det;p0=int(x0*tot)
         try:self.sb_onda.set(x0,min(1.0,x0+1.0/det))
         except Exception:pass
@@ -7809,7 +8613,7 @@ class VideoEncoderGUI:
         except Exception:return 1
     def _onda_cursor(self,p=None):
         """la raya roja: donde se escucha (p) o donde esta el cursor; si se sale de lo que se ve mientras suena, la vista la sigue"""
-        cv=self.cv_onda;cv.delete("cur")
+        cv=self.cv_onda;cv.delete("cur");self._ava_t_txt(p)   # (JMG, 3-12) arriba, por dónde va
         g=getattr(self,"_onda_geo",None)
         if not g or not self._onda:return
         izq,ancho,n,fila,T_=g;det=self._onda_det();tot=ancho*det
@@ -7870,7 +8674,7 @@ class VideoEncoderGUI:
         el ruido) y nitidez (PSNR frente a desenfocarla) -> (ajustes, texto). Prudente: el cine es oscuro y poco saturado a proposito"""
         V_=self._vt;inf=self.info[ruta];vs=_vstream(inf) or {}
         if _hdr_tipo(vs)!="SDR":return None,V_("Película HDR: su imagen no se mide con las reglas de SDR; retócala a mano si hace falta.","HDR movie: its picture is not measured with SDR rules; adjust it by hand if needed.")
-        d=_dur(inf) or 60.0;ent=inf.get("entrada",ruta);dvd=["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else []
+        d=_dur(inf) or 60.0;ent=inf.get("entrada",ruta);dvd=(["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else [])+_v3d_bsf(inf)
         c=j["v"].get("crop","");pre=(f"crop={c}," if c not in ("","no",None) else "")+("bwdif," if _entrelazado(vs) else "")+"fps=4,scale=480:-2,format=yuv420p"
         Y=[];R=[];S=[];pn=[];ps=[]
         for k in range(8):
@@ -7889,18 +8693,39 @@ class VideoEncoderGUI:
         if not Y or not R:return None,V_("No se ha podido medir la imagen.","Could not measure the picture.")
         av=lambda L:sum(L)/len(L);cl=lambda x,a,b:max(a,min(b,x))
         y=av(Y);rg=av(R);sa=av(S) if S else 10.0;n_=av(pn) if pn else 50.0;s_=av(ps) if ps else 40.0
-        aj={k:0 for k in VIMG_KEYS}   # (JMG, 26-11) el tono no se mide: el Auto lo deja en 0 (y al quitar el Auto vuelve a 0, como los demás)
-        if y<45:aj["brillo"]=int(cl(round((55-y)/6),1,3))
-        elif y>120:aj["brillo"]=-int(cl(round((y-110)/6),1,3))
-        if rg<65:aj["contraste"]=int(cl(round((75.0/max(1.0,rg)-1)/0.05),1,3))
-        if sa<7:aj["satur"]=int(cl(round((8.5/max(0.5,sa)-1)/0.08),1,3))
-        aj["ruido"]=3 if n_<43 else (2 if n_<45.5 else (1 if n_<46.5 else 0))   # peliculas limpias: 47-49
-        aj["nitidez"]=2 if s_>44 else (1 if s_>42.5 else 0)
+        aj={k:0 for k in VIMG_KEYS}
+        # (Julián, 6-12) el tinte, medido en la piel: el Cr que la lleva a su línea del vectorscopio (123°); como mucho ±2
+        Us=[];Vs=[];n9=160*90
+        pre2=(f"crop={c}," if c not in ("","no",None) else "")+("bwdif," if _entrelazado(vs) else "")+"scale=160:90,format=yuv444p"
+        for k in range(8):
+            p=d*(0.1+0.8*k/7)+0.5
+            try:
+                q=subprocess.run([FFMPEG,"-hide_banner","-v","error"]+dvd+["-ss",f"{p:.2f}","-i",ent,"-map",f"0:{vs['index']}","-frames:v","1","-vf",pre2,"-f","rawvideo","-"],
+                                 capture_output=True,timeout=60,**({"creationflags":CNW} if sys.platform=="win32" else {}))
+                b_=q.stdout
+                if len(b_)<3*n9:continue
+                for i in range(n9):
+                    y_=b_[i];u_=b_[n9+i]-128;v_=b_[2*n9+i]-128
+                    if 50<=y_<=220 and 36<=u_*u_+v_*v_<=2500 and 83<=math.degrees(math.atan2(v_,u_))<=163:Us.append(u_);Vs.append(v_)
+            except Exception:continue
+        if len(Us)>=400:
+            Us.sort();Vs.sort();um=Us[len(Us)//2];vm=Vs[len(Vs)//2]
+            if um<0:
+                st_=(um*math.tan(math.radians(123))-vm)/1.5
+                aj["tono"]=int(cl(round(st_),-2,2)) if abs(st_)>=0.75 else 0
+            self._ls(f"[IMAGEN] piel: {len(Us)} px · U {um} · V {vm} -> tinte {aj['tono']}")
+        # (JMG, 4-12) más prudente: solo si de verdad hace falta, y poco (hasta 2; la nitidez, 1)
+        if y<40:aj["brillo"]=int(cl(round((50-y)/8),1,2))
+        elif y>130:aj["brillo"]=-int(cl(round((y-120)/8),1,2))
+        if rg<60:aj["contraste"]=int(cl(round((70.0/max(1.0,rg)-1)/0.07),1,2))
+        if sa<6:aj["satur"]=int(cl(round((7.5/max(0.5,sa)-1)/0.1),1,2))
+        aj["ruido"]=2 if n_<43 else (1 if n_<45.5 else 0)   # peliculas limpias: 47-49
+        aj["nitidez"]=1 if s_>43.5 else 0
         if aj["ruido"]>=2:aj["nitidez"]=max(0,aj["nitidez"]-1)   # no se afila el ruido
         self._ls(f"[IMAGEN] Y {y:.0f} · rango {rg:.0f} · saturación {sa:.1f} · PSNR ruido {n_:.1f} · PSNR desenfoque {s_:.1f} -> {aj}")
         if not any(aj.values()):return aj,V_("La imagen ya está bien: no hace falta tocarla (todo a 0).","The picture is already fine: no need to touch it (all at 0).")
         nom={"brillo":V_("brillo","brightness"),"contraste":V_("contraste","contrast"),"satur":V_("saturación","saturation"),"tono":V_("tono","hue"),"nitidez":V_("nitidez","sharpness"),"ruido":V_("quitar ruido","denoise")}
-        return aj," · ".join(f"{nom[k]} {v:+d}" if k in ("brillo","contraste","satur") else f"{nom[k]} {v}" for k,v in aj.items() if v)+V_("\nEs un punto de partida: retócalo a mano si quieres.","\nIt is a starting point: adjust it by hand if you like.")
+        return aj," · ".join(f"{nom[k]} {v:+d}" if k in ("brillo","contraste","satur","tono") else f"{nom[k]} {v}" for k,v in aj.items() if v)+V_("\nEs un punto de partida: retócalo a mano si quieres.","\nIt is a starting point: adjust it by hand if you like.")
     def _auto_img(self):
         j=self._job();V_=self._vt;ruta=self.actual;k=(ruta,"v","img");h=self._auto_hecho.get(k)
         if h and all(j["v"].get(x,0)==h.get(x,0) for x in h):
@@ -7948,7 +8773,7 @@ class VideoEncoderGUI:
                   foreground=CA,font=("",8,"italic"),wraplength=540,justify="left").grid(row=1,column=0,columnspan=4,sticky="w",pady=(2,8))
         D=max(1,int(dur or 0))
         pos=tk.IntVar(value=max(0,min(D-1,int(getattr(self,"_rev_pos",0) or min(600,D//3)))))
-        self._sl(f,V("Desde (s):","From (s):"),pos,0,D,2,sl=380)
+        self._sl(f,V("Desde (s)","From (s)"),pos,0,D,2,sl=380)
         lh=ttk.Label(f,text=hm(pos.get()),font=("",10,"bold"));lh.grid(row=2,column=3,sticky="w",padx=(4,0))
         def _pos_cambio(*a):
             try:lh.configure(text=hm(pos.get()));self._rev_pos=pos.get()
@@ -7958,12 +8783,12 @@ class VideoEncoderGUI:
         for s_ in (-60,-10,10,60):
             ttk.Button(fi,text=("%+d s"%s_) if abs(s_)<60 else ("%+d min"%(s_//60)),width=7,command=lambda s_=s_:pos.set(max(0,min(D,pos.get()+s_)))).pack(side="left",padx=(0,4))
         if tl:
-            ttk.Label(fi,text="   "+V("Ir al tramo:","Go to part:")).pack(side="left",padx=(4,4))
+            ttk.Label(fi,text="   "+V("Ir al tramo","Go to part")).pack(side="left",padx=(4,4))
             ops=[f"{i+1} · {hm(c0)} · {dl-v0:+.0f} ms" for i,(c0,c1,v0,v1) in enumerate(tl)]
             cb=ttk.Combobox(fi,values=ops,state="readonly",width=26);cb.pack(side="left")
             cb.bind("<<ComboboxSelected>>",lambda e:pos.set(max(0,int(tl[cb.current()][0])-3)))   # 3 s antes del corte: se ve el cambio
         modo=tk.StringVar(value="corr")
-        ttk.Label(f,text=V("Se oye:","You hear:"),font=("",9,"bold")).grid(row=4,column=0,columnspan=4,sticky="w",pady=(8,2))
+        ttk.Label(f,text=V("Se oye","You hear"),font=("",9,"bold")).grid(row=4,column=0,columnspan=4,sticky="w",pady=(8,2))
         for i,(v_,t_) in enumerate((("corr",V("La pista corregida (como saldrá)","The corrected track (as it will come out)")),
                                     ("sin",V("La pista sin corregir","The track without correction")),
                                     ("ref",V("La de referencia: ","The reference one: ")+(ref_txt or V("(ninguna)","(none)"))))):
@@ -7971,7 +8796,7 @@ class VideoEncoderGUI:
             if v_=="ref" and not ref_txt:rb.state(["disabled"])
         sal=tk.StringVar(value=sal0 if sal0 in ("mc","st") else "mc")
         fs=ttk.Frame(f);fs.grid(row=8,column=0,columnspan=4,sticky="w",pady=(8,2))
-        ttk.Label(fs,text=V("Salida:","Output:"),font=("",9,"bold")).pack(side="left",padx=(0,6))
+        ttk.Label(fs,text=V("Salida","Output"),font=("",9,"bold")).pack(side="left",padx=(0,6))
         ttk.Radiobutton(fs,text=V("Multicanal (5.1 / 7.1)","Multichannel (5.1 / 7.1)"),variable=sal,value="mc").pack(side="left",padx=(0,8))
         ttk.Radiobutton(fs,text=V("Estéreo","Stereo"),variable=sal,value="st").pack(side="left")
         fb=ttk.Frame(f);fb.grid(row=9,column=0,columnspan=4,sticky="ew",pady=(12,0))
@@ -8021,7 +8846,7 @@ class VideoEncoderGUI:
             if not jj:return
             self._rev_sal=sal;self._vplay_parar();self._oir_parar()
             tt=jj["a"][ref_i if modo=="ref" and ref_i is not None else ai];fa=_fps_f(tt) if modo=="corr" else 1.0
-            vs=_vstream(inf) or {};dvd=["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else []
+            vs=_vstream(inf) or {};dvd=(["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else [])+_v3d_bsf(inf)
             c=[FFMPEG,"-hide_banner","-v","error"]+dvd+["-ss",f"{pos:.3f}","-i",inf.get("entrada",ruta)]
             if tt["ext"] or fa!=1.0:c+=["-ss",f"{pos*fa:.3f}"]+(dvd if not tt["ext"] else [])+["-i",tt["ext"] or inf.get("entrada",ruta)]
             src=f"{1 if (tt['ext'] or fa!=1.0) else 0}:{tt['idx']}"
@@ -8043,10 +8868,12 @@ class VideoEncoderGUI:
     def _fps_fila(self,p,row,v_de,v_a,v_met):
         """fila «Framerate: De [..] a [..] fps» (y el método, en el audio) en la fila row de p (grid)"""
         V_=self._vt;fr=ttk.Frame(p);fr.grid(row=row,column=0,columnspan=3,sticky="w",padx=5,pady=(2,4))
-        ttk.Label(fr,text=V_("Framerate: de","Framerate: from")).pack(side="left")
-        self._combo(fr,FPS_OPS,v_de,7).pack(side="left",padx=(4,4))
+        ttk.Label(fr,text=V_("Framerate de","Framerate from")).pack(side="left")
+        _c1=self._combo(fr,FPS_OPS,v_de,7);_c1.pack(side="left",padx=(4,4))
         ttk.Label(fr,text=V_("a","to")).pack(side="left")
-        self._combo(fr,FPS_OPS,v_a,7).pack(side="left",padx=(4,4))
+        _c2=self._combo(fr,FPS_OPS,v_a,7);_c2.pack(side="left",padx=(4,4))
+        self._ayuda_flotante(_c1,V_("Los fotogramas por segundo de la edición de donde viene (25 en las europeas, 23,976 en las de cine).","The frames per second of the edition it comes from (25 in European ones, 23.976 in film ones)."))   # (JMG, 3-12)
+        self._ayuda_flotante(_c2,V_("Los del vídeo al que va. Si son distintos, se ajusta la velocidad para que vaya a la par.","Those of the video it goes to. If they differ, the speed is adjusted so it stays in step."))
         ttk.Label(fr,text="fps").pack(side="left",padx=(0,10))
         if v_met is not None:
             self._combo(fr,[("tono",V_("Con cambio de tono (el más limpio)","With pitch change (the cleanest)")),("atempo",V_("Sin cambio de tono","Without pitch change"))],v_met,28).pack(side="left")
@@ -8063,7 +8890,7 @@ class VideoEncoderGUI:
             for c in ([c] if err<0.0035 else []):   # misma pelicula a otra velocidad (25 y 23,976 se llevan un 4 %)
                     for t in nuevas:
                         t["fps_de"],t["fps_a"],t["fps_met"]=c,vf,"tono"
-                        if t["cod"]=="copy":t["cod"]=ACOD_DE_ORIGEN.get(t["codec_in"],"eac3");t["kbps"]=0
+                        if t["cod"]=="copy":t["cod"]=_acod_origen(t);t["kbps"]=0
                     V_=self._vt;a_=c.replace(".",",");b_=vf.replace(".",",")
                     self._log(f"[FPS] {os.path.basename(str(inf.get('format',{}).get('filename','')))}: {da:.1f} s / {dv:.1f} s -> {a_} -> {b_} fps")
                     return V_(f"La pista dura un {abs(1-r)*100:.1f} % ".replace(".",",")+f"{'menos' if r<1 else 'más'} que el vídeo: viene de una edición de {a_} fps. "
@@ -8168,11 +8995,13 @@ class VideoEncoderGUI:
         """(JMG, 18-11) los ajustes de audio de una pista que entiende Jmg AudioProcesador"""
         ef=t.get("ef") or {};c={"ef":{k:ef[k] for k in _TR_EF if ef.get(k)}}
         if int(ef.get("din_modo") or 0):   # (JMG, 22-11) el Procesado dinámico, igual en los dos programas
-            c["ef"].update({k:ef.get(k) or 0 for k in ("din_modo","din_ft","din_fc","din_modo_c")})   # (JMG, 28-11) el del central; el subwoofer, nada;c["ef"]["techo_pd"]={1:"-2 dBFS",2:"-1 dBFS",3:"-0,5 dBFS"}.get(int(ef.get("din_techo") or 0),"Sin límite")
+            c["ef"].update({k:ef.get(k) or 0 for k in ("din_modo","din_ft","din_tr","din_fc","din_modo_c")});c["ef"]["din_modo_t"]=int(ef.get("din_modo_t",ef.get("din_modo")) or 0)   # (JMG, 4-12)   # (JMG, 28-11) el del central; el subwoofer, nada
+            c["ef"]["techo_pd"]={1:"-2 dBFS",2:"-1 dBFS",3:"-0,5 dBFS"}.get(int(ef.get("din_techo") or 0),"Sin límite")
         if t.get("delay"):c["delay"]=int(t["delay"])
         if t.get("fps_de") and t.get("fps_a") and t["fps_de"]!=t["fps_a"]:c.update(fps_de=t["fps_de"],fps_a=t["fps_a"],fps_met=t.get("fps_met") or "tono")
         if t.get("cod") and t["cod"]!="copy":c["cod"]=t["cod"];c["aften"]=bool(t.get("aften",True)) if t["cod"]=="ac3" else False   # (árbitro) el Passthrough de partida no va
         if t.get("kbps"):c["kbps"]=int(t["kbps"])
+        if t.get("lay_out"):c["lay"]=str(t["lay_out"])   # (árbitro 7.1) los canales de salida
         return c
     def _traspaso_dejar(self,sel):
         """(JMG, 18-11) al pasar archivos a Jmg AudioProcesador: los ajustes de audio de sus pistas (de los vídeos agregados)"""
@@ -8186,11 +9015,11 @@ class VideoEncoderGUI:
     def _traspaso_a_pista(self,t,c):
         """(JMG, 18-11) los ajustes que vienen de Jmg AudioProcesador, en una pista del trabajo"""
         for k in _TR_EF:t["ef"][k]=0   # (árbitro) lo que se traspasa empieza de cero: sin mezclas
-        for k in ("din_modo","din_ft","din_fc","din_lfe","din_techo","din_modo_c"):t["ef"][k]=0   # (JMG, 22-11) el Procesado dinámico también empieza de cero
+        for k in ("din_modo","din_ft","din_tr","din_fc","din_lfe","din_techo","din_modo_c","din_modo_t"):t["ef"][k]=0   # (JMG, 22-11) el Procesado dinámico también empieza de cero
         t["delay"]=0
         for k,v in (c.get("ef") or {}).items():
             if k not in AEF_KEYS:continue
-            a,b={"suav":(0,5),"db":(0,6),"din_modo":(0,3),"din_modo_c":(0,3),"din_techo":(0,3),"din_ft":(0,15),"din_fc":(0,15),"din_lfe":(0,15)}.get(k,(-31,20) if k in VOL_CH else (-15,15))   # (JMG, 18-11) el volumen, de -20 a +20 con décimas
+            a,b={"suav":(0,5),"db":(0,6),"din_modo":(0,3),"din_modo_c":(0,3),"din_modo_t":(0,3),"din_techo":(0,3),"din_ft":(0,15),"din_tr":(0,15),"din_fc":(0,15),"din_lfe":(0,15)}.get(k,(-31,20) if k in VOL_CH else (-15,15))   # (JMG, 18-11) el volumen, de -20 a +20 con décimas
             try:
                 x_=max(a,min(b,round(float(v),1) if k in VOL_CH else (round(float(v)*2)/2.0 if k in FINO else int(round(float(v))))))
                 t["ef"][k]=int(x_) if x_==int(x_) else x_
@@ -8203,7 +9032,9 @@ class VideoEncoderGUI:
         if cod in dict(ACODECS):
             t["cod"]=cod;t["kbps"]=int(c.get("kbps") or 0)
             if cod=="ac3":t["aften"]=bool(c.get("aften"))
-        if t["cod"]=="copy" and self._a_recodificar(t):t["cod"]=ACOD_DE_ORIGEN.get(t["codec_in"],"eac3");t["kbps"]=0
+        if t["cod"]=="copy" and self._a_recodificar(t):t["cod"]=_acod_origen(t);t["kbps"]=0
+        l_=str(c.get("lay") or "");t["lay_out"]=""   # (árbitro 7.1) los canales de salida de Jmg AudioProcesador, si caben y el códec los hace
+        if l_ in ALAY_N and l_ in self._alay_ops(t):t["lay_out"]=l_
     def _traspaso_leer(self,archivos):
         """(JMG, 18-11) archivos que llegan de Jmg AudioProcesador con sus ajustes de audio: a los ya agregados, ahora; a los demás,
         al «Agregar»"""
@@ -8286,6 +9117,7 @@ class VideoEncoderGUI:
                     if n<20:self.root.after(250,lambda:self._alto_inicio(n+1))
                     return
                 self._sash_rest=None;self.vpan.sash_place(0,0,y_);return
+            if getattr(self,"_sash_mano",False):return   # (JMG, 4-12) ya la ha movido a mano: el arranque lento no la devuelve
             if getattr(self,"_avz",None):return   # (JMG, 9-11) siempre como sale por defecto, no la raya de la última vez
             self.root.update_idletasks();tot=self.vpan.winfo_height()
             if tot<450:   # la ventana aun no tiene su tamaño
@@ -8383,7 +9215,7 @@ class VideoEncoderGUI:
                 "Button","Checkbutton","Radiobutton","Entry","Spinbox","Scale","Menubutton")
     _BP_RUEDA=("TCombobox","TSpinbox","TScale","Scale","Spinbox")   # la rueda cambiaría su valor (en las listas solo desplaza)
     _BP_LIBRES=("TNotebook","TScrollbar","Scrollbar")
-    _BP_REFRESCAR=("_refrescar_estado","_estado_video","_opc_v_estado","_ex_suav_eq","_lay_estado","_ud_botones","_aften_estado")   # los que haya en cada programa
+    _BP_REFRESCAR=("_refrescar_estado","_estado_video","_opc_v_estado","_ex_suav_eq","_lay_estado","_ud_botones","_aften_estado","_slsr_estado")   # los que haya en cada programa
     # ---------- (JMG, 13-11) «⏸ Pausa»: para el procesado y lo sigue donde estaba ----------
     def _pausa_raices(self):
         """los procesos del procesado en marcha (los que «Cancelar» pararía)"""
@@ -8503,6 +9335,7 @@ class VideoEncoderGUI:
             self._bp_prev={};self._bp_tags=[]
             self._bp_pestanas(True);self._bp_aplicar();self._bp_atenuar(True)   # (JMG, 1-12) la primera pestaña, no se cambia, y lo demás atenuado
             r.after(700,self._bp_vigilar)
+            for ms_ in (0,60,250):r.after(ms_,self._pausa_boton)   # (JMG, 4-12) «Pausa» encendida desde el primer momento
         else:
             prev=getattr(self,"_bp_prev",None)
             if prev is None:return
@@ -9145,16 +9978,16 @@ Write-Output "OK"
                             "From a folder (a DVD or Blu-ray one has VIDEO_TS or BDMV) or copying the disc in the drive as it is. A protected disc gives an exact copy, just as protected. To keep only the movie and the languages you want, «🎬 Only the movie»."),
                   foreground=CA,font=("",8,"italic"),wraplength=640,justify="left").grid(row=1,column=0,columnspan=3,sticky="w",pady=(2,10))
         self.var_isoc_modo=tk.StringVar(value="carpeta");self.var_isoc_src=tk.StringVar();self.var_isoc_sal=tk.StringVar();self.var_isoc_vol=tk.StringVar()
-        ttk.Radiobutton(f,text=V_("Carpeta:","Folder:"),variable=self.var_isoc_modo,value="carpeta",style="G.TRadiobutton").grid(row=2,column=0,sticky="w")
+        ttk.Radiobutton(f,text=V_("Carpeta","Folder"),variable=self.var_isoc_modo,value="carpeta",style="G.TRadiobutton").grid(row=2,column=0,sticky="w")
         self._entry(f,self.var_isoc_src,54).grid(row=2,column=1,sticky="w",padx=6,ipady=2)
         ttk.Button(f,text="📁 "+V_("Elegir...","Choose..."),command=self._isoc_elegir_src).grid(row=2,column=2,sticky="w")
-        ttk.Radiobutton(f,text=V_("Disco del lector:","Disc in the drive:"),variable=self.var_isoc_modo,value="disco",style="G.TRadiobutton").grid(row=3,column=0,sticky="w",pady=(6,0))
+        ttk.Radiobutton(f,text=V_("Disco del lector","Disc in the drive"),variable=self.var_isoc_modo,value="disco",style="G.TRadiobutton").grid(row=3,column=0,sticky="w",pady=(6,0))
         self.cb_isoc_un=ttk.Combobox(f,width=52,state="readonly",postcommand=self._isoc_unidades);self.cb_isoc_un.grid(row=3,column=1,sticky="w",padx=6,pady=(6,0))
         self.cb_isoc_un.bind("<<ComboboxSelected>>",lambda e:(self.var_isoc_modo.set("disco"),self._isoc_proponer(True)))
-        ttk.Label(f,text=V_("Imagen ISO:","ISO image:")).grid(row=4,column=0,sticky="w",pady=(12,0))
+        ttk.Label(f,text=V_("Imagen ISO","ISO image")).grid(row=4,column=0,sticky="w",pady=(12,0))
         self._entry(f,self.var_isoc_sal,54).grid(row=4,column=1,sticky="w",padx=6,pady=(12,0),ipady=2)
         ttk.Button(f,text="💾 "+V_("Guardar como...","Save as..."),command=self._isoc_elegir_sal).grid(row=4,column=2,sticky="w",pady=(12,0))
-        ttk.Label(f,text=V_("Nombre del disco:","Disc name:")).grid(row=5,column=0,sticky="w",pady=(6,0))
+        ttk.Label(f,text=V_("Nombre del disco","Disc name")).grid(row=5,column=0,sticky="w",pady=(6,0))
         self._entry(f,self.var_isoc_vol,32).grid(row=5,column=1,sticky="w",padx=6,pady=(6,0),ipady=2)
         self.pb_isoc=ttk.Progressbar(f,mode="determinate",maximum=100,style="V.Horizontal.TProgressbar");self.pb_isoc.grid(row=6,column=0,columnspan=3,sticky="ew",pady=(14,2))
         self.lbl_isoc=ttk.Label(f,text="",foreground=CID,wraplength=640,justify="left");self.lbl_isoc.grid(row=7,column=0,columnspan=3,sticky="w")
@@ -9487,7 +10320,7 @@ Write-Output "OK"
     def _a_tit_vis(self,t):
         """el título de la casilla: el que llevará (y se recuerda el automático, para no guardarlo como escrito)"""
         cod=t["cod"]
-        if cod=="copy" and self._a_recodificar(t):cod=ACOD_DE_ORIGEN.get(t["codec_in"],"eac3")
+        if cod=="copy" and self._a_recodificar(t):cod=_acod_origen(t)
         p_=_a_proc(t);v=self._a_tit_sal(t,cod,p_)
         self._a_tit_auto=v if ((p_ and t.get("tit_proc") in (None,"Jmg procesada")) or (not p_ and cod!="copy" and t["tit"]==t.get("tit0",t["tit"]))) else None
         return v
@@ -9582,32 +10415,32 @@ Write-Output "OK"
             cb=ttk.Combobox(f,values=[V(x,y) for _,x,y in ops],width=w,state="readonly");cb.grid(row=r,column=c+1,sticky="w",padx=6,pady=(3,0))
             cbs[clave]=(cb,ops)
         sec(1,V("Codificación","Encoding"))
-        ttk.Label(f,text=V("Modo:","Mode:")).grid(row=2,column=0,sticky="w")
+        ttk.Label(f,text=V("Modo","Mode")).grid(row=2,column=0,sticky="w")
         fm=ttk.Frame(f);fm.grid(row=2,column=1,columnspan=3,sticky="w",padx=6)
         ttk.Radiobutton(fm,text=V("CBR (el bitrate elegido)","CBR (the chosen bitrate)"),variable=vm,value="cbr",style="G.TRadiobutton").pack(side="left",padx=(0,8))
-        ttk.Radiobutton(fm,text=V("VBR, calidad:","VBR, quality:"),variable=vm,value="vbr",style="G.TRadiobutton").pack(side="left",padx=(0,4))
+        ttk.Radiobutton(fm,text=V("VBR, calidad","VBR, quality"),variable=vm,value="vbr",style="G.TRadiobutton").pack(side="left",padx=(0,4))
         cq=ttk.Combobox(fm,textvariable=vq,values=[str(x) for x in (100,160,240,320,400,512,640,768,896,1023)],width=6);cq.pack(side="left")
         lv=ttk.Label(f,text="",foreground=CA,font=("",8,"italic"));lv.grid(row=3,column=1,columnspan=3,sticky="w",padx=6)
-        combo(4,0,V("Ancho de banda:","Bandwidth:"),self._AF_W,"w")
-        combo(4,2,V("Precisión (exps):","Accuracy (exps):"),[(n,f"{n}"+(" (la máxima)" if n==32 else " (la de Aften)" if n==8 else ""),f"{n}"+(" (maximum)" if n==32 else " (Aften's)" if n==8 else "")) for n in range(32,0,-1)],"exps",16)
+        combo(4,0,V("Ancho de banda","Bandwidth"),self._AF_W,"w")
+        combo(4,2,V("Precisión (exps)","Accuracy (exps)"),[(n,f"{n}"+(" (la máxima)" if n==32 else " (la de Aften)" if n==8 else ""),f"{n}"+(" (maximum)" if n==32 else " (Aften's)" if n==8 else "")) for n in range(32,0,-1)],"exps",16)
         fk=ttk.Frame(f);fk.grid(row=5,column=0,columnspan=4,sticky="w",pady=(6,0))
         for k,t1,t2 in (("bs","Conmutación de bloques (golpes más nítidos)","Block switching (sharper hits)"),("bwf","Filtro del ancho de banda","Bandwidth low-pass filter"),
                         ("dcf","Filtro de continua (DC)","DC high-pass filter"),("lfef","Filtro del subwoofer (120 Hz)","LFE low-pass filter (120 Hz)")):
             ttk.Checkbutton(fk,text=V(t1,t2),variable=chk[k],style="G.TCheckbutton").pack(side="left",padx=(0,12))
         sec(6,V("Gama dinámica","Dynamic range"))
-        combo(7,0,V("Compresión (DRC):","Compression (DRC):"),self._AF_DRC,"drc")
-        combo(7,2,V("Nivel de diálogo:","Dialogue level:"),[(n,f"-{n} dB"+(" (sin bajar nada)" if n==31 else ""),f"-{n} dB"+(" (no lowering)" if n==31 else "")) for n in range(31,0,-1)],"dnorm",18)
+        combo(7,0,V("Compresión (DRC)","Compression (DRC)"),self._AF_DRC,"drc")
+        combo(7,2,V("Nivel de diálogo","Dialogue level"),[(n,f"-{n} dB"+(" (sin bajar nada)" if n==31 else ""),f"-{n} dB"+(" (no lowering)" if n==31 else "")) for n in range(31,0,-1)],"dnorm",18)
         sec(8,V("Información del flujo (para el amplificador)","Bitstream information (for the amplifier)"))
         combo(9,0,"Dolby Surround EX:",self._AF_IND,"dsurex",14)
-        combo(9,2,V("Dolby Headphone (auriculares):","Dolby Headphone:"),self._AF_IND,"dhead",14)
-        combo(10,0,V("Dolby Surround (estéreo):","Dolby Surround (stereo):"),self._AF_IND,"dsur",14)
-        combo(10,2,V("Conversor A/D:","A/D converter:"),[(0,"Estándar","Standard"),(1,"HDCD","HDCD")],"adconv",14)
-        combo(11,0,V("Central en el downmix:","Center in the downmix:"),[(0,"-3,0 dB","-3.0 dB"),(1,"-4,5 dB","-4.5 dB"),(2,"-6,0 dB","-6.0 dB")],"cmix",14)
-        combo(11,2,V("Surround en el downmix:","Surround in the downmix:"),[(0,"-3 dB","-3 dB"),(1,"-6 dB","-6 dB"),(2,V("fuera","off"),"off")],"smix",14)
-        combo(12,0,V("Downmix preferido:","Preferred downmix:"),[(0,"No indicado","Not indicated"),(1,"Lt/Rt (Pro Logic)","Lt/Rt (Pro Logic)"),(2,"Lo/Ro (estéreo)","Lo/Ro (stereo)")],"dmix",14)
+        combo(9,2,V("Dolby Headphone (auriculares)","Dolby Headphone"),self._AF_IND,"dhead",14)
+        combo(10,0,V("Dolby Surround (estéreo)","Dolby Surround (stereo)"),self._AF_IND,"dsur",14)
+        combo(10,2,V("Conversor A/D","A/D converter"),[(0,"Estándar","Standard"),(1,"HDCD","HDCD")],"adconv",14)
+        combo(11,0,V("Central en el downmix","Center in the downmix"),[(0,"-3,0 dB","-3.0 dB"),(1,"-4,5 dB","-4.5 dB"),(2,"-6,0 dB","-6.0 dB")],"cmix",14)
+        combo(11,2,V("Surround en el downmix","Surround in the downmix"),[(0,"-3 dB","-3 dB"),(1,"-6 dB","-6 dB"),(2,V("fuera","off"),"off")],"smix",14)
+        combo(12,0,V("Downmix preferido","Preferred downmix"),[(0,"No indicado","Not indicated"),(1,"Lt/Rt (Pro Logic)","Lt/Rt (Pro Logic)"),(2,"Lo/Ro (estéreo)","Lo/Ro (stereo)")],"dmix",14)
         combo(13,0,"Lt/Rt: "+V("central","center"),self._AF_NIV,"ltrtc",14);combo(13,2,"Lt/Rt: surround",self._AF_NIV,"ltrts",14)
         combo(14,0,"Lo/Ro: "+V("central","center"),self._AF_NIV,"loroc",14);combo(14,2,"Lo/Ro: surround",self._AF_NIV,"loros",14)
-        ttk.Label(f,text=V("Argumentos propios:","Own arguments:")).grid(row=15,column=0,sticky="w",pady=(10,0))
+        ttk.Label(f,text=V("Argumentos propios","Own arguments")).grid(row=15,column=0,sticky="w",pady=(10,0))
         tk.Entry(f,textvariable=vex,width=58,bg=CDN,fg=CT,insertbackground=CT,relief="flat",highlightthickness=1,highlightbackground=CSB,highlightcolor=CID).grid(row=15,column=1,columnspan=3,sticky="w",padx=6,pady=(10,0),ipady=2)
         def ver(*_):
             cq.state(["!disabled"] if vm.get()=="vbr" else ["disabled"])
@@ -9783,12 +10616,10 @@ Write-Output "OK"
         fbi=ttk.Frame(dr);fbi.pack(anchor="w",pady=(6,0))
         ttk.Button(fbi,text="⏮ "+V_("Inicio aquí","Start here"),command=lambda:self._cb_marcar("ini")).pack(side="left")
         ttk.Button(fbi,text=V_("Fin aquí","End here")+" ⏭",command=lambda:self._cb_marcar("fin")).pack(side="left",padx=6)
-        fa=ttk.Frame(dr);fa.pack(anchor="w",pady=(10,0))
-        ttk.Label(fa,text=V_("Audio de este trozo:","Audio of this part:")).pack(side="left")
+        fa=ttk.Frame(dr);fa.pack(anchor="w",pady=(10,0));self._cb_fa=fa
+        ttk.Label(fa,text=V_("Audio de este trozo","Audio of this part")).pack(side="left")
         self.cb_cb_aud=ttk.Combobox(fa,width=42,state="readonly");self.cb_cb_aud.pack(side="left",padx=6)
         self.cb_cb_aud.bind("<<ComboboxSelected>>",lambda e:self._cb_aud_elegir())
-        ttk.Label(dr,text=V_("Los subtítulos de texto marcados de cada vídeo (pestaña Subtítulos) también van.","The marked text subtitles of each video (Subtitles tab) go too."),
-                  foreground=CA,font=("",8,"italic")).pack(anchor="w",pady=(6,0))
         self._cb_aud_ops=[];self._cb_vis_i=None
     def _cb_actual(self):
         try:s=self.tv_cb.selection()
@@ -9824,13 +10655,13 @@ Write-Output "OK"
         else:
             if t<=c["ini"]:self._toast(T("warn_tit"),self._vt("El fin tiene que ir después del inicio.","The end must come after the start."),tipo="warning",seg=4);return
             c["fin"]=t
-        self._cb_pintar(i);self.var_cb_ini.set(_hms(c["ini"]) if c["ini"] else "");self.var_cb_fin.set(_hms(c["fin"]) if c["fin"] else "")
+        self._cb_pintar(i);self.var_cb_ini.set(_hms(c["ini"]));self.var_cb_fin.set(_hms(c["fin"]) if c["fin"] else "")   # (Julián, 7-12) el inicio también en 0:00:00 (se quedaba vacío y no parecía marcado)
     def _cb_foto(self):
         i=self._cb_actual()
         if i is None:return
         c=self._clips[i];inf=self.info.get(c["ruta"],{});vs=_vstream(inf)
         if not vs:return
-        t=float(self.var_cb_pos.get());ent=inf.get("entrada",c["ruta"]);dvd=["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else []
+        t=float(self.var_cb_pos.get());ent=inf.get("entrada",c["ruta"]);dvd=(["-analyzeduration","100M","-probesize","100M"] if inf.get("dvd") else [])+_v3d_bsf(inf)
         self._cb_foto_n=getattr(self,"_cb_foto_n",0)+1;n=self._cb_foto_n
         def hilo():
             d=None
@@ -9846,11 +10677,13 @@ Write-Output "OK"
         if n!=getattr(self,"_cb_foto_n",0) or not d:return
         try:self._cb_img=tk.PhotoImage(data=d);self.lbl_cb_img.configure(image=self._cb_img,text="")
         except Exception as e:self._log(f"[COMBINAR] {e}")
-    def _cb_srt(self,dd,idx,out):
-        """los subtítulos (de texto) de un trozo en SRT, empezando en 0"""
-        c=dd["c"];pre=max(0.0,c["ini"]-30.0)
-        r=rh([FFMPEG,"-hide_banner","-v","error","-y"]+(["-analyzeduration","100M","-probesize","100M"] if dd["dvd"] else [])+(["-ss",f"{pre:.3f}"] if pre>0 else [])
-             +["-i",dd["ent"],"-ss",f"{c['ini']-pre:.3f}","-t",f"{dd['dur']:.3f}","-map",f"0:{idx}","-c:s","srt","-f","srt",out],timeout=900)
+    def _cb_srt(self,dd,s,out):
+        """los subtítulos (de texto) de un trozo en SRT, empezando en 0; (Julián, 7-12) s: la pista (también de un archivo externo) o su índice"""
+        c=dd["c"];pre=max(0.0,c["ini"]-30.0);ent=dd["ent"];dvd=dd["dvd"]
+        if isinstance(s,dict) and s.get("ext"):ent=str(s["ext"]);dvd=False;mp="0:"+(str(s["idx"]) if s.get("idx") is not None else "s:0")
+        else:mp=f"0:{s['idx'] if isinstance(s,dict) else s}"
+        r=rh([FFMPEG,"-hide_banner","-v","error","-y"]+(["-analyzeduration","100M","-probesize","100M"] if dvd else [])+(["-ss",f"{pre:.3f}"] if pre>0 else [])
+             +["-i",ent,"-ss",f"{c['ini']-pre:.3f}","-t",f"{dd['dur']:.3f}","-map",mp,"-c:s","srt","-f","srt",out],timeout=900)
         return _srt_leer(out) if r.returncode==0 and os.path.isfile(out) else []
     # ---------- pistas de audio como en Jmg AudioProcesador ----------
     @staticmethod
@@ -9952,7 +10785,7 @@ VÍDEO
 
 AUDIO
 • Todas las pistas del vídeo: puedes cambiar el orden (⬆ ⬇), el idioma, el título, la pista por defecto y quitar las que no quieras (doble clic).
-• Códecs: Passthrough (sin tocar), AC3, E-AC3, DTS, AAC, MP3 (solo estéreo: el 5.1 se baja a estéreo), FLAC y Opus. «Aften Dolby Digital» (por defecto, en el desplegable del códec) hace el AC3 con Aften, que da mejor gama dinámica en las películas que tienen mucha; «AC3 · FFmpeg», con FFmpeg. Sus ajustes, con «⚙ Aften...» como los de los demás formatos (por defecto, conmutación de bloques y ancho de banda fijo completo): CBR o VBR, ancho de banda, precisión, filtros, gama dinámica (DRC y nivel de diálogo) y la información del flujo para el amplificador (Dolby Surround EX, Dolby Headphone, conversor A/D Estándar o HDCD, downmix preferido y sus niveles). Un AC3 VBR no lo leen todos los aparatos.
+• Códecs: Passthrough (sin tocar), AC3, E-AC3, DTS, AAC, MP3 (solo estéreo: el 5.1 se baja a estéreo), FLAC y Opus. «Aften Dolby Digital» (por defecto, en el desplegable del códec) hace el AC3 con Aften, que da mejor gama dinámica en las películas que tienen mucha; «AC3 · FFmpeg», con FFmpeg. Sus ajustes, con «⚙ Aften...» como los de los demás formatos (por defecto, conmutación de bloques y ancho de banda fijo completo): CBR o VBR, ancho de banda, precisión, filtros, gama dinámica (DRC y nivel de diálogo) y la información del flujo para el amplificador (Dolby Surround EX, Dolby Headphone, conversor A/D Estándar o HDCD, downmix preferido y sus niveles). Un AC3 VBR no lo leen todos los aparatos. NUEVO: «Canales:» de cada pista (Original, 7.1, 7.0, 6.1, 6.0, 5.1, 5.0, 2.0 o 1.0, solo los que caben y el códec hace bien); en un 7.1 los laterales (SL, SR) tienen su volumen. Con AC3, E-AC3, DTS o TrueHD sale en 5.1 y la tabla lo dice («7.1 → 5.1»).
 • Procesado dinámico (el de Jmg AudioProcesador, sin Azid; sustituye a la antigua Gama dinámica / Compresión): está en «Visual / Ondas» (pestaña Audio), a la derecha de la Presencia, donde se ve en las ondas. Modo: 1 Elevación: sube lo flojo · 2 Impacto: lo fuerte destaca · 3 las dos cosas. Tres grupos, cada uno de 0 a 15 (0 = sin efecto): frontales y traseros, central y subwoofer (el subwoofer mejor a 0 si usas Double Bass). «Techo limitador»: ningún pico pasa de ese nivel; «Sin límite» puede saturar si subes mucho el efecto. Su «Auto» mide el rango dinámico de la película: si no hace falta, lo deja apagado; si no, pone la cantidad en frontales y traseros con el modo que tengas elegido (no cambia el modo; el central es la referencia y no se toca). Pasa igual a Jmg AudioProcesador y vuelve igual. A su derecha, «Separación de canales» (-15 a +15): más o menos separación entre izquierda y derecha y entre delante y detrás, sin subir el volumen. Su «Auto» mide la separación de la película y pone la que le va según lo movida que sea (más en las de acción, menos en las tranquilas); el central nunca se toca. El «Auto» de Presencia toma el central como referencia (no sube la voz: si el central va bajo, baja los demás) y el del volumen por canal deja los frontales y los surrounds al nivel del central (sube o baja hasta 6 dB) y el subwoofer un poco por debajo de los demás. Se recomienda que el penúltimo ajuste sea la Separación de canales y el último, el Volumen por canal. Ajustes finos, de 1 en 1: Presencia, Separación de canales y ecualizador de -15 a +15; Procesado dinámico de 0 a 15; Double Bass de 0 a 6. En el modo 3, los sonidos bajos suben la mitad que los fuertes (si los fuertes suben 6 dB, los bajos 3 dB). Cada grupo tiene su modo: frontales y traseros por un lado y el central por otro; el subwoofer no se toca (no se contamina). En su «⚙», unos ajustes para cada modo (1, 2 y 3). Sin vídeo, no se abre. La «⚙» está inactiva hasta que subes alguno de sus deslizadores. Por defecto, el Procesado dinámico viene en el modo 2 para los frontales y traseros y en el 3 para el central, con los deslizadores a 0.
 • Volumen por canal, Suavizado digital (exceso de agudos de las películas de los 80 y 90) y Ecualizador de 3 bandas (delanteros, central y traseros).
 • Orden recomendado: primero Presencia y/o Procesado dinámico, después los demás efectos y siempre al final el Volumen por canal: así el volumen de cada canal se ajusta sobre el resultado de todo lo demás y se controla mejor y más fino.
@@ -9976,7 +10809,7 @@ SUBTÍTULOS
 
 OPCIONES AVANZADAS
 • Vídeo · «Más opciones» (pestaña Vídeo): se abre dentro de la ventana, con «Volver». Arriba el fotograma antes y después; debajo, la barra (clic y flechas ← → = fotograma a fotograma; con Mayúsculas, de segundo en segundo), el recorte por tramos (varios tramos se unen en un solo vídeo), la imagen (brillo, contraste, saturación, tono, nitidez y quitar ruido) y las bandas negras (se buscan solas al agregar el vídeo). «Auto» de Imagen mide la película y propone los valores (pulsarlo otra vez = todo a 0); si no te gusta cómo queda, retócalo a mano.
-• «▶ Original» o «▶ Con los ajustes» abre una ventana de vídeo con sonido desde el punto de la barra: el original o con los ajustes, con la primera pista de audio incluida, en multicanal o estéreo.
+• «▶ Visualizar» (Más opciones) abre una ventana de vídeo con sonido desde el punto de la barra: a la izquierda el antes (el original) y a la derecha el después (con los ajustes de imagen), en movimiento y cada uno con su proporción, con la primera pista de audio incluida, en multicanal o estéreo. Doble clic en una de las dos imágenes hace lo mismo; ⏹ o la X de la ventana la cierra.
 • Audio · «Visual / Ondas» (pestaña Audio): las ondas de cada canal antes y después del tramo que elijas (primeros 5, 10 o 30 minutos o el archivo entero), como en Jmg AudioProcesador. Clic en las ondas = escuchar desde ahí. La primera vez que entras con una pista las ondas se generan solas; después, al pulsar «🔄 Generar visualización»; cada canal sale relleno, con su pico en dBFS, y «Zoom» agranda las ondas flojas. «Detalle» (x1-x1024) enseña las ondas con más resolución; se mueven con Mayús + rueda o con la barra de debajo, y mientras suena la vista sigue a la raya roja. Dos zooms: ↕ «Zoom» (la altura de las ondas, x1-x16) y ↔ «Detalle» (el tiempo, x1-x1024); marca el que quieras y la rueda del ratón lo sube o lo baja. Para ir más rápido reparte el después entre los núcleos del procesador (hasta 8 trozos a la vez); el resultado es el mismo que en una sola pasada.
 • Los efectos se suman: el «Después» lleva todos los de la pista. Ahí está también la Presencia (voz, ambiente, efectos y subwoofer) con su «Auto». Deshacer y Rehacer siguen abajo.
 
@@ -10002,13 +10835,36 @@ A TENER EN CUENTA
 • DVD (carpeta VIDEO_TS o imagen .iso): el idioma de las pistas de audio y de los subtítulos se lee del archivo .IFO del disco (los .VOB no lo traen).
 • «Visual / Ondas»: el Procesado dinámico tiene su «⚙» (umbral, ataque, liberación, rodilla y el limitador), con «Por defecto»; doble clic en un deslizador = valor inicial, flechas = paso a paso. Ya no lleva la descripción debajo (más alto para las ondas), y al hacer zoom con la rueda ya no se mueven los nombres de los canales. Al pasar el ratón por un botón, solo sus letras se ponen en verde.
 • «Visual / Ondas» con más resolución: cuatro veces más detalle y «Detalle» hasta x1024 (también con la rueda del ratón).
-• «🔍 Ver en grande» (o doble clic en una de las dos imágenes): el antes y el después a tamaño real, uno al lado del otro, para ver los detalles. Arrastra para moverte (los dos se mueven a la vez); la rueda del ratón hace zoom (x1-x4); Esc cierra.
 • «Codificar con»: «CPU» (el procesador). En «Visual / Ondas», al tocar un efecto lo que suena se para; pulsa «🔄 Generar visualización» para ver las ondas con el cambio y ▶ para oírlo. «Auto» de Imagen deja el Tono en 0 y al quitarlo vuelve todo a 0. Las descripciones flotantes se van solas a los pocos segundos.
 • Toda la potencia del procesador: cada pista de audio que se recodifica va en su propio hilo de FFmpeg (antes, todas en uno), así varias pistas se procesan a la vez.
 • «Previsualizar» (abajo, justo después de Procesar): enseña en tiempo real, con sonido, el original a la izquierda y lo codificado con tus ajustes (códec, calidad, resolución, imagen) a la derecha, del mismo tamaño, desde donde va la codificación. Su ventana se puede maximizar (doble clic = pantalla completa) para ver los detalles; se quita con Esc o con otro clic en «Previsualizar». Solo se activa mientras se codifica el vídeo (no en los pasos del audio) y enseña el vídeo que se está codificando. Con ajustes lentos va tan rápido como codifique el procesador.
 • «Guardar preset» guarda todos los ajustes del vídeo elegido: vídeo, audio (cada pista, con su códec y sus efectos), subtítulos, portada y salida. «Cargar preset» los pone en el vídeo elegido, pista a pista y por orden. No se guarda lo que es de cada película: el recorte por tramos, el recorte de las bandas negras, los delays, la sincronización por tramos y el nombre. «Cargar preset» y «Guardar preset» abren la carpeta común con sus presets: eliges uno (o escribes el nombre, al guardar) y «Aceptar». En cualquier casilla de texto (nombres, títulos, el nombre del preset...), el botón derecho del ratón da Cortar, Copiar, Pegar y Seleccionar todo.
 • Los presets son comunes a Jmg AudioProcesador y Jmg VideoEncoder (la misma carpeta): cada programa pone lo suyo; el audio pasa de uno a otro y, en Jmg AudioProcesador, el vídeo y los subtítulos no afectan.
 • Al pasar archivos de un programa al otro, los que estaban agregados llegan agregados (con sus ajustes de audio).
+• 7.1: todos los efectos (Presencia, Procesado dinámico, EQ, Suavizado, Separación, Double Bass) actúan también en los laterales SL/SR, que tienen su propio volumen; con una pista 5.1 esos deslizadores se ven apagados. «Front./tras./lat.» del Procesado: con 5.1, frontales y traseros; con 7.1, también los laterales. Al pasar archivos de un programa al otro también pasan los canales de salida elegidos («Canales:»), si la pista y el códec los admiten.
+• 3D → 2D (pestaña Vídeo, debajo de «Bandas negras»): si el vídeo es 3D en un solo fotograma (lado a lado o arriba y abajo, completo o a mitad de resolución), lo dice y deja marcar «3D → 2D»: sale normal, con la imagen del ojo izquierdo a pantalla completa, y el archivo va marcado como normal (las teles 3D no lo parten). En las de mitad de resolución (Half-SBS) cada ojo tiene la mitad del detalle horizontal. Sin marcar, se queda en 3D. Obliga a recomprimir el vídeo.
+• 3-12: pestaña Vídeo, Imagen: «Proporción». Auto deja la del original; 16:9, 4:3, 1,85:1, 2,39:1, 21:9 o 1:1 cambian la forma con que se ve la imagen, sin recortar ni añadir bandas, y obligan a recomprimir. «Visual / Ondas» ya funciona con los vídeos 3D (como The Mummy 3D; antes se quedaba calculando). La previa en tiempo real con «3D → 2D» ya no sale estirada: a la izquierda, el ojo izquierdo del original.
+• 3-12 (tarde): en «Visual / Ondas», arriba, la duración de la pista y, mientras suena, por dónde va. Al cambiar entre Multicanal y Estéreo mientras suena, sigue desde el mismo punto con la nueva salida. Una pista suelta sin duración en su cabecera (un .dts DTS-HD MA, por ejemplo) ya se mide. Las ventanas crecen y encogen más despacio y con más suavidad, y todo tiene su descripción al pasar el ratón.
+• 3-12 (noche): al entrar en «Más opciones» o en «Visual / Ondas», si su contenido no cabe, la ventana crece poco a poco lo que haga falta (sin salirse de la pantalla); al «Volver», recupera su tamaño y su sitio.
+• 4-12: los «Auto» de audio y de imagen son más prudentes: corrigen solo una parte de lo medido y con topes más bajos (mejor quedarse corto que pasarse); si quieres más, súbelo a mano. El Procesado dinámico tiene ahora cuatro grupos: frontales, traseros/laterales, central y subwoofer. Las pestañas bajadas a mano se quedan donde las dejas hasta que cambias de pestaña. En «Visual / Ondas» la etiqueta «pico … dBFS» ya no se corta. La codificación por GPU funciona con NVIDIA, AMD e Intel.
+• 4-12: «Combinar vídeos», paso a paso: 1 los trozos, 2 inicio y fin de cada uno, 3 la salida. En «Vídeo de salida» eliges el códec (como el vídeo 1, H.265, H.264 o AV1) o «Passthrough»: sin recomprimir, rápido y sin pérdida, para trozos de la misma película o de vídeos iguales (corta en el fotograma clave más cercano y sale en MKV). La ventana es más grande y lleva su propia barra de progreso.
+• 4-12 tarde: en «Combinar vídeos», mientras combina la ventana queda quieta (solo la barra de progreso y «Cancelar»); ya combinado, el botón de combinar se apaga hasta que cambies algo. En «Procesado dinámico», traseros y laterales tienen su propio modo, por defecto el 2. Si mueves la barra del panel, se queda donde la dejas.
+• 4-12 noche: en «Combinar vídeos», «🌗 Fundido entre trozos» (marcado) funde a negro cada corte en medio segundo; «💬 Subtítulos» elige qué subtítulos van (por defecto, todos); «Igualar color y brillo» viene desmarcado; un trozo de DVD 720x576 16:9 sale con su proporción; el archivo se llama «Video combinado»; ya no hay «✔ Poner»: inicio y fin se ponen solos con la imagen y, escritos, con Intro. Las ventanitas informativas se cierran al momento con «Cerrar».
+• 4-12 noche: «Combinar vídeos» necesita al menos dos vídeos en la lista; para cortar uno solo están los cortes de «Más opciones». En «Vídeo de salida» hay también ProRes 422 HQ y DNxHR HQ, sin pérdida visible para seguir editando, con el audio en PCM 24 bits. «💬 Subtítulos» está al lado de «Audio de este trozo».
+• 4-12 noche: en «Combinar vídeos», «➕ Añadir todos» mete de golpe todos los vídeos de la lista, por ejemplo los capítulos de una serie; «➕ Añadir a la lista» (marcado) decide si el combinado entra en la lista; «🔍 Subir a la resolución del mayor» (desmarcado) agranda los trozos pequeños al del vídeo más grande; sin marcar, salen al tamaño del primero. Mientras combina, la lista de trozos tampoco se puede tocar.
+• 4-12 noche: dentro de «🔧 Más opciones», «Procesar» y «Resetear» quedan inactivos hasta volver. Al cortar, «⏮ Inicio aquí» pone el inicio en el punto de la vista previa y «Fin aquí ⏭» pone el fin y añade el tramo solo, como en «Combinar vídeos». Al volver a la ventana principal, junto a «🔧 Más opciones» se ve «✂ Recorte: N tramos · duración».
+• 4-12 noche: en «🔧 Más opciones», con dos o más tramos, «🌗 Fundido entre tramos» (marcado, como en «Combinar vídeos») pone medio segundo de fundido a negro, en la imagen y en el sonido de todas las pistas, donde se unen. Solo con el vídeo recomprimido: con Passthrough la imagen no se toca y la casilla se apaga. Los subtítulos siguen a cada tramo y el del trozo quitado no sale. Al procesar, «⏸ Pausa» ya está activa desde el primer momento.
+• 5-12: en Sincronización, «Comparar con» ofrece todas las demás pistas, por defecto la del idioma original, y la que eliges se queda. En «Combinar vídeos», la salida por defecto es Passthrough cuando los trozos son de la misma película o de vídeos iguales; si no, «Como el vídeo 1». En la pestaña Salida, el título de lo que has cambiado se pone en verde.
+• 5-12 tarde: en la ventana de las portadas de internet, la rueda del ratón ya desplaza los pósters.
+• 6-12 tarde: ↑ y ↓ pasan de un deslizador al de arriba o al de abajo, y ← → cambian su valor; mientras se procesa, los botones apagados ya no enseñan su descripción.
+• 7-12: en «Combinar vídeos», su propio «Al terminar» (nada, salir, apagar o suspender el PC), que se puede cambiar mientras combina; mientras la ventana está abierta, el de la ventana principal queda apagado. También se unen los subtítulos de texto añadidos desde un archivo; si los del vídeo son de imagen (PGS / DVD), lo dice. El inicio de un trozo en 0:00:00 se ve marcado. Una pista de audio de otro archivo se llama con su códec y su bitrate («EAC3 640 kbps»; sin pérdida, solo el códec). En los presets, botón derecho en la lista: copiar nombre, pegar nombre y eliminar preset; en las casillas de texto, también «Eliminar».
+• 6-12 noche: «Tono» de la imagen, ahora un tinte como el de la tele: hacia la izquierda, más verde; hacia la derecha, más rojo (antes giraba todos los colores). Es sensible: 1 o 2 pasos suelen bastar. El «Auto» lo mide en la piel y propone como mucho ±2.
+• 6-12 noche: pestaña Salida: cada título se pone en verde solo por sus opciones (alguno se ponía verde por las del apartado de abajo).
+• 7-12, revisión: en «Combinar vídeos», «Fin aquí» pone otra vez la casilla Fin; una pista de otro archivo recomprimida lleva el nombre de lo que sale; AAC con una pista 6.1 conserva el subwoofer; la escucha comparada en estéreo funciona también sin efectos; «Combinar vídeos» admite vídeo H.264 3D.
+• 7-12: en las ventanas de combinar, «Al terminar» va a la derecha, como en la ventana principal, y los botones a la izquierda.
+• 7-12: pestañas Vídeo, Audio y Subtítulos: los deslizadores son bastante más anchos y la casilla del valor va siempre junto a su deslizador (también el Delay de Sincronización). En «Volumen por canal», solo las siglas (FL, FR, FC...): el nombre completo sale al pasar el ratón.
+• 7-12: las etiquetas ya no llevan «:» detrás (Idioma, Códec, Canales, Resolución...): más limpio.
+• 7-12: «Más opciones»: los deslizadores de Imagen, también bastante más anchos.
 • Lo que está en marcha (generar, escuchar, reproducir, previsualizar) se pone en verde. En pausa, «Continuar» (en Jmg VideoEncoder, ⏸) se queda en verde.
 • Al codificar, el vídeo se decodifica con la tarjeta gráfica si se puede (deja el procesador libre para el códec); los códecs por procesador usan todos sus núcleos.
 • «Visual / Ondas»: la primera vez que entras con una pista las ondas se generan solas; después, al pulsar «🔄 Generar visualización» (si cambias algo, lo que suena se para y se avisa). Empiezan con «Zoom» x1. Detalle: «Detalle» llega a x1024 y, desde x64, lo que se ve se lee con todas sus muestras (antes, del archivo; después, con los efectos).
@@ -10021,14 +10877,14 @@ A TENER EN CUENTA
 • Subtítulos · «Grabar en la imagen»: el subtítulo seleccionado queda dibujado en el vídeo; se ve en cualquier aparato, pero ya no se puede quitar. Solo uno, y obliga a recomprimir el vídeo (si estaba en Passthrough, pasa a H.265). Los de texto (SRT, ASS) se dibujan sobre la imagen final; los de imagen (PGS, DVD), sobre la original (con «Bandas negras» → «Quitarlas», lo que esté en las bandas se corta).
 • «Edit/Log» guarda todo lo que pasa; «Ver el comando de FFmpeg» enseña el comando exacto del vídeo activo.
 • Al arrancar, una vez al día, el programa mira en GitHub si hay una versión nueva y te pregunta si quieres abrir la página de descarga. No descarga ni instala nada solo.
-• Cada 45 días, al abrir el programa, sale durante 5 segundos un mensaje que recuerda que se puede contribuir con el proyecto; se cierra solo y, si se pulsa el enlace de contribuir (ahí o en «Acerca de»), no vuelve a salir.
+• Este programa nos está costando un enorme esfuerzo. Lo actualizamos constantemente: le vamos añadiendo funciones nuevas y corrigiendo errores, para darte el máximo de herramientas de audio y vídeo disponibles hoy en día. Es como un programa comercial, pero gratuito. Nuestro compromiso es que tus vídeos y audios queden lo mejor posible. Si crees que este esfuerzo merece una recompensa, no dudes en hacer una donación. Muchas gracias.
 • «⏸ Pausa» (al lado de PROCESAR) para el procesado sin perder nada y «▶ Continuar» lo sigue donde estaba. «Al terminar» se puede cambiar mientras procesa. Al procesar se abre la primera pestaña y no se puede cambiar de pestaña; abajo solo funcionan «⏸ Pausa», «Cancelar», «Al terminar» y «Previsualizar», y todo lo demás se ve atenuado hasta que termina. La barra de progreso muestra el nombre del archivo que se está creando. En el nombre del archivo, los «:» del título pasan a « - » (Windows no los admite).
 • Blu-ray: el idioma de cada pista de audio y de cada subtítulo se lee de la lista de reproducción del disco (los archivos .m2ts no lo traen).
 • Mientras trabaja (procesar, combinar, ripear, extraer, crear ISO...), el PC no entra en suspensión; la pantalla sí puede apagarse.
 • «➖ Eliminar subtítulo» (pestaña Subtítulos) quita el subtítulo seleccionado, del vídeo o añadido: no sale en el archivo procesado y el original no se toca.
 • «Combinar vídeos» (junto a «Agregar») une trozos de varios vídeos en uno solo, con el tamaño del primero; «Igualar color y brillo» mide cada trozo y lo ajusta al primero. Con la imagen y «Inicio aquí» / «Fin aquí» se marca cada trozo sin ir a ciegas. Lleva las pistas de audio marcadas de cada vídeo (o la que elijas en «Audio de este trozo») y sus subtítulos de texto marcados (los de imagen no se pueden unir). El resultado entra en la lista de vídeos, igual que un vídeo con tramos al terminar. El vídeo de cada trozo se elige en la propia ventana («Vídeo:» y «➕ Añadir»). Con las flechas ← → del teclado se avanza un fotograma por pulsación y, manteniéndolas, cada vez más rápido. «Poner» aplica el inicio y el fin escritos al trozo elegido; «↺ Resetear» vacía la lista de trozos; ↶ ↷ (o Ctrl+Z / Ctrl+Y) deshacen y rehacen.
 • «🎵 AudioProcesador» (arriba, detrás de «Crear ISO»): pasa los archivos seleccionados de la lista (o todos) a Jmg AudioProcesador. Si está abierto, van a su lista; si no, se abre con ellos. Si no lo encuentra, te pide que lo busques una vez. Después, este programa se cierra (los dos no se quedan abiertos a la vez). Los ajustes de audio de cada pista que tienen los dos programas (volúmenes, Presencia, ecualizador, Separación, Gama, sincronía y formato) pasan también. Sin archivos, solo cambia al otro programa.
-• Todos los deslizadores se mueven con las flechas del teclado (haz clic antes en el deslizador). Las pestañas toman solas el alto que necesitan.
+• Todos los deslizadores se mueven con las flechas del teclado (haz clic antes en el deslizador). Las pestañas toman solas el alto que necesitan. ↑ y ↓ no cambian el valor: pasan al deslizador de arriba o al de abajo.
 
 FFMPEG Y LICENCIA
 Usa FFmpeg (ffmpeg.org, compilación de BtbN) con licencia GNU GPL v3.
@@ -10057,7 +10913,7 @@ VIDEO
 
 AUDIO
 • All the video's tracks: you can change the order (⬆ ⬇), the language, the title, the default track and remove the ones you don't want (double-click).
-• Codecs: Passthrough (untouched), AC3, E-AC3, DTS, AAC, MP3 (stereo only: 5.1 is downmixed), FLAC and Opus. «Aften Dolby Digital» (default, in the codec list) makes the AC3 with Aften, which gives better dynamic range in movies that have a lot; «AC3 · FFmpeg», with FFmpeg. Its settings, with «⚙ Aften...» like the other formats' ones (by default, block switching and fixed full bandwidth): CBR or VBR, bandwidth, accuracy, filters, dynamic range (DRC and dialogue level) and the bitstream information for the amplifier (Dolby Surround EX, Dolby Headphone, Standard or HDCD A/D converter, preferred downmix and its levels). Not every device reads a VBR AC3.
+• Codecs: Passthrough (untouched), AC3, E-AC3, DTS, AAC, MP3 (stereo only: 5.1 is downmixed), FLAC and Opus. «Aften Dolby Digital» (default, in the codec list) makes the AC3 with Aften, which gives better dynamic range in movies that have a lot; «AC3 · FFmpeg», with FFmpeg. Its settings, with «⚙ Aften...» like the other formats' ones (by default, block switching and fixed full bandwidth): CBR or VBR, bandwidth, accuracy, filters, dynamic range (DRC and dialogue level) and the bitstream information for the amplifier (Dolby Surround EX, Dolby Headphone, Standard or HDCD A/D converter, preferred downmix and its levels). Not every device reads a VBR AC3. NEW: each track's «Channels:» (Original, 7.1, 7.0, 6.1, 6.0, 5.1, 5.0, 2.0 or 1.0, only those that fit and the codec does well); in a 7.1 track the sides (SL, SR) have their own volume. With AC3, E-AC3, DTS or TrueHD it comes out in 5.1 and the table says so («7.1 → 5.1»).
 • Dynamic processing (the one from Jmg AudioProcesador, without Azid; it replaces the old Dynamic range / Compression): it is in «Visual / Waves» (Audio tab), to the right of Presence, where you see it on the waves. Mode: 1 Lift: raises quiet sounds · 2 Impact: loud sounds stand out · 3 both. Three groups, each from 0 to 15 (0 = no effect): fronts and surrounds, center and subwoofer (keep the subwoofer at 0 if you use Double Bass). «Limiter ceiling»: no peak goes above that level; «No limit» can clip if you raise the effect a lot. Its «Auto» measures the movie's dynamic range: if it is not needed, it stays off; otherwise it sets the amount on the fronts and surrounds with the mode you have chosen (it does not change the mode; the center is the reference and is not touched). It goes to Jmg AudioProcesador and comes back the same. To its right, «Channel separation» (-15 to +15): more or less separation between left and right and between front and back, without raising the volume. Its «Auto» measures the movie's separation and sets the right amount for how busy it is (more for action, less for calm movies); the center is never touched. The Presence «Auto» takes the center as the reference (it does not raise the voice: if the center is low, it lowers the others) and the volume-per-channel one brings the fronts and surrounds to the center's level (up or down, 6 dB at most) and the subwoofer a little below the others. It is recommended that the second-to-last adjustment be Channel separation and the last one, the Volume per channel. Fine adjustments, in steps of 1: Presence, Channel separation and equalizer from -15 to +15; Dynamic processing from 0 to 15; Double Bass from 0 to 6. In mode 3, quiet sounds rise half as much as loud ones (if the loud ones rise 6 dB, the quiet ones rise 3 dB). Each group has its own mode: front and rear on one side and the center on the other; the subwoofer is not touched (it is not contaminated). In its «⚙», one set of settings for each mode (1, 2 and 3). Without a video, it does not open. The «⚙» stays inactive until you raise one of its sliders. By default, Dynamic processing comes in mode 2 for the fronts and surrounds and in mode 3 for the center, with the sliders at 0.
 • Volume per channel, Digital smoothing (excess treble of 80s and 90s movies) and 3-band equalizer (fronts, center and surrounds).
 • Recommended order: first Presence and/or Dynamic processing, then the other effects, and always last the Volume per channel: that way each channel's volume is set on the result of everything else and is easier to control finely.
@@ -10081,7 +10937,7 @@ SUBTITLES
 
 ADVANCED OPTIONS
 • Video · «More options» (Video tab): it opens inside the window, with «Back». At the top the frame before and after; below, the bar (click and ← → arrows = frame by frame; with Shift, second by second), trimming by parts (several parts are joined into one video), the picture (brightness, contrast, saturation, hue, sharpness and denoise) and the black bars (looked for by themselves when the video is added). «Auto» in Picture measures the movie and suggests the values (press it again = all back to 0); if you don't like the result, touch it up by hand.
-• «▶ Original» or «▶ With the settings» opens a video window with sound from the point of the bar: the original or with the settings, with the first included audio track, in multichannel or stereo.
+• «▶ Visualize» (More options) opens a video window with sound from the point of the bar: on the left the before (the original) and on the right the after (with the picture settings), moving and each with its aspect ratio, with the first included audio track, in multichannel or stereo. Double-clicking one of the two pictures does the same; ⏹ or the window's X closes it.
 • Audio · «Visual / Waves» (Audio tab): the waves of each channel before and after, for the segment you choose (first 5, 10 or 30 minutes or the whole file), as in Jmg AudioProcesador. Click on the waves = listen from there. The first time you come in with a track the waves are generated by themselves; after that, when you press «🔄 Generate visualization»; each channel is drawn filled, with its peak in dBFS, and «Zoom» enlarges quiet waves. «Detail» (x1-x1024) shows the waves with more resolution; move with Shift + wheel or the bar below, and while it plays the view follows the red line. Two zooms: ↕ «Zoom» (wave height, x1-x16) and ↔ «Detail» (time, x1-x1024); tick the one you want and the mouse wheel raises or lowers it. To go faster it shares the after among the processor cores (up to 8 pieces at once); the result is the same as in a single pass.
 • The effects add up: «After» carries all those of the track. Presence (voice, ambience, effects and subwoofer) with its «Auto» is there too. Undo and Redo are still at the bottom.
 
@@ -10107,13 +10963,36 @@ KEEP IN MIND
 • DVD (VIDEO_TS folder or .iso image): the language of the audio tracks and subtitles is read from the disc's .IFO file (the .VOB files do not carry it).
 • «Visual / Waves»: Dynamic processing has its «⚙» (threshold, attack, release, knee and the limiter), with «Default»; double-click a slider = initial value, arrows = step by step. The description below it is gone (more height for the waves), and zooming with the wheel no longer moves the channel names. When you hover over a button, only its letters turn green.
 • Higher-resolution «Visual / Waves»: four times more detail and «Detail» up to x1024 (also with the mouse wheel).
-• «🔍 View large» (or double-click one of the two pictures): before and after at actual size, side by side, to see the details. Drag to move (both move together); the mouse wheel zooms (x1-x4); Esc closes.
 • «Encode with»: «CPU» (the processor). In «Visual / Waves», touching an effect stops playback; press «🔄 Generate visualization» to see the waves with the change and ▶ to hear it. Picture «Auto» leaves Hue at 0 and turning it off puts everything back to 0. Tooltips go away by themselves after a few seconds.
 • Full processor power: each audio track being re-encoded runs in its own FFmpeg thread (before, all in one), so several tracks are processed at once.
 • «Preview» (at the bottom, right after Process): shows in real time, with sound, the original on the left and the video encoded with your settings (codec, quality, resolution, picture) on the right, at the same size, from where the encoding is. Its window can be maximized (double-click = full screen) to see the details; Esc or another click on «Preview» closes it. It is only active while the video is being encoded (not in the audio steps) and shows the video being encoded. With slow settings it plays as fast as the processor encodes.
 • «Save preset» saves all the settings of the chosen video: video, audio (each track, with its codec and effects), subtitles, cover and output. «Load preset» applies them to the chosen video, track by track in order. What belongs to each movie is not saved: the cut by parts, the black bar crop, the delays, the sync by parts and the name. «Load preset» and «Save preset» open the common folder with its presets: you choose one (or type the name, when saving) and «OK». In any text box (names, titles, the preset name...), the right mouse button gives Cut, Copy, Paste and Select all.
 • Presets are shared by Jmg AudioProcesador and Jmg VideoEncoder (the same folder): each program applies its own part; the audio goes from one to the other and, in Jmg AudioProcesador, the video and subtitles have no effect.
 • When passing files from one program to the other, the ones that were added arrive added (with their audio settings).
+• 7.1: every effect (Presence, Dynamic processing, EQ, Smoothing, Separation, Double Bass) also works on the side channels SL/SR, which have their own volume; with a 5.1 track those sliders are shown greyed out. «Front/rear/side» in Dynamic processing: with 5.1, fronts and surrounds; with 7.1, the sides too. When passing files from one program to the other, the chosen output channels («Channels:») are passed too, if the track and the codec allow them.
+• 3D → 2D (Video tab, under «Black bars»): if the video is 3D in a single frame (side by side or top and bottom, full or half resolution), it says so and lets you tick «3D → 2D»: it comes out normal, with the left-eye picture full screen, and the file is marked as normal (3D TVs do not split it). In half-resolution ones (Half-SBS) each eye has half the horizontal detail. Unticked, it stays 3D. It requires re-encoding the video.
+• 3-12: Video tab, Picture: «Aspect ratio». Auto keeps the original's; 16:9, 4:3, 1.85:1, 2.39:1, 21:9 or 1:1 change the shape the picture is shown with, without cropping or adding bars, and require re-encoding. «Visual / Waves» now works with 3D videos (such as The Mummy 3D; before, it kept computing). The real-time preview with «3D → 2D» is no longer stretched: on the left, the original's left eye.
+• 3-12 (afternoon): in «Visual / Waves», at the top, the track's duration and, while playing, where it is. Switching between Multichannel and Stereo while playing goes on from the same point with the new output. A standalone track without a duration in its header (a DTS-HD MA .dts, for example) is now measured. Windows grow and shrink more slowly and smoothly, and everything has its description on mouse-over.
+• 3-12 (evening): when entering «More options» or «Visual / Waves», if the content does not fit, the window smoothly grows as much as needed (without leaving the screen); on «Back», it returns to its size and place.
+• 4-12: the audio and picture «Auto» buttons are more cautious: they correct only part of what they measure, with lower limits (better to fall short than to overdo it); if you want more, raise it by hand. Dynamic processing now has four groups: fronts, surrounds/sides, center and subwoofer. Tabs lowered by hand stay where you leave them until you change tab. In «Visual / Waves» the «peak … dBFS» label is no longer cut off. GPU encoding works with NVIDIA, AMD and Intel.
+• 4-12: «Combine videos», step by step: 1 the parts, 2 the start and end of each one, 3 the output. In «Output video» you choose the codec (like video 1, H.265, H.264 or AV1) or «Passthrough»: no re-encoding, fast and lossless, for parts of the same movie or of identical videos (it cuts at the nearest keyframe and comes out as MKV). The window is bigger and has its own progress bar.
+• 4-12 afternoon: in «Combine videos», while combining the window stays still (only the progress bar and «Cancel»); once combined, the combine button turns off until you change something. In «Dynamic processing», surround and side channels have their own mode, 2 by default. If you move the panel bar, it stays where you leave it.
+• 4-12 night: in «Combine videos», «🌗 Fade between parts» (ticked) fades each cut to black in half a second; «💬 Subtitles» chooses which subtitles go (all by default); «Match color and brightness» comes unticked; a DVD 720x576 16:9 part keeps its proportions; the file is called «Combined video»; there is no «✔ Set» any more: start and end are set by themselves with the picture and, typed, with Enter. The small information windows close at once with «Close».
+• 4-12 night: «Combine videos» needs at least two videos in the list; to cut a single one there are the cuts in «More options». «Output video» also has ProRes 422 HQ and DNxHR HQ, visually lossless for further editing, with PCM 24-bit audio. «💬 Subtitles» is next to «Audio of this part».
+• 4-12 night: in «Combine videos», «➕ Add all» puts all the videos in the list at once, for example the episodes of a series; «➕ Add to the list» (ticked) decides whether the combined video goes into the list; «🔍 Upscale to the largest resolution» (unticked) enlarges the small parts to the biggest video; unticked, they come out at the size of the first one. While combining, the list of parts cannot be touched either.
+• 4-12 night: inside «🔧 More options», «Process» and «Reset» are inactive until going back. When cutting, «⏮ Start here» sets the start at the preview point and «End here ⏭» sets the end and adds the part by itself, as in «Combine videos». Back in the main window, next to «🔧 More options» you see «✂ Trim: N parts · duration».
+• 4-12 night: in «🔧 More options», with two or more parts, «🌗 Fade between parts» (ticked, as in «Combine videos») puts half a second of fade to black, in the picture and in the sound of all tracks, where they are joined. Only with the video re-encoded: with Passthrough the picture is not touched and the box is turned off. Subtitles follow each part and the one from a removed piece does not appear. When processing, «⏸ Pause» is active from the first moment.
+• 5-12: in Synchronization, «Compare with» offers all the other tracks, by default the original-language one, and the one you choose stays. In «Combine videos», the default output is Passthrough when the parts come from the same movie or identical videos; otherwise «Like video 1». In the Output tab, the title of what you have changed turns green.
+• 5-12 afternoon: in the online covers window, the mouse wheel now scrolls the posters.
+• 6-12 afternoon: ↑ and ↓ move to the slider above or below, and ← → change its value; while processing, disabled buttons no longer show their description.
+• 7-12: «Combine videos» has its own «When done» (nothing, exit, shut down or sleep the PC), which can be changed while combining; while the window is open, the one in the main window is off. Text subtitles added from a file are joined too; if the video's are image ones (PGS / DVD), it says so. A part starting at 0:00:00 shows as marked. An audio track from another file is named with its codec and bitrate («EAC3 640 kbps»; lossless, just the codec). In presets, right-click on the list: copy name, paste name and delete preset; in text boxes, also «Delete».
+• 6-12 night: the picture «Hue» is now a tint like the TV one: to the left, greener; to the right, redder (it used to rotate all the colors). It is sensitive: 1 or 2 steps are usually enough. «Auto» measures it on skin and suggests at most ±2.
+• 6-12 night: Output tab: each heading turns green only for its own options (some turned green because of the section below).
+• 7-12, review: in «Combine videos», «End here» fills the End box again; a recompressed track from another file is named after its output; AAC with a 6.1 track keeps the subwoofer; the stereo A/B listening also works without effects; «Combine videos» accepts 3D H.264 video.
+• 7-12: in the combine windows, «When finished» is on the right, as in the main window, and the buttons on the left.
+• 7-12: Video, Audio and Subtitles tabs: the sliders are quite a bit wider and the value box always sits next to its slider (the Synchronization Delay too). In «Volume per channel», just the abbreviations (FL, FR, FC...): the full name shows when you hover.
+• 7-12: labels no longer have «:» after them (Language, Codec, Channels, Resolution...): cleaner.
+• 7-12: «More options»: the Picture sliders are quite a bit wider too.
 • Whatever is running (generating, listening, playing, previewing) turns green. When paused, «Resume» (in Jmg VideoEncoder, ⏸) stays green.
 • When encoding, the video is decoded on the graphics card if possible (leaving the processor free for the codec); the processor codecs use all its cores.
 • «Visual / Waves»: the first time you come in with a track the waves are generated by themselves; after that, when you press «🔄 Generate visualization» (if you change something, playback stops and you are told). They start with «Zoom» x1. Detail: «Detail» reaches x1024 and, from x64, what you see is read with all its samples (before, from the file; after, with the effects).
@@ -10126,14 +11005,14 @@ KEEP IN MIND
 • Subtitles · «Burn into the picture»: the selected subtitle is drawn into the video; it shows on any device, but it can no longer be removed. Only one, and the video must be re-encoded (if it was in Passthrough, it becomes H.265). Text ones (SRT, ASS) are drawn on the final picture; image ones (PGS, DVD), on the original (with «Black bars» → «Remove them», whatever is in the bars is cut).
 • «Edit/Log» keeps everything that happens; «Show the FFmpeg command» shows the exact command of the active video.
 • On startup, once a day, the program checks GitHub for a new version and asks whether you want to open the download page. It does not download or install anything by itself.
-• Every 45 days, when the program opens, a message reminding you that you can support the project is shown for 5 seconds; it closes by itself and, if you click the support link (there or in «About»), it does not come back.
+• This program is costing us an enormous effort. We update it constantly, adding new features and fixing bugs, to give you as many of today's audio and video tools as possible. It is like a commercial program, but free. Our commitment is to make your videos and audio as good as possible. If you think this effort deserves a reward, do not hesitate to make a donation. Thank you very much.
 • «⏸ Pause» (next to PROCESS) stops the processing without losing anything and «▶ Resume» carries on where it was. «When done» can be changed while processing. When processing starts, the first tab opens and tabs cannot be changed; at the bottom only «⏸ Pause», «Cancel», «When done» and «Preview» work, and everything else is dimmed until it finishes. The progress bar shows the name of the file being created. In the file name, any «:» in the title becomes « - » (Windows does not allow it).
 • Blu-ray: the language of each audio track and subtitle is read from the disc's playlist (the .m2ts files do not carry it).
 • While it is working (processing, combining, ripping, extracting, creating an ISO...), the PC does not go to sleep; the screen can still turn off.
 • «➖ Delete subtitle» (Subtitles tab) removes the selected subtitle, from the video or added: it is not in the processed file and the original is not touched.
 • «Combine videos» (next to «Add to queue») joins parts of several videos into one, with the size of the first one; «Match color and brightness» measures each part and adjusts it to the first one. With the picture and «Start here» / «End here» each part is marked without working blind. It carries the marked audio tracks of each video (or the one chosen in «Audio of this part») and its marked text subtitles (image ones cannot be joined). The result goes into the video list, like a video with parts when it is done. The video of each part is chosen in the window itself («Video:» and «➕ Add»). The ← → arrow keys move one frame per press and, held down, faster and faster. «Set» applies the typed start and end to the chosen part; «↺ Reset» empties the list of parts; ↶ ↷ (or Ctrl+Z / Ctrl+Y) undo and redo.
 • «🎵 AudioProcesador» (at the top, after «Create ISO»): sends the selected files in the list (or all of them) to Jmg AudioProcesador. If it is open, they go to its list; if not, it opens with them. If it is not found, it asks you to look for it once. Then this program closes (both do not stay open at the same time). The audio settings of each track that both programs share (volumes, Presence, EQ, separation, dynamic range, sync and format) go along too. With no files, it just switches to the other program.
-• Every slider moves with the keyboard arrows (click the slider first). The tabs take the height they need by themselves.
+• Every slider moves with the keyboard arrows (click the slider first). The tabs take the height they need by themselves. ↑ and ↓ do not change the value: they move to the slider above or below.
 
 FFMPEG AND LICENSE
 Uses FFmpeg (ffmpeg.org, BtbN build) under the GNU GPL v3 license.
@@ -10162,7 +11041,7 @@ VIDÉO
 
 AUDIO
 • Toutes les pistes de la vidéo : vous pouvez changer l'ordre (⬆ ⬇), la langue, le titre, la piste par défaut et retirer celles que vous ne voulez pas (double-clic).
-• Codecs : Passthrough (sans toucher), AC3, E-AC3, DTS, AAC, MP3 (stéréo seulement : le 5.1 est réduit en stéréo), FLAC et Opus. «Aften Dolby Digital» (par défaut) fait l'AC3 avec Aften, qui donne une meilleure dynamique dans les films qui en ont beaucoup ; «AC3 · FFmpeg», avec FFmpeg. Ses réglages, avec «⚙ Aften...» comme ceux des autres formats (par défaut, commutation de blocs et bande passante fixe complète) : CBR ou VBR, bande passante, précision, filtres, dynamique (DRC et niveau de dialogue) et les informations du flux pour l'amplificateur (Dolby Surround EX, Dolby Headphone, convertisseur A/D Standard ou HDCD, downmix préféré et ses niveaux). Tous les appareils ne lisent pas un AC3 VBR.
+• Codecs : Passthrough (sans toucher), AC3, E-AC3, DTS, AAC, MP3 (stéréo seulement : le 5.1 est réduit en stéréo), FLAC et Opus. «Aften Dolby Digital» (par défaut) fait l'AC3 avec Aften, qui donne une meilleure dynamique dans les films qui en ont beaucoup ; «AC3 · FFmpeg», avec FFmpeg. Ses réglages, avec «⚙ Aften...» comme ceux des autres formats (par défaut, commutation de blocs et bande passante fixe complète) : CBR ou VBR, bande passante, précision, filtres, dynamique (DRC et niveau de dialogue) et les informations du flux pour l'amplificateur (Dolby Surround EX, Dolby Headphone, convertisseur A/D Standard ou HDCD, downmix préféré et ses niveaux). Tous les appareils ne lisent pas un AC3 VBR. NOUVEAU : «Channels:» de chaque piste (Original, 7.1, 7.0, 6.1, 6.0, 5.1, 5.0, 2.0 ou 1.0, seulement ceux qui tiennent et que le codec fait bien) ; dans une piste 7.1 les latéraux (SL, SR) ont leur volume. En AC3, E-AC3, DTS ou TrueHD la sortie est en 5.1 et le tableau l'indique («7.1 → 5.1»).
 • «Dynamic processing» (celui de Jmg AudioProcesador, sans Azid ; il remplace l'ancien «Dynamic range / Compression») : il se trouve dans «Visual / Waves» (onglet Audio), à droite de «Presence», où l'on voit son effet sur les ondes. Mode : 0 = éteint · 1 Lift : remonte les sons faibles · 2 Impact : les sons forts ressortent · 3 les deux. Trois groupes, chacun de 0 à 15 (0 = sans effet) : avant et arrière, centre et caisson de basses (mieux vaut laisser le caisson à 0 si vous utilisez Double Bass). «Limiter ceiling» : aucun pic ne dépasse ce niveau ; «No limit» peut saturer si vous poussez beaucoup l'effet. Son «Auto» mesure la plage dynamique du film : si ce n'est pas nécessaire, il reste éteint ; sinon il règle l'intensité des avant et des arrière avec le mode que vous avez choisi (il ne change pas le mode ; le centre est la référence et n'est pas touché). Il passe tel quel à Jmg AudioProcesador et revient tel quel. À sa droite, «Channel separation» (-15 à +15) : plus ou moins de séparation entre gauche et droite et entre avant et arrière, sans monter le volume. Son «Auto» mesure la séparation du film et règle celle qui lui convient selon son agitation (plus pour l'action, moins pour les films calmes) ; le centre n'est jamais touché. L'«Auto» de Presence prend le centre comme référence (il ne monte pas la voix : si le centre est bas, il baisse les autres) et celui du volume par canal place les avant et les surrounds au niveau du centre (il monte ou baisse de 6 dB au plus) et le subwoofer un peu en dessous des autres. Il est conseillé de faire en avant-dernier la Channel separation et en dernier le volume par canal. Réglages fins, de 1 en 1 : Presence, Channel separation et égaliseur de -15 à +15 ; Dynamic processing de 0 à 15 ; Double Bass de 0 à 6. En mode 3, les sons faibles montent moitié moins que les forts (si les forts montent de 6 dB, les faibles de 3 dB). Chaque groupe a son mode : avant et arrière d'un côté, le centre de l'autre ; le subwoofer n'est pas touché (il n'est pas contaminé). Dans son «⚙», des réglages pour chaque mode (1, 2 et 3). Sans vidéo, il ne s'ouvre pas. La «⚙» reste inactive tant que vous ne montez pas un de ses curseurs. Par défaut, Dynamic processing est en mode 2 pour les avant et arrière et en mode 3 pour le centre, curseurs à 0.
 • Volume par canal, Lissage numérique (excès d'aigus des films des années 80 et 90) et Égaliseur 3 bandes (avant, central et arrière).
 • Ordre conseillé : d'abord Presence et/ou Dynamic processing, puis les autres effets, et toujours en dernier Volume per channel : ainsi le volume de chaque canal se règle sur le résultat de tout le reste, plus finement.
@@ -10186,7 +11065,7 @@ SOUS-TITRES
 
 OPTIONS AVANCÉES
 • Vidéo · «More options» (onglet Video) : s'ouvre dans la fenêtre, avec «Back». En haut l'image avant et après ; en dessous, la barre (clic et flèches ← → = image par image ; avec Maj, seconde par seconde), la découpe par parties (plusieurs parties sont réunies en une seule vidéo), l'image (luminosité, contraste, saturation, teinte, netteté et débruitage) et les bandes noires (recherchées toutes seules à l'ajout de la vidéo). «Auto» dans Picture mesure le film et propose les valeurs (le presser à nouveau = tout à 0) ; si le résultat ne vous plaît pas, retouchez-le à la main.
-• «▶ Original» ou «▶ With the settings» ouvre une fenêtre vidéo avec le son depuis le point de la barre : l'original ou avec les réglages, avec la première piste audio incluse, en multicanal ou en stéréo.
+• «▶ Visualize» (More options) ouvre une fenêtre vidéo avec le son depuis le point de la barre : à gauche l’avant (l’original) et à droite l’après (avec les réglages d’image), en mouvement et chacun avec ses proportions, avec la première piste audio incluse, en multicanal ou en stéréo. Un double-clic sur l’une des deux images fait de même ; ⏹ ou le X de la fenêtre la ferme.
 • Audio · «Visual / Waves» (onglet Audio) : les ondes de chaque canal avant et après, pour le segment choisi (5, 10 ou 30 premières minutes ou le fichier entier), comme dans Jmg AudioProcesador. Clic sur les ondes = écouter depuis là. La première fois que vous entrez avec une piste, les ondes se génèrent seules ; ensuite, en appuyant sur «🔄 Generate visualization» ; chaque canal est rempli, avec son pic en dBFS, et «Zoom» agrandit les ondes faibles. «Detail» (x1-x1024) montre les ondes avec plus de résolution ; on se déplace avec Maj + molette ou la barre en dessous, et pendant la lecture la vue suit le trait rouge. Deux zooms : ↕ «Zoom» (hauteur des ondes, x1-x16) et ↔ «Detail» (le temps, x1-x1024) ; cochez celui que vous voulez et la molette l'augmente ou le diminue. Pour aller plus vite, il répartit l'après entre les cœurs du processeur (jusqu'à 8 morceaux à la fois) ; le résultat est le même qu'en une seule passe.
 • Les effets s'additionnent : «After» porte tous ceux de la piste. La Présence (voix, ambiance, effets et caisson) avec son «Auto» s'y trouve aussi. Undo et Redo restent en bas.
 
@@ -10212,13 +11091,36 @@ SORTIE
 • DVD (dossier VIDEO_TS ou image .iso) : la langue des pistes audio et des sous-titres est lue dans le fichier .IFO du disque (les .VOB ne la contiennent pas).
 • «Visual / Waves» : Dynamic processing a sa «⚙» (seuil, attaque, relâchement, genou et le limiteur), avec «Default» ; double clic sur un curseur = valeur initiale, flèches = pas à pas. La description en dessous a disparu (plus de hauteur pour les ondes), et le zoom à la molette ne déplace plus les noms des canaux. Au survol d'un bouton, seules ses lettres passent au vert.
 • «Visual / Waves» plus détaillé : quatre fois plus de détail et «Detail» jusqu'à x1024 (aussi avec la molette).
-• «🔍 View large» (ou double-clic sur l'une des deux images) : l'avant et l'après en taille réelle, côte à côte, pour voir les détails. Faites glisser pour vous déplacer (les deux bougent ensemble) ; la molette zoome (x1-x4) ; Échap ferme.
 • «Encode with» : «CPU» (le processeur). Dans «Visual / Waves», toucher un effet arrête la lecture ; appuyez sur «🔄 Generate visualization» pour voir les ondes avec le changement et sur ▶ pour l'écouter. «Auto» de l'image laisse la teinte à 0 et l'enlever remet tout à 0. Les infobulles disparaissent seules après quelques secondes.
 • Toute la puissance du processeur : chaque piste audio réencodée a son propre fil FFmpeg (avant, toutes dans un seul), donc plusieurs pistes sont traitées à la fois.
 • «Preview» (en bas, juste après le bouton de traitement) : montre en temps réel, avec le son, l'original à gauche et la vidéo encodée avec vos réglages (codec, qualité, résolution, image) à droite, à la même taille, à partir de l'endroit où en est l'encodage. Sa fenêtre peut être agrandie (double-clic = plein écran) pour voir les détails ; Échap ou un nouveau clic sur «Preview» la ferme. Elle n'est active que pendant l'encodage de la vidéo (pas pendant les étapes audio) et montre la vidéo en cours d'encodage. Avec des réglages lents, elle va aussi vite que le processeur encode.
 • «Save preset» enregistre tous les réglages de la vidéo choisie : vidéo, audio (chaque piste, avec son codec et ses effets), sous-titres, couverture et sortie. «Load preset» les applique à la vidéo choisie, piste par piste et dans l'ordre. Ce qui est propre à chaque film n'est pas enregistré : la coupe par segments, le recadrage des bandes noires, les délais, la synchronisation par segments et le nom. «Load preset» et «Save preset» ouvrent le dossier commun avec ses presets : on en choisit un (ou on écrit le nom, pour enregistrer) puis «OK». Dans n'importe quelle case de texte (noms, titres, le nom du preset...), le bouton droit de la souris donne Couper, Copier, Coller et Tout sélectionner.
 • Les presets sont communs à Jmg AudioProcesador et Jmg VideoEncoder (le même dossier) : chaque programme applique sa partie ; l'audio passe de l'un à l'autre et, dans Jmg AudioProcesador, la vidéo et les sous-titres n'ont aucun effet.
 • En passant des fichiers d'un programme à l'autre, ceux qui étaient ajoutés arrivent ajoutés (avec leurs réglages audio).
+• 7.1 : tous les effets (Presence, Dynamic processing, EQ, lissage, séparation, Double Bass) agissent aussi sur les canaux latéraux SL/SR, qui ont leur propre volume ; avec une piste 5.1, ces curseurs sont grisés. «Front/rear/side» de Dynamic processing : en 5.1, avant et arrière ; en 7.1, les latéraux aussi. En passant des fichiers d’un programme à l’autre, les canaux de sortie choisis («Channels:») passent aussi, si la piste et le codec les acceptent.
+• 3D → 2D (onglet Video, sous «Black bars») : si la vidéo est en 3D dans une seule image (côte à côte ou dessus-dessous, complète ou à demi-résolution), il l’indique et permet de cocher «3D → 2D» : elle sort normale, avec l’image de l’œil gauche en plein écran, et le fichier est marqué comme normal (les téléviseurs 3D ne la coupent pas). En demi-résolution (Half-SBS), chaque œil a la moitié du détail horizontal. Non cochée, elle reste en 3D. Il faut réencoder la vidéo.
+• 3-12 : onglet Video, Picture : «Aspect ratio». Auto garde celui de l’original ; 16:9, 4:3, 1,85:1, 2,39:1, 21:9 ou 1:1 changent la forme sous laquelle l’image s’affiche, sans recadrer ni ajouter de bandes, et obligent à réencoder. «Visual / Waves» fonctionne désormais avec les vidéos 3D (comme The Mummy 3D ; avant, le calcul ne finissait pas). L’aperçu en temps réel avec «3D → 2D» n’est plus étiré : à gauche, l’œil gauche de l’original.
+• 3-12 (après-midi) : dans «Visual / Waves», en haut, la durée de la piste et, pendant la lecture, où elle en est. Passer de Multichannel à Stereo pendant la lecture reprend au même point avec la nouvelle sortie. Une piste seule sans durée dans son en-tête (un .dts DTS-HD MA, par exemple) est maintenant mesurée. Les fenêtres s’agrandissent et rétrécissent plus lentement et en douceur, et tout a sa description au survol de la souris.
+• 3-12 (soir) : en entrant dans «More options» ou «Visual / Waves», si le contenu ne tient pas, la fenêtre s’agrandit en douceur autant qu’il faut (sans sortir de l’écran) ; avec «Back», elle reprend sa taille et sa place.
+• 4-12 : les boutons «Auto» de l’audio et de l’image sont plus prudents : ils ne corrigent qu’une partie de ce qu’ils mesurent, avec des limites plus basses (mieux vaut rester en deçà qu’en faire trop) ; pour davantage, montez-le à la main. Le traitement dynamique a maintenant quatre groupes : avant, arrière/latéraux, centre et caisson de basses. Les onglets baissés à la main restent où vous les laissez jusqu’au changement d’onglet. Dans «Visual / Waves», l’étiquette «peak … dBFS» n’est plus coupée. L’encodage GPU fonctionne avec NVIDIA, AMD et Intel.
+• 4-12 : «Combine videos», étape par étape : 1 les morceaux, 2 le début et la fin de chacun, 3 la sortie. Dans «Output video» vous choisissez le codec (comme la vidéo 1, H.265, H.264 ou AV1) ou «Passthrough» : sans réencodage, rapide et sans perte, pour des morceaux du même film ou de vidéos identiques (coupe à l’image clé la plus proche et sort en MKV). La fenêtre est plus grande et a sa propre barre de progression.
+• 4-12 après-midi : dans «Combine videos», pendant la combinaison la fenêtre reste figée (seules la barre de progression et «Cancel») ; une fois combiné, le bouton de combinaison s'éteint jusqu'à ce que vous changiez quelque chose. Dans «Traitement dynamique», les canaux arrière et latéraux ont leur propre mode, le 2 par défaut. Si vous déplacez la barre du panneau, elle reste où vous la laissez.
+• 4-12 soir : dans «Combine videos», «🌗 Fade between parts» (coché) fond chaque coupure au noir en une demi-seconde ; «💬 Subtitles» choisit les sous-titres (tous par défaut) ; «Match color and brightness» est décoché ; un morceau DVD 720x576 16:9 garde ses proportions ; le fichier s'appelle «Combined video» ; plus de «✔ Set» : début et fin se mettent seuls avec l'image et, tapés, avec Entrée. Les petites fenêtres d'information se ferment tout de suite avec «Close».
+• 4-12 soir : «Combine videos» demande au moins deux vidéos dans la liste ; pour couper une seule vidéo, il y a les coupes de «More options». «Output video» propose aussi ProRes 422 HQ et DNxHR HQ, sans perte visible pour continuer le montage, avec l'audio en PCM 24 bits. «💬 Subtitles» est à côté de «Audio of this part».
+• 4-12 soir : dans «Combine videos», «➕ Add all» ajoute d'un coup toutes les vidéos de la liste, par exemple les épisodes d'une série ; «➕ Add to the list» (coché) décide si la vidéo combinée entre dans la liste ; «🔍 Upscale to the largest resolution» (décoché) agrandit les petits morceaux à la taille de la plus grande vidéo ; décoché, ils sortent à la taille de la première. Pendant la combinaison, la liste des morceaux ne peut pas non plus être touchée.
+• 4-12 soir : dans «🔧 More options», «Traiter» et «Réinitialiser» sont inactifs jusqu'au retour. Pour couper, «⏮ Start here» met le début au point de l'aperçu et «End here ⏭» met la fin et ajoute le morceau tout seul, comme dans «Combine videos». De retour dans la fenêtre principale, à côté de «🔧 More options», on voit «✂ Trim: N parts · durée».
+• 4-12 soir : dans «🔧 More options», avec deux morceaux ou plus, «🌗 Fade between parts» (coché, comme dans «Combine videos») met une demi-seconde de fondu au noir, à l'image et au son de toutes les pistes, là où ils se joignent. Seulement avec la vidéo réencodée : en Passthrough l'image n'est pas touchée et la case s'éteint. Les sous-titres suivent chaque morceau et celui d'un passage enlevé ne sort pas. Au traitement, «⏸ Pause» est active dès le premier instant.
+• 5-12 : dans Synchronisation, «Compare with» propose toutes les autres pistes, par défaut celle de la langue originale, et celle que vous choisissez reste. Dans «Combine videos», la sortie par défaut est Passthrough quand les morceaux viennent du même film ou de vidéos identiques ; sinon «Like video 1». Dans l'onglet Sortie, le titre de ce que vous avez changé passe au vert.
+• 5-12 après-midi : dans la fenêtre des pochettes en ligne, la molette de la souris fait maintenant défiler les affiches.
+• 6-12 après-midi : ↑ et ↓ passent au curseur du dessus ou du dessous, et ← → changent sa valeur ; pendant le traitement, les boutons désactivés n'affichent plus leur description.
+• 7-12 : «Combine videos» a son propre «When done» (rien, quitter, éteindre ou mettre en veille le PC), modifiable pendant la combinaison ; tant que la fenêtre est ouverte, celui de la fenêtre principale est désactivé. Les sous-titres texte ajoutés depuis un fichier sont aussi joints ; si ceux de la vidéo sont des images (PGS / DVD), il le dit. Un morceau qui commence à 0:00:00 apparaît marqué. Une piste audio d'un autre fichier prend le nom de son codec et de son débit («EAC3 640 kbps» ; sans perte, seulement le codec). Dans les presets, clic droit sur la liste : copier le nom, coller le nom et supprimer le preset ; dans les champs de texte, aussi «Delete».
+• 6-12 soir : la «Hue» de l'image est maintenant une teinte comme celle de la télé : à gauche, plus vert ; à droite, plus rouge (avant, elle tournait toutes les couleurs). C'est sensible : 1 ou 2 crans suffisent souvent. «Auto» la mesure sur la peau et propose au plus ±2.
+• 6-12 soir : onglet Sortie : chaque titre passe au vert uniquement pour ses propres options (certains passaient au vert à cause de la section du dessous).
+• 7-12, révision : dans «Combiner des vidéos», «Fin ici» remplit à nouveau la case Fin ; une piste d'un autre fichier recompressée porte le nom de ce qui sort ; l'AAC avec une piste 6.1 garde le caisson de basses ; l'écoute comparée en stéréo marche aussi sans effets ; «Combiner des vidéos» accepte la vidéo H.264 3D.
+• 7-12 : dans les fenêtres de combinaison, «À la fin» est à droite, comme dans la fenêtre principale, et les boutons à gauche.
+• 7-12 : onglets Vidéo, Audio et Sous-titres : les curseurs sont nettement plus larges et la case de valeur est toujours à côté de son curseur (le Délai de Synchronisation aussi). Dans « Volume par canal », seulement les sigles (FL, FR, FC...) : le nom complet s'affiche au survol.
+• 7-12 : les libellés n'ont plus de « : » derrière (Langue, Codec, Canaux, Résolution...) : plus net.
+• 7-12 : « Plus d'options » : les curseurs d'Image sont aussi nettement plus larges.
 • Ce qui est en cours (générer, écouter, lire, prévisualiser) passe en vert. En pause, «Resume» (dans Jmg VideoEncoder, ⏸) reste en vert.
 • À l'encodage, la vidéo est décodée par la carte graphique si possible (le processeur reste libre pour le codec) ; les codecs processeur utilisent tous ses cœurs.
 • «Visual / Waves» : la première fois que vous entrez avec une piste, les ondes se génèrent seules ; ensuite, en appuyant sur «🔄 Generate visualization» (si vous changez quelque chose, la lecture s'arrête et un message le signale). Elles commencent avec «Zoom» x1. Détail : «Detail» va jusqu'à x1024 et, à partir de x64, ce que vous voyez est lu avec tous ses échantillons (avant, dans le fichier ; après, avec les effets).
@@ -10231,14 +11133,14 @@ SORTIE
 • Sous-titres · «Burn into the picture» : le sous-titre choisi est dessiné dans la vidéo ; il se voit sur n'importe quel appareil, mais ne peut plus être retiré. Un seul, et la vidéo doit être réencodée (si elle était en Passthrough, elle passe en H.265). Ceux de texte (SRT, ASS) sont dessinés sur l'image finale ; ceux d'image (PGS, DVD), sur l'originale (en retirant les bandes noires, ce qui s'y trouve est coupé).
 • «Edit/Log» garde tout ce qui se passe ; «Show the FFmpeg command» montre la commande exacte de la vidéo active.
 • Au démarrage, une fois par jour, le programme vérifie sur GitHub s'il existe une nouvelle version et vous demande si vous voulez ouvrir la page de téléchargement. Il ne télécharge et n'installe rien de lui-même.
-• Tous les 45 jours, à l'ouverture du programme, un message rappelant que l'on peut soutenir le projet s'affiche pendant 5 secondes ; il se ferme tout seul et, si vous cliquez sur le lien de soutien (là ou dans «About»), il ne revient plus.
+• Ce programme nous coûte un énorme effort. Nous le mettons à jour en permanence : nous ajoutons de nouvelles fonctions et corrigeons les erreurs, pour vous offrir le plus d'outils audio et vidéo disponibles aujourd'hui. C'est comme un logiciel commercial, mais gratuit. Notre engagement : que vos vidéos et vos sons soient les meilleurs possible. Si vous pensez que cet effort mérite une récompense, n'hésitez pas à faire un don. Merci beaucoup.
 • «⏸ Pause» (à côté de PROCESS) arrête le traitement sans rien perdre et «▶ Resume» le reprend là où il en était. «When done» peut être modifié pendant le traitement. Au début du traitement, le premier onglet s'ouvre et on ne peut pas changer d'onglet ; en bas, seuls «⏸ Pause», «Cancel», «When done» et «Preview» fonctionnent, et tout le reste est atténué jusqu'à la fin. La barre de progression affiche le nom du fichier en cours de création. Dans le nom du fichier, les «:» du titre deviennent « - » (Windows ne les accepte pas).
 • Blu-ray : la langue de chaque piste audio et de chaque sous-titre est lue dans la liste de lecture du disque (les fichiers .m2ts ne la contiennent pas).
 • Pendant qu'il travaille (traitement, combinaison, extraction, création d'ISO...), le PC ne se met pas en veille ; l'écran peut tout de même s'éteindre.
 • «➖ Delete subtitle» (onglet Subtitles) retire le sous-titre sélectionné, de la vidéo ou ajouté : il n'apparaît pas dans le fichier traité et l'original n'est pas modifié.
 • «Combine videos» (à côté de «Add to queue») réunit des parties de plusieurs vidéos en une seule, à la taille de la première ; «Match color and brightness» mesure chaque partie et l'ajuste à la première. Avec l'image et «Start here» / «End here», chaque partie se marque sans travailler à l'aveugle. Elle emporte les pistes audio cochées de chaque vidéo (ou celle choisie dans «Audio of this part») et ses sous-titres texte cochés (ceux en image ne peuvent pas être réunis). Le résultat entre dans la liste des vidéos, comme une vidéo avec des parties une fois terminée. La vidéo de chaque partie se choisit dans la fenêtre même («Video:» et «➕ Add»). Les flèches ← → du clavier avancent d'une image par pression et, maintenues, de plus en plus vite. «Set» applique le début et la fin saisis à la partie choisie ; «↺ Reset» vide la liste des parties ; ↶ ↷ (ou Ctrl+Z / Ctrl+Y) annulent et rétablissent.
 • «🎵 AudioProcesador» (en haut, après «Create ISO») : envoie les fichiers sélectionnés de la liste (ou tous) à Jmg AudioProcesador. S'il est ouvert, ils vont dans sa liste ; sinon, il s'ouvre avec eux. S'il est introuvable, il vous demande de le chercher une fois. Ensuite, ce programme se ferme (les deux ne restent pas ouverts en même temps). Les réglages audio de chaque piste communs aux deux programmes (volumes, Presence, égaliseur, séparation, plage dynamique, synchro et format) suivent aussi. Sans fichiers, il passe simplement à l'autre programme.
-• Tous les curseurs se déplacent avec les flèches du clavier (cliquez d'abord sur le curseur). Les onglets prennent seuls la hauteur nécessaire.
+• Tous les curseurs se déplacent avec les flèches du clavier (cliquez d'abord sur le curseur). Les onglets prennent seuls la hauteur nécessaire. ↑ et ↓ ne changent pas la valeur : ils passent au curseur du dessus ou du dessous.
 
 FFMPEG ET LICENCE
 Utilise FFmpeg (ffmpeg.org, compilation de BtbN) sous licence GNU GPL v3.
@@ -10267,7 +11169,7 @@ VIDEO
 
 AUDIO
 • Alle Spuren des Videos: Sie können Reihenfolge (⬆ ⬇), Sprache, Titel und Standardspur ändern und unerwünschte entfernen (Doppelklick).
-• Codecs: Passthrough (unverändert), AC3, E-AC3, DTS, AAC, MP3 (nur Stereo: 5.1 wird heruntergemischt), FLAC und Opus. «Aften Dolby Digital» (Standard) erzeugt das AC3 mit Aften, das bei Filmen mit großer Dynamik die bessere Dynamik liefert; «AC3 · FFmpeg» mit FFmpeg. Seine Einstellungen über «⚙ Aften...» wie bei den anderen Formaten (standardmäßig Blockumschaltung und feste volle Bandbreite): CBR oder VBR, Bandbreite, Genauigkeit, Filter, Dynamik (DRC und Dialogpegel) und die Bitstream-Informationen für den Verstärker (Dolby Surround EX, Dolby Headphone, A/D-Wandler Standard oder HDCD, bevorzugter Downmix und seine Pegel). Nicht jedes Gerät liest ein VBR-AC3.
+• Codecs: Passthrough (unverändert), AC3, E-AC3, DTS, AAC, MP3 (nur Stereo: 5.1 wird heruntergemischt), FLAC und Opus. «Aften Dolby Digital» (Standard) erzeugt das AC3 mit Aften, das bei Filmen mit großer Dynamik die bessere Dynamik liefert; «AC3 · FFmpeg» mit FFmpeg. Seine Einstellungen über «⚙ Aften...» wie bei den anderen Formaten (standardmäßig Blockumschaltung und feste volle Bandbreite): CBR oder VBR, Bandbreite, Genauigkeit, Filter, Dynamik (DRC und Dialogpegel) und die Bitstream-Informationen für den Verstärker (Dolby Surround EX, Dolby Headphone, A/D-Wandler Standard oder HDCD, bevorzugter Downmix und seine Pegel). Nicht jedes Gerät liest ein VBR-AC3. NEU: «Channels:» jeder Spur (Original, 7.1, 7.0, 6.1, 6.0, 5.1, 5.0, 2.0 oder 1.0, nur was passt und der Codec gut kann); bei 7.1 haben die Seitenkanäle (SL, SR) eine eigene Lautstärke. Mit AC3, E-AC3, DTS oder TrueHD kommt 5.1 heraus, und die Tabelle zeigt es («7.1 → 5.1»).
 • «Dynamic processing» (das aus Jmg AudioProcesador, ohne Azid; es ersetzt das frühere «Dynamic range / Compression»): es befindet sich in «Visual / Waves» (Reiter Audio), rechts von «Presence», wo man die Wirkung an den Wellen sieht. Modus: 0 = aus · 1 Lift: hebt leise Töne an · 2 Impact: laute Töne treten hervor · 3 beides. Drei Gruppen, jede von 0 bis 15 (0 = ohne Wirkung): Front und Surround, Center und Subwoofer (den Subwoofer besser auf 0 lassen, wenn Sie Double Bass verwenden). «Limiter ceiling»: kein Spitzenwert geht über diesen Pegel; «No limit» kann übersteuern, wenn Sie den Effekt stark erhöhen. Sein «Auto» misst den Dynamikumfang des Films: wenn nicht nötig, bleibt es aus; sonst setzt es die Stärke für Front und Surround im gewählten Modus (den Modus ändert es nicht; der Center ist die Referenz und wird nicht verändert). Es geht unverändert an Jmg AudioProcesador und kommt unverändert zurück. Rechts davon «Channel separation» (-15 bis +15): mehr oder weniger Trennung zwischen links und rechts und zwischen vorne und hinten, ohne die Lautstärke anzuheben. Sein «Auto» misst die Trennung des Films und stellt die passende ein, je nachdem wie bewegt er ist (mehr bei Action, weniger bei ruhigen Filmen); der Center wird nie verändert. Das «Auto» von Presence nimmt den Center als Referenz (es hebt die Stimme nicht an: ist der Center leise, senkt es die anderen), und das der Lautstärke pro Kanal bringt Front und Surround auf den Pegel des Centers (lauter oder leiser, höchstens 6 dB) und den Subwoofer etwas darunter. Es wird empfohlen, dass die vorletzte Einstellung die Channel separation ist und die letzte die Lautstärke pro Kanal. Feineinstellungen in 1er-Schritten: Presence, Channel separation und Equalizer von -15 bis +15; Dynamic processing von 0 bis 15; Double Bass von 0 bis 6. In Modus 3 steigen leise Klänge halb so stark wie laute (steigen die lauten um 6 dB, die leisen um 3 dB). Jede Gruppe hat ihren eigenen Modus: Front und hinten einerseits, der Center andererseits; der Subwoofer wird nicht verändert (er wird nicht verunreinigt). In seinem «⚙» eigene Einstellungen für jeden Modus (1, 2 und 3). Ohne Video öffnet es sich nicht. Das «⚙» bleibt inaktiv, bis Sie einen seiner Regler anheben. Standardmäßig ist Dynamic processing im Modus 2 für Front und Surround und im Modus 3 für den Center, mit den Reglern auf 0.
 • Lautstärke pro Kanal, Digitale Glättung (zu viele Höhen in Filmen der 80er und 90er) und 3-Band-Equalizer (Front, Center und Surround).
 • Empfohlene Reihenfolge: zuerst Presence und/oder Dynamic processing, dann die übrigen Effekte und immer zuletzt Volume per channel: So wird die Lautstärke jedes Kanals auf das Ergebnis aller anderen Einstellungen abgestimmt, feiner und besser kontrollierbar.
@@ -10291,7 +11193,7 @@ UNTERTITEL
 
 ERWEITERTE OPTIONEN
 • Video · «More options» (Reiter Video): öffnet sich im Fenster, mit «Back». Oben das Bild vorher und nachher; darunter der Balken (Klick und Pfeile ← → = Bild für Bild; mit Umschalt Sekunde für Sekunde), der Schnitt in Teilen (mehrere Teile werden zu einem Video verbunden), das Bild (Helligkeit, Kontrast, Sättigung, Farbton, Schärfe und Rauschminderung) und die schwarzen Balken (werden beim Hinzufügen des Videos selbst gesucht). «Auto» bei Picture misst den Film und schlägt die Werte vor (erneut drücken = alles auf 0); gefällt Ihnen das Ergebnis nicht, korrigieren Sie es von Hand.
-• «▶ Original» oder «▶ With the settings» öffnet ein Videofenster mit Ton ab der Stelle des Balkens: das Original oder mit den Einstellungen, mit der ersten eingeschlossenen Audiospur, mehrkanalig oder in Stereo.
+• «▶ Visualize» (More options) öffnet ab der Stelle des Balkens ein Videofenster mit Ton: links das Vorher (das Original), rechts das Nachher (mit den Bildeinstellungen), in Bewegung und jeweils im eigenen Seitenverhältnis, mit der ersten enthaltenen Tonspur, mehrkanalig oder stereo. Ein Doppelklick auf eines der beiden Bilder tut dasselbe; ⏹ oder das X des Fensters schließt es.
 • Audio · «Visual / Waves» (Reiter Audio): die Wellen jedes Kanals vorher und nachher für den gewählten Abschnitt (erste 5, 10 oder 30 Minuten oder die ganze Datei), wie in Jmg AudioProcesador. Klick auf die Wellen = ab dort anhören. Beim ersten Öffnen mit einer Spur werden die Wellen von selbst erzeugt, danach mit «🔄 Generate visualization»; jeder Kanal wird gefüllt gezeichnet, mit seinem Spitzenpegel in dBFS, und «Zoom» vergrößert leise Wellen. «Detail» (x1-x1024) zeigt die Wellen mit mehr Auflösung; mit Umschalt + Mausrad oder dem Balken darunter verschieben, und beim Abspielen folgt die Ansicht der roten Linie. Zwei Zooms: ↕ «Zoom» (Höhe der Wellen, x1-x16) und ↔ «Detail» (die Zeit, x1-x1024); markieren Sie den gewünschten, und das Mausrad vergrößert oder verkleinert ihn. Um schneller zu sein, verteilt es das Danach auf die Prozessorkerne (bis zu 8 Stücke gleichzeitig); das Ergebnis ist dasselbe wie in einem einzigen Durchgang.
 • Die Effekte summieren sich: «After» enthält alle der Spur. Dort ist auch Präsenz (Stimme, Ambiente, Effekte und Subwoofer) mit ihrem «Auto». Undo und Redo bleiben unten.
 
@@ -10317,13 +11219,36 @@ GUT ZU WISSEN
 • DVD (VIDEO_TS-Ordner oder .iso-Abbild): die Sprache der Audiospuren und Untertitel wird aus der .IFO-Datei der Disc gelesen (die .VOB-Dateien enthalten sie nicht).
 • «Visual / Waves»: Dynamic processing hat sein «⚙» (Schwelle, Attack, Release, Knie und den Limiter), mit «Default»; Doppelklick auf einen Regler = Anfangswert, Pfeiltasten = schrittweise. Die Beschreibung darunter entfällt (mehr Höhe für die Wellen), und Zoomen mit dem Mausrad verschiebt die Kanalnamen nicht mehr. Beim Überfahren einer Schaltfläche werden nur ihre Buchstaben grün.
 • «Visual / Waves» mit höherer Auflösung: viermal mehr Detail und «Detail» bis x1024 (auch mit dem Mausrad).
-• «🔍 View large» (oder Doppelklick auf eines der beiden Bilder): Vorher und Nachher in Originalgröße nebeneinander, um die Details zu sehen. Ziehen zum Verschieben (beide bewegen sich gemeinsam); das Mausrad zoomt (x1-x4); Esc schließt.
 • «Encode with»: «CPU» (der Prozessor). In «Visual / Waves» stoppt das Berühren eines Effekts die Wiedergabe; drücken Sie «🔄 Generate visualization», um die Wellen mit der Änderung zu sehen, und ▶, um es zu hören. Bild-«Auto» lässt den Farbton auf 0, und beim Ausschalten geht alles auf 0 zurück. Tooltips verschwinden nach einigen Sekunden von selbst.
 • Volle Prozessorleistung: jede neu kodierte Audiospur läuft in ihrem eigenen FFmpeg-Thread (vorher alle in einem), so werden mehrere Spuren gleichzeitig verarbeitet.
 • «Preview» (unten, direkt nach der Verarbeiten-Schaltfläche): zeigt in Echtzeit mit Ton links das Original und rechts das mit Ihren Einstellungen (Codec, Qualität, Auflösung, Bild) kodierte Video in gleicher Größe, ab der Stelle, an der die Kodierung gerade ist. Das Fenster lässt sich maximieren (Doppelklick = Vollbild), um Details zu sehen; Esc oder ein weiterer Klick auf «Preview» schließt es. Es ist nur während der Videokodierung aktiv (nicht bei den Audioschritten) und zeigt das Video, das gerade kodiert wird. Bei langsamen Einstellungen läuft es so schnell, wie der Prozessor kodiert.
 • «Save preset» speichert alle Einstellungen des gewählten Videos: Video, Audio (jede Spur mit ihrem Codec und ihren Effekten), Untertitel, Cover und Ausgabe. «Load preset» wendet sie auf das gewählte Video an, Spur für Spur der Reihe nach. Was zu jedem Film gehört, wird nicht gespeichert: der Schnitt in Abschnitten, das Zuschneiden der schwarzen Balken, die Verzögerungen, die Synchronisation in Abschnitten und der Name. «Load preset» und «Save preset» öffnen den gemeinsamen Ordner mit seinen Presets: eines auswählen (oder beim Speichern den Namen eingeben) und «OK». In jedem Textfeld (Namen, Titel, Name des Presets...) bietet die rechte Maustaste Ausschneiden, Kopieren, Einfügen und Alles auswählen.
 • Die Presets sind für Jmg AudioProcesador und Jmg VideoEncoder gemeinsam (derselbe Ordner): Jedes Programm übernimmt seinen Teil; der Ton geht von einem zum anderen, und in Jmg AudioProcesador wirken Video und Untertitel nicht.
 • Beim Übergeben von Dateien an das andere Programm kommen die hinzugefügten auch dort hinzugefügt an (mit ihren Audioeinstellungen).
+• 7.1: alle Effekte (Presence, Dynamic processing, EQ, Glättung, Trennung, Double Bass) wirken auch auf die Seitenkanäle SL/SR, die ihre eigene Lautstärke haben; bei einer 5.1-Spur sind diese Regler ausgegraut. «Front/rear/side» bei Dynamic processing: bei 5.1 vordere und hintere, bei 7.1 auch die seitlichen. Beim Übergeben von Dateien an das andere Programm werden auch die gewählten Ausgabekanäle («Channels:») übernommen, wenn Spur und Codec sie zulassen.
+• 3D → 2D (Reiter Video, unter «Black bars»): Ist das Video 3D in einem einzigen Bild (nebeneinander oder übereinander, voll oder in halber Auflösung), wird das angezeigt und «3D → 2D» kann angehakt werden: Es kommt normal heraus, mit dem Bild des linken Auges im Vollbild, und die Datei wird als normal markiert (3D-Fernseher teilen es nicht). Bei halber Auflösung (Half-SBS) hat jedes Auge die Hälfte der horizontalen Details. Ohne Haken bleibt es 3D. Das Video muss neu kodiert werden.
+• 3-12: Reiter Video, Picture: «Aspect ratio». Auto behält das des Originals; 16:9, 4:3, 1,85:1, 2,39:1, 21:9 oder 1:1 ändern die Form, in der das Bild angezeigt wird, ohne zu beschneiden oder Balken hinzuzufügen, und erfordern Neukodierung. «Visual / Waves» funktioniert jetzt mit 3D-Videos (wie The Mummy 3D; vorher rechnete es endlos). Die Echtzeit-Vorschau mit «3D → 2D» ist nicht mehr gestreckt: links das linke Auge des Originals.
+• 3-12 (Nachmittag): In «Visual / Waves» oben die Dauer der Spur und, während sie läuft, die aktuelle Stelle. Ein Wechsel zwischen Multichannel und Stereo während der Wiedergabe macht an derselben Stelle mit der neuen Ausgabe weiter. Eine einzelne Spur ohne Dauer im Header (z. B. eine DTS-HD-MA-.dts) wird jetzt gemessen. Fenster werden langsamer und sanfter größer und kleiner, und alles hat seine Beschreibung beim Überfahren mit der Maus.
+• 3-12 (Abend): Beim Öffnen von «More options» oder «Visual / Waves» wird das Fenster, wenn der Inhalt nicht passt, sanft so weit wie nötig größer (ohne den Bildschirm zu verlassen); mit «Back» kehrt es zu Größe und Position zurück.
+• 4-12: Die «Auto»-Knöpfe für Ton und Bild sind vorsichtiger: Sie korrigieren nur einen Teil des Gemessenen, mit niedrigeren Grenzen (lieber zu wenig als zu viel); wer mehr will, stellt es von Hand höher. Die dynamische Verarbeitung hat jetzt vier Gruppen: Front, Surround/Seiten, Center und Subwoofer. Von Hand abgesenkte Reiter bleiben, wo Sie sie lassen, bis Sie den Reiter wechseln. In «Visual / Waves» wird die Beschriftung «peak … dBFS» nicht mehr abgeschnitten. GPU-Kodierung funktioniert mit NVIDIA, AMD und Intel.
+• 4-12: «Combine videos» Schritt für Schritt: 1 die Teile, 2 Anfang und Ende jedes Teils, 3 die Ausgabe. Unter «Output video» wählen Sie den Codec (wie Video 1, H.265, H.264 oder AV1) oder «Passthrough»: ohne Neukodierung, schnell und verlustfrei, für Teile desselben Films oder gleicher Videos (schneidet am nächsten Keyframe und gibt MKV aus). Das Fenster ist größer und hat einen eigenen Fortschrittsbalken.
+• 4-12 Nachmittag: In «Combine videos» bleibt das Fenster beim Kombinieren ruhig (nur Fortschrittsbalken und «Cancel»); nach dem Kombinieren ist die Schaltfläche aus, bis Sie etwas ändern. In «Dynamische Verarbeitung» haben Surround- und Seitenkanäle einen eigenen Modus, standardmäßig 2. Wenn Sie die Leiste des Bereichs verschieben, bleibt sie dort.
+• 4-12 Abend: In «Combine videos» blendet «🌗 Fade between parts» (angehakt) jeden Schnitt in einer halben Sekunde über Schwarz; «💬 Subtitles» wählt die Untertitel (standardmäßig alle); «Match color and brightness» ist aus; ein DVD-Teil 720x576 16:9 behält seine Proportionen; die Datei heißt «Combined video»; «✔ Set» gibt es nicht mehr: Anfang und Ende setzen sich mit dem Bild selbst, getippt mit Enter. Die kleinen Info-Fenster schließen sich sofort mit «Close».
+• 4-12 Abend: «Combine videos» braucht mindestens zwei Videos in der Liste; zum Schneiden eines einzelnen gibt es die Schnitte in «More options». «Output video» bietet auch ProRes 422 HQ und DNxHR HQ, visuell verlustfrei zum Weiterbearbeiten, mit PCM-24-Bit-Audio. «💬 Subtitles» steht neben «Audio of this part».
+• 4-12 Abend: In «Combine videos» fügt «➕ Add all» alle Videos der Liste auf einmal hinzu, etwa die Folgen einer Serie; «➕ Add to the list» (angehakt) legt fest, ob das kombinierte Video in die Liste kommt; «🔍 Upscale to the largest resolution» (aus) vergrößert kleine Teile auf das größte Video; ohne Haken haben sie die Größe des ersten. Beim Kombinieren ist auch die Teileliste gesperrt.
+• 4-12 Abend: In «🔧 More options» sind «Verarbeiten» und «Zurücksetzen» bis zur Rückkehr inaktiv. Beim Schneiden setzt «⏮ Start here» den Anfang auf die Vorschaustelle und «End here ⏭» setzt das Ende und fügt den Abschnitt selbst hinzu, wie in «Combine videos». Zurück im Hauptfenster steht neben «🔧 More options» «✂ Trim: N parts · Dauer».
+• 4-12 Abend: In «🔧 More options» setzt «🌗 Fade between parts» (angehakt, wie in «Combine videos») bei zwei oder mehr Abschnitten eine halbe Sekunde Abblende auf Schwarz, im Bild und im Ton aller Spuren, wo sie verbunden werden. Nur mit neu kodiertem Video: Bei Passthrough bleibt das Bild unberührt und das Kästchen ist aus. Untertitel folgen jedem Abschnitt, der eines entfernten Stücks erscheint nicht. Beim Verarbeiten ist «⏸ Pause» sofort aktiv.
+• 5-12: In der Synchronisation bietet «Compare with» alle anderen Spuren an, standardmäßig die Originalsprache, und die gewählte bleibt. In «Combine videos» ist die Ausgabe standardmäßig Passthrough, wenn die Teile aus demselben Film oder gleichen Videos stammen; sonst «Like video 1». Im Reiter Ausgabe wird der Titel von Geändertem grün.
+• 5-12 Nachmittag: Im Fenster der Online-Cover scrollt das Mausrad jetzt die Poster.
+• 6-12 Nachmittag: ↑ und ↓ springen zum Regler darüber oder darunter, ← → ändern seinen Wert; während der Verarbeitung zeigen deaktivierte Schaltflächen keine Beschreibung mehr.
+• 7-12: «Combine videos» hat ein eigenes «When done» (nichts, beenden, PC herunterfahren oder in den Ruhezustand), änderbar während des Kombinierens; solange das Fenster offen ist, ist das des Hauptfensters aus. Aus einer Datei hinzugefügte Text-Untertitel werden auch verbunden; sind die des Videos Bilder (PGS / DVD), wird es gesagt. Ein Teil ab 0:00:00 erscheint markiert. Eine Tonspur aus einer anderen Datei heißt nach Codec und Bitrate («EAC3 640 kbps»; verlustfrei nur der Codec). Bei Presets Rechtsklick auf die Liste: Namen kopieren, Namen einfügen und Preset löschen; in Textfeldern auch «Delete».
+• 6-12 Abend: «Hue» des Bildes ist jetzt ein Farbton wie beim Fernseher: nach links grüner, nach rechts röter (vorher drehte es alle Farben). Es ist empfindlich: 1 oder 2 Schritte reichen meist. «Auto» misst ihn an der Haut und schlägt höchstens ±2 vor.
+• 6-12 Abend: Registerkarte Ausgabe: Jede Überschrift wird nur für ihre eigenen Optionen grün (manche wurden wegen des Abschnitts darunter grün).
+• 7-12, Prüfung: In «Videos kombinieren» füllt «Ende hier» das Feld Ende wieder aus; eine neu komprimierte Spur aus einer anderen Datei trägt den Namen der Ausgabe; AAC mit einer 6.1-Spur behält den Subwoofer; das Stereo-Vergleichshören geht auch ohne Effekte; «Videos kombinieren» nimmt 3D-H.264-Video an.
+• 7-12: In den Kombinieren-Fenstern steht «Am Ende» rechts, wie im Hauptfenster, und die Schaltflächen links.
+• 7-12: Registerkarten Video, Audio und Untertitel: die Schieberegler sind deutlich breiter und das Wertfeld steht immer neben seinem Regler (auch die Verzögerung der Synchronisation). In «Lautstärke pro Kanal» nur die Kürzel (FL, FR, FC...): der volle Name erscheint beim Darüberfahren.
+• 7-12: Beschriftungen haben kein «:» mehr dahinter (Sprache, Codec, Kanäle, Auflösung...): aufgeräumter.
+• 7-12: «Weitere Optionen»: auch die Bild-Schieberegler sind deutlich breiter.
 • Was gerade läuft (Erstellen, Anhören, Abspielen, Vorschau), wird grün. In der Pause bleibt «Resume» (in Jmg VideoEncoder ⏸) grün.
 • Beim Kodieren wird das Video nach Möglichkeit von der Grafikkarte dekodiert (der Prozessor bleibt für den Codec frei); die Prozessor-Codecs nutzen alle Kerne.
 • «Visual / Waves»: Beim ersten Öffnen mit einer Spur werden die Wellen von selbst erzeugt, danach mit «🔄 Generate visualization» (ändern Sie etwas, stoppt die Wiedergabe und ein Hinweis erscheint). Sie beginnen mit «Zoom» x1. Details: «Detail» reicht bis x1024, und ab x64 wird das Sichtbare mit allen Samples gelesen (vorher aus der Datei, nachher mit den Effekten).
@@ -10336,14 +11261,14 @@ GUT ZU WISSEN
 • Untertitel · «Burn into the picture»: der gewählte Untertitel wird ins Video gezeichnet; er ist auf jedem Gerät zu sehen, lässt sich aber nicht mehr entfernen. Nur einer, und das Video muss neu kodiert werden (war es Passthrough, wird es H.265). Text-Untertitel (SRT, ASS) werden auf das fertige Bild gezeichnet, Bild-Untertitel (PGS, DVD) auf das Original (beim Entfernen schwarzer Balken wird abgeschnitten, was darin liegt).
 • «Edit/Log» hält alles fest, was passiert; «Show the FFmpeg command» zeigt den genauen Befehl des aktiven Videos.
 • Beim Start prüft das Programm einmal am Tag auf GitHub, ob es eine neue Version gibt, und fragt, ob Sie die Download-Seite öffnen möchten. Es lädt und installiert nichts von selbst.
-• Alle 45 Tage erscheint beim Öffnen des Programms 5 Sekunden lang ein Hinweis, dass man das Projekt unterstützen kann; er schließt sich von selbst und erscheint nicht mehr, wenn Sie auf den Unterstützen-Link klicken (dort oder unter «About»).
+• Dieses Programm kostet uns enorme Mühe. Wir aktualisieren es ständig: Wir fügen neue Funktionen hinzu und beheben Fehler, um Ihnen so viele der heute verfügbaren Audio- und Videowerkzeuge wie möglich zu bieten. Es ist wie ein kommerzielles Programm, aber kostenlos. Unser Ziel: Ihre Videos und Audios sollen so gut wie möglich werden. Wenn Sie finden, dass diese Mühe eine Belohnung verdient, zögern Sie nicht zu spenden. Vielen Dank.
 • «⏸ Pause» (neben PROCESS) hält die Verarbeitung an, ohne etwas zu verlieren, und «▶ Resume» setzt sie dort fort, wo sie war. «When done» lässt sich während der Verarbeitung ändern. Beim Start der Verarbeitung öffnet sich die erste Registerkarte, und sie lässt sich nicht wechseln; unten funktionieren nur «⏸ Pause», «Cancel», «When done» und «Preview», und alles andere wird bis zum Ende abgedunkelt. Der Fortschrittsbalken zeigt den Namen der Datei, die gerade erstellt wird. Im Dateinamen wird jedes «:» des Titels zu « - » (Windows erlaubt es nicht).
 • Blu-ray: Die Sprache jeder Audiospur und jedes Untertitels wird aus der Wiedergabeliste der Disc gelesen (die .m2ts-Dateien enthalten sie nicht).
 • Während das Programm arbeitet (Verarbeiten, Kombinieren, Rippen, Extrahieren, ISO erstellen...), geht der PC nicht in den Energiesparmodus; der Bildschirm kann sich trotzdem ausschalten.
 • «➖ Delete subtitle» (Reiter Subtitles) entfernt den ausgewählten Untertitel, aus dem Video oder hinzugefügt: Er ist nicht in der verarbeiteten Datei, und das Original bleibt unverändert.
 • «Combine videos» (neben «Add to queue») verbindet Teile mehrerer Videos zu einem, in der Größe des ersten; «Match color and brightness» misst jeden Teil und passt ihn an den ersten an. Mit dem Bild und «Start here» / «End here» wird jeder Teil markiert, ohne blind zu arbeiten. Es nimmt die markierten Audiospuren jedes Videos (oder die unter «Audio of this part» gewählte) und seine markierten Text-Untertitel mit (Bild-Untertitel lassen sich nicht verbinden). Das Ergebnis kommt in die Videoliste, wie ein Video mit Teilen am Ende. Das Video jedes Teils wird im Fenster selbst gewählt («Video:» und «➕ Add»). Die Pfeiltasten ← → gehen pro Druck ein Bild weiter und, gehalten, immer schneller. «Set» übernimmt den eingegebenen Anfang und das Ende für den gewählten Teil; «↺ Reset» leert die Liste der Teile; ↶ ↷ (oder Strg+Z / Strg+Y) machen rückgängig und wiederholen.
 • «🎵 AudioProcesador» (oben, hinter «Create ISO»): übergibt die gewählten Dateien der Liste (oder alle) an Jmg AudioProcesador. Ist es geöffnet, kommen sie in seine Liste; sonst wird es mit ihnen geöffnet. Wird es nicht gefunden, werden Sie einmal gebeten, es zu suchen. Danach schließt sich dieses Programm (beide bleiben nicht gleichzeitig geöffnet). Die Audioeinstellungen jeder Spur, die beide Programme haben (Lautstärken, Presence, EQ, Kanaltrennung, Dynamikumfang, Synchronität und Format), werden mit übergeben. Ohne Dateien wechselt er einfach zum anderen Programm.
-• Alle Regler lassen sich mit den Pfeiltasten bewegen (vorher auf den Regler klicken). Die Reiter nehmen selbst die nötige Höhe an.
+• Alle Regler lassen sich mit den Pfeiltasten bewegen (vorher auf den Regler klicken). Die Reiter nehmen selbst die nötige Höhe an. ↑ und ↓ ändern den Wert nicht: Sie springen zum Regler darüber oder darunter.
 
 FFMPEG UND LIZENZ
 Verwendet FFmpeg (ffmpeg.org, BtbN-Build) unter der Lizenz GNU GPL v3.
@@ -10372,7 +11297,7 @@ VÍDEO
 
 ÁUDIO
 • Todas as faixas do vídeo: pode mudar a ordem (⬆ ⬇), o idioma, o título, a faixa predefinida e retirar as que não quer (duplo clique).
-• Codecs: Passthrough (sem tocar), AC3, E-AC3, DTS, AAC, MP3 (só estéreo: o 5.1 passa a estéreo), FLAC e Opus. «Aften Dolby Digital» (por defeito) faz o AC3 com o Aften, que dá melhor gama dinâmica nos filmes que têm muita; «AC3 · FFmpeg», com o FFmpeg. Os seus ajustes, com «⚙ Aften...» como os dos outros formatos (por defeito, comutação de blocos e largura de banda fixa completa): CBR ou VBR, largura de banda, precisão, filtros, gama dinâmica (DRC e nível de diálogo) e a informação do fluxo para o amplificador (Dolby Surround EX, Dolby Headphone, conversor A/D Standard ou HDCD, downmix preferido e os seus níveis). Nem todos os aparelhos leem um AC3 VBR.
+• Codecs: Passthrough (sem tocar), AC3, E-AC3, DTS, AAC, MP3 (só estéreo: o 5.1 passa a estéreo), FLAC e Opus. «Aften Dolby Digital» (por defeito) faz o AC3 com o Aften, que dá melhor gama dinâmica nos filmes que têm muita; «AC3 · FFmpeg», com o FFmpeg. Os seus ajustes, com «⚙ Aften...» como os dos outros formatos (por defeito, comutação de blocos e largura de banda fixa completa): CBR ou VBR, largura de banda, precisão, filtros, gama dinâmica (DRC e nível de diálogo) e a informação do fluxo para o amplificador (Dolby Surround EX, Dolby Headphone, conversor A/D Standard ou HDCD, downmix preferido e os seus níveis). Nem todos os aparelhos leem um AC3 VBR. NOVO: «Channels:» de cada faixa (Original, 7.1, 7.0, 6.1, 6.0, 5.1, 5.0, 2.0 ou 1.0, só os que cabem e o codec faz bem); numa faixa 7.1 os laterais (SL, SR) têm o seu volume. Com AC3, E-AC3, DTS ou TrueHD sai em 5.1 e a tabela indica-o («7.1 → 5.1»).
 • «Dynamic processing» (o do Jmg AudioProcesador, sem Azid; substitui o antigo «Dynamic range / Compression»): está em «Visual / Waves» (separador Audio), à direita de «Presence», onde se vê o efeito nas ondas. Modo: 0 = desligado · 1 Lift: sobe os sons fracos · 2 Impact: os sons fortes destacam-se · 3 as duas coisas. Três grupos, cada um de 0 a 15 (0 = sem efeito): frontais e traseiros, central e subwoofer (melhor deixar o subwoofer a 0 se usar Double Bass). «Limiter ceiling»: nenhum pico passa desse nível; «No limit» pode saturar se subir muito o efeito. O seu «Auto» mede a gama dinâmica do filme: se não for preciso, fica desligado; se não, põe a intensidade nos frontais e traseiros com o modo que tiver escolhido (não muda o modo; o central é a referência e não se toca). Passa igual para o Jmg AudioProcesador e volta igual. À sua direita, «Channel separation» (-15 a +15): mais ou menos separação entre esquerda e direita e entre frente e trás, sem subir o volume. O seu «Auto» mede a separação do filme e põe a que lhe convém conforme seja mais ou menos agitado (mais nos de ação, menos nos calmos); o central nunca se toca. O «Auto» de Presence toma o central como referência (não sobe a voz: se o central estiver baixo, baixa os outros) e o do volume por canal deixa os frontais e os surrounds ao nível do central (sobe ou baixa até 6 dB) e o subwoofer um pouco abaixo dos outros. Recomenda-se que o penúltimo ajuste seja a Channel separation e o último, o volume por canal. Ajustes finos, de 1 em 1: Presence, Channel separation e equalizador de -15 a +15; Dynamic processing de 0 a 15; Double Bass de 0 a 6. No modo 3, os sons baixos sobem metade do que sobem os fortes (se os fortes sobem 6 dB, os baixos sobem 3 dB). Cada grupo tem o seu modo: frente e trás por um lado e o centro por outro; o subwoofer não se toca (não se contamina). No seu «⚙», ajustes para cada modo (1, 2 e 3). Sem vídeo, não abre. A «⚙» fica inativa até subir um dos seus deslizadores. Por predefinição, o Dynamic processing vem no modo 2 para os frontais e traseiros e no modo 3 para o central, com os deslizadores a 0.
 • Volume por canal, Suavização digital (excesso de agudos dos filmes dos anos 80 e 90) e Equalizador de 3 bandas (frontais, central e traseiros).
 • Ordem recomendada: primeiro Presence e/ou Dynamic processing, depois os outros efeitos e sempre por último Volume per channel: assim o volume de cada canal ajusta-se sobre o resultado de tudo o resto, com mais controlo e precisão.
@@ -10396,7 +11321,7 @@ LEGENDAS
 
 OPÇÕES AVANÇADAS
 • Vídeo · «More options» (separador Video): abre-se dentro da janela, com «Back». Em cima a imagem antes e depois; em baixo, a barra (clique e setas ← → = imagem a imagem; com Shift, de segundo em segundo), o corte por partes (várias partes juntam-se num só vídeo), a imagem (brilho, contraste, saturação, tom, nitidez e remover ruído) e as barras pretas (procuradas sozinhas ao adicionar o vídeo). «Auto» em Picture mede o filme e propõe os valores (premir outra vez = tudo a 0); se não gostar do resultado, retoque-o à mão.
-• «▶ Original» ou «▶ With the settings» abre uma janela de vídeo com som a partir do ponto da barra: o original ou com as definições, com a primeira faixa de áudio incluída, em multicanal ou estéreo.
+• «▶ Visualize» (More options) abre uma janela de vídeo com som a partir do ponto da barra: à esquerda o antes (o original) e à direita o depois (com as definições de imagem), em movimento e cada um com a sua proporção, com a primeira faixa de áudio incluída, em multicanal ou estéreo. Um duplo clique numa das duas imagens faz o mesmo; ⏹ ou o X da janela fecha-a.
 • Áudio · «Visual / Waves» (separador Audio): as ondas de cada canal antes e depois, do troço que escolher (primeiros 5, 10 ou 30 minutos ou o ficheiro inteiro), como no Jmg AudioProcesador. Clique nas ondas = ouvir a partir daí. Na primeira vez que entra com uma faixa as ondas geram-se sozinhas; depois, ao carregar em «🔄 Generate visualization»; cada canal aparece preenchido, com o seu pico em dBFS, e «Zoom» amplia as ondas fracas. «Detail» (x1-x1024) mostra as ondas com mais resolução; movem-se com Shift + roda ou com a barra de baixo, e enquanto toca a vista segue a linha vermelha. Dois zooms: ↕ «Zoom» (altura das ondas, x1-x16) e ↔ «Detail» (o tempo, x1-x1024); marque o que quiser e a roda do rato aumenta-o ou diminui-o. Para ir mais depressa, reparte o depois pelos núcleos do processador (até 8 bocados de uma vez); o resultado é o mesmo que numa só passagem.
 • Os efeitos somam-se: o «After» leva todos os da faixa. Aí está também a Presença (voz, ambiente, efeitos e subwoofer) com o seu «Auto». Undo e Redo continuam em baixo.
 
@@ -10422,13 +11347,36 @@ A TER EM CONTA
 • DVD (pasta VIDEO_TS ou imagem .iso): o idioma das faixas de áudio e das legendas é lido do ficheiro .IFO do disco (os .VOB não o trazem).
 • «Visual / Waves»: o Dynamic processing tem a sua «⚙» (limiar, ataque, libertação, joelho e o limitador), com «Default»; duplo clique num controlo = valor inicial, setas = passo a passo. Já não tem a descrição por baixo (mais altura para as ondas), e o zoom com a roda já não move os nomes dos canais. Ao passar o rato por um botão, só as letras ficam verdes.
 • «Visual / Waves» com mais resolução: quatro vezes mais detalhe e «Detail» até x1024 (também com a roda do rato).
-• «🔍 View large» (ou duplo clique numa das duas imagens): o antes e o depois em tamanho real, lado a lado, para ver os detalhes. Arraste para se mover (as duas movem-se juntas); a roda do rato faz zoom (x1-x4); Esc fecha.
 • «Encode with»: «CPU» (o processador). Em «Visual / Waves», mexer num efeito para o som; carregue em «🔄 Generate visualization» para ver as ondas com a mudança e em ▶ para o ouvir. O «Auto» da imagem deixa o Tom em 0 e ao tirá-lo volta tudo a 0. As descrições flutuantes desaparecem sozinhas após alguns segundos.
 • Toda a potência do processador: cada faixa de áudio recodificada vai no seu próprio fio do FFmpeg (antes, todas num só), assim várias faixas são processadas ao mesmo tempo.
 • «Preview» (em baixo, logo a seguir ao botão de processar): mostra em tempo real, com som, o original à esquerda e o vídeo codificado com os seus ajustes (codec, qualidade, resolução, imagem) à direita, do mesmo tamanho, a partir de onde vai a codificação. A janela pode ser maximizada (duplo clique = ecrã inteiro) para ver os detalhes; fecha-se com Esc ou com outro clique em «Preview». Só fica ativo durante a codificação do vídeo (não nos passos do áudio) e mostra o vídeo que está a ser codificado. Com ajustes lentos vai tão depressa quanto o processador codificar.
 • «Save preset» guarda todos os ajustes do vídeo escolhido: vídeo, áudio (cada faixa, com o seu codec e os seus efeitos), legendas, capa e saída. «Load preset» aplica-os ao vídeo escolhido, faixa a faixa e por ordem. Não se guarda o que é de cada filme: o corte por troços, o corte das barras pretas, os atrasos, a sincronização por troços e o nome. «Load preset» e «Save preset» abrem a pasta comum com os seus presets: escolhe-se um (ou escreve-se o nome, ao guardar) e «OK». Em qualquer caixa de texto (nomes, títulos, o nome do preset...), o botão direito do rato dá Cortar, Copiar, Colar e Selecionar tudo.
 • Os presets são comuns ao Jmg AudioProcesador e ao Jmg VideoEncoder (a mesma pasta): cada programa aplica a sua parte; o áudio passa de um para o outro e, no Jmg AudioProcesador, o vídeo e as legendas não têm efeito.
 • Ao passar ficheiros de um programa para o outro, os que estavam adicionados chegam adicionados (com os seus ajustes de áudio).
+• 7.1: todos os efeitos (Presence, Dynamic processing, EQ, suavização, separação, Double Bass) atuam também nos canais laterais SL/SR, que têm o seu próprio volume; com uma faixa 5.1, esses deslizadores aparecem desativados. «Front/rear/side» do Dynamic processing: em 5.1, frontais e traseiros; em 7.1, também os laterais. Ao passar ficheiros de um programa para o outro, passam também os canais de saída escolhidos («Channels:»), se a faixa e o codec os admitirem.
+• 3D → 2D (separador Video, por baixo de «Black bars»): se o vídeo for 3D num só fotograma (lado a lado ou em cima e em baixo, completo ou a meia resolução), indica-o e deixa marcar «3D → 2D»: sai normal, com a imagem do olho esquerdo em ecrã inteiro, e o ficheiro fica marcado como normal (as TV 3D não o dividem). Nos de meia resolução (Half-SBS) cada olho tem metade do detalhe horizontal. Sem marcar, fica em 3D. Obriga a recomprimir o vídeo.
+• 3-12: separador Video, Picture: «Aspect ratio». Auto mantém a do original; 16:9, 4:3, 1,85:1, 2,39:1, 21:9 ou 1:1 mudam a forma com que a imagem se vê, sem cortar nem acrescentar barras, e obrigam a recomprimir. «Visual / Waves» já funciona com vídeos 3D (como The Mummy 3D; antes ficava a calcular). A pré-visualização em tempo real com «3D → 2D» já não sai esticada: à esquerda, o olho esquerdo do original.
+• 3-12 (tarde): em «Visual / Waves», em cima, a duração da faixa e, enquanto toca, por onde vai. Mudar entre Multichannel e Stereo enquanto toca continua do mesmo ponto com a nova saída. Uma faixa solta sem duração no cabeçalho (um .dts DTS-HD MA, por exemplo) já é medida. As janelas crescem e encolhem mais devagar e com mais suavidade, e tudo tem a sua descrição ao passar o rato.
+• 3-12 (noite): ao entrar em «More options» ou «Visual / Waves», se o conteúdo não couber, a janela cresce com suavidade o que for preciso (sem sair do ecrã); com «Back», recupera o tamanho e o lugar.
+• 4-12: os botões «Auto» de áudio e de imagem são mais prudentes: corrigem só uma parte do que medem, com limites mais baixos (mais vale ficar aquém do que exagerar); se quiser mais, suba à mão. O processamento dinâmico tem agora quatro grupos: frontais, traseiros/laterais, central e subwoofer. Os separadores baixados à mão ficam onde os deixa até mudar de separador. Em «Visual / Waves» a etiqueta «peak … dBFS» já não fica cortada. A codificação por GPU funciona com NVIDIA, AMD e Intel.
+• 4-12: «Combine videos», passo a passo: 1 os trechos, 2 o início e o fim de cada um, 3 a saída. Em «Output video» escolhe o codec (como o vídeo 1, H.265, H.264 ou AV1) ou «Passthrough»: sem recomprimir, rápido e sem perda, para trechos do mesmo filme ou de vídeos iguais (corta no fotograma-chave mais próximo e sai em MKV). A janela é maior e tem a sua própria barra de progresso.
+• 4-12 tarde: em «Combine videos», enquanto combina a janela fica parada (só a barra de progresso e «Cancel»); depois de combinar, o botão desliga-se até mudar algo. Em «Processamento dinâmico», traseiros e laterais têm o seu próprio modo, por omissão o 2. Se mover a barra do painel, fica onde a deixar.
+• 4-12 noite: em «Combine videos», «🌗 Fade between parts» (marcado) funde cada corte a negro em meio segundo; «💬 Subtitles» escolhe as legendas (por omissão, todas); «Match color and brightness» vem desmarcado; um trecho de DVD 720x576 16:9 mantém a proporção; o ficheiro chama-se «Combined video»; já não há «✔ Set»: início e fim põem-se sozinhos com a imagem e, escritos, com Enter. As janelas de informação fecham-se logo com «Close».
+• 4-12 noite: «Combine videos» precisa de pelo menos dois vídeos na lista; para cortar um só há os cortes de «More options». Em «Output video» há também ProRes 422 HQ e DNxHR HQ, sem perda visível para continuar a editar, com o áudio em PCM 24 bits. «💬 Subtitles» está ao lado de «Audio of this part».
+• 4-12 noite: em «Combine videos», «➕ Add all» junta de uma vez todos os vídeos da lista, por exemplo os episódios de uma série; «➕ Add to the list» (marcado) decide se o combinado entra na lista; «🔍 Upscale to the largest resolution» (desmarcado) aumenta os trechos pequenos ao tamanho do maior vídeo; sem marcar, saem ao tamanho do primeiro. Enquanto combina, a lista de trechos também não se pode tocar.
+• 4-12 noite: dentro de «🔧 More options», «Processar» e «Repor» ficam inativos até voltar. Ao cortar, «⏮ Start here» põe o início no ponto da pré-visualização e «End here ⏭» põe o fim e junta o trecho sozinho, como em «Combine videos». De volta à janela principal, ao lado de «🔧 More options» vê-se «✂ Trim: N parts · duração».
+• 4-12 noite: em «🔧 More options», com dois ou mais trechos, «🌗 Fade between parts» (marcado, como em «Combine videos») põe meio segundo de desvanecimento para negro, na imagem e no som de todas as faixas, onde se juntam. Só com o vídeo recomprimido: com Passthrough a imagem não se toca e a caixa apaga-se. As legendas seguem cada trecho e a de um pedaço tirado não sai. Ao processar, «⏸ Pausa» fica ativa desde o primeiro momento.
+• 5-12: na Sincronização, «Compare with» mostra todas as outras faixas, por omissão a do idioma original, e a que escolher fica. Em «Combine videos», a saída por omissão é Passthrough quando os trechos são do mesmo filme ou de vídeos iguais; se não, «Like video 1». No separador Saída, o título do que mudou fica verde.
+• 5-12 tarde: na janela das capas da internet, a roda do rato já desloca os pósteres.
+• 6-12 tarde: ↑ e ↓ passam para o controlo de cima ou de baixo, e ← → mudam o seu valor; durante o processamento, os botões desativados já não mostram a descrição.
+• 7-12: «Combine videos» tem o seu próprio «When done» (nada, sair, desligar ou suspender o PC), que se pode mudar enquanto combina; com a janela aberta, o da janela principal fica desligado. As legendas de texto adicionadas a partir de um ficheiro também se juntam; se as do vídeo forem de imagem (PGS / DVD), ele diz. Um troço que começa em 0:00:00 aparece marcado. Uma faixa de áudio de outro ficheiro chama-se pelo seu codec e bitrate («EAC3 640 kbps»; sem perdas, só o codec). Nos presets, botão direito na lista: copiar nome, colar nome e eliminar preset; nas caixas de texto, também «Delete».
+• 6-12 noite: o «Hue» da imagem é agora um tom como o da TV: para a esquerda, mais verde; para a direita, mais vermelho (antes rodava todas as cores). É sensível: 1 ou 2 passos costumam bastar. O «Auto» mede-o na pele e propõe no máximo ±2.
+• 6-12 noite: separador Saída: cada título fica verde só pelas suas opções (algum ficava verde por causa da secção de baixo).
+• 7-12, revisão: em «Combinar vídeos», «Fim aqui» volta a preencher a caixa Fim; uma faixa de outro ficheiro recomprimida leva o nome do que sai; AAC com uma faixa 6.1 mantém o subwoofer; a escuta comparada em estéreo funciona também sem efeitos; «Combinar vídeos» aceita vídeo H.264 3D.
+• 7-12: nas janelas de combinar, «Ao terminar» fica à direita, como na janela principal, e os botões à esquerda.
+• 7-12: separadores Vídeo, Áudio e Legendas: os controlos deslizantes são bastante mais largos e a caixa do valor fica sempre junto ao seu controlo (também o Atraso da Sincronização). Em «Volume por canal», só as siglas (FL, FR, FC...): o nome completo aparece ao passar o rato.
+• 7-12: as etiquetas já não levam «:» atrás (Idioma, Codec, Canais, Resolução...): mais limpo.
+• 7-12: «Mais opções»: os controlos deslizantes de Imagem também são bastante mais largos.
 • O que está em curso (gerar, ouvir, reproduzir, pré-visualizar) fica a verde. Em pausa, «Resume» (no Jmg VideoEncoder, ⏸) fica a verde.
 • Ao codificar, o vídeo é descodificado pela placa gráfica se possível (o processador fica livre para o codec); os codecs por processador usam todos os núcleos.
 • «Visual / Waves»: na primeira vez que entra com uma faixa as ondas geram-se sozinhas; depois, ao carregar em «🔄 Generate visualization» (se mudar alguma coisa, o som para e aparece um aviso). Começam com «Zoom» x1. Detalhe: «Detail» chega a x1024 e, a partir de x64, o que se vê é lido com todas as amostras (antes, do ficheiro; depois, com os efeitos).
@@ -10441,14 +11389,14 @@ A TER EM CONTA
 • Legendas · «Burn into the picture»: a legenda escolhida fica desenhada no vídeo; vê-se em qualquer aparelho, mas já não se pode tirar. Só uma, e obriga a recomprimir o vídeo (se estava em Passthrough, passa a H.265). As de texto (SRT, ASS) desenham-se sobre a imagem final; as de imagem (PGS, DVD), sobre a original (ao tirar as barras pretas, o que estiver nelas é cortado).
 • «Edit/Log» guarda tudo o que acontece; «Show the FFmpeg command» mostra o comando exato do vídeo ativo.
 • Ao arrancar, uma vez por dia, o programa verifica no GitHub se há uma versão nova e pergunta se quer abrir a página de transferência. Não transfere nem instala nada por si.
-• De 45 em 45 dias, ao abrir o programa, aparece durante 5 segundos uma mensagem a lembrar que se pode apoiar o projeto; fecha-se sozinha e, se clicar na ligação de apoio (aí ou em «About»), não volta a aparecer.
+• Este programa está a custar-nos um enorme esforço. Atualizamo-lo constantemente: vamos acrescentando funções novas e corrigindo erros, para lhe dar o máximo de ferramentas de áudio e vídeo disponíveis hoje em dia. É como um programa comercial, mas gratuito. O nosso compromisso é que os seus vídeos e áudios fiquem o melhor possível. Se acha que este esforço merece uma recompensa, não hesite em fazer um donativo. Muito obrigado.
 • «⏸ Pause» (ao lado de PROCESS) para o processamento sem perder nada e «▶ Resume» continua-o onde estava. «When done» pode ser alterado durante o processamento. Ao processar abre-se o primeiro separador e não se pode mudar de separador; em baixo só funcionam «⏸ Pause», «Cancel», «When done» e «Preview», e tudo o resto fica esbatido até terminar. A barra de progresso mostra o nome do ficheiro que está a ser criado. No nome do ficheiro, os «:» do título passam a « - » (o Windows não os aceita).
 • Blu-ray: o idioma de cada faixa de áudio e de cada legenda é lido da lista de reprodução do disco (os ficheiros .m2ts não o trazem).
 • Enquanto trabalha (processar, combinar, ripar, extrair, criar ISO...), o PC não entra em suspensão; o ecrã pode desligar-se na mesma.
 • «➖ Delete subtitle» (separador Subtitles) retira a legenda selecionada, do vídeo ou adicionada: não sai no ficheiro processado e o original não é alterado.
 • «Combine videos» (ao lado de «Add to queue») junta partes de vários vídeos num só, com o tamanho do primeiro; «Match color and brightness» mede cada parte e ajusta-a ao primeiro. Com a imagem e «Start here» / «End here» marca-se cada parte sem trabalhar às cegas. Leva as faixas de áudio marcadas de cada vídeo (ou a escolhida em «Audio of this part») e as suas legendas de texto marcadas (as de imagem não se podem juntar). O resultado entra na lista de vídeos, tal como um vídeo com partes ao terminar. O vídeo de cada parte escolhe-se na própria janela («Video:» e «➕ Add»). As setas ← → do teclado avançam uma imagem por toque e, mantidas, cada vez mais depressa. «Set» aplica o início e o fim escritos à parte escolhida; «↺ Reset» esvazia a lista de partes; ↶ ↷ (ou Ctrl+Z / Ctrl+Y) desfazem e refazem.
 • «🎵 AudioProcesador» (em cima, depois de «Create ISO»): passa os ficheiros selecionados da lista (ou todos) para o Jmg AudioProcesador. Se estiver aberto, vão para a lista dele; se não, abre-se com eles. Se não o encontrar, pede-lhe que o procure uma vez. Depois, este programa fecha-se (os dois não ficam abertos ao mesmo tempo). As definições de áudio de cada faixa que os dois programas têm (volumes, Presence, equalizador, separação, gama dinâmica, sincronia e formato) também passam. Sem ficheiros, apenas muda para o outro programa.
-• Todos os controlos deslizantes se movem com as setas do teclado (clique antes no controlo). Os separadores ganham sozinhos a altura que precisam.
+• Todos os controlos deslizantes se movem com as setas do teclado (clique antes no controlo). Os separadores ganham sozinhos a altura que precisam. ↑ e ↓ não mudam o valor: passam para o controlo de cima ou de baixo.
 
 FFMPEG E LICENÇA
 Usa FFmpeg (ffmpeg.org, compilação de BtbN) com licença GNU GPL v3.
@@ -10477,7 +11425,7 @@ AYUDA["zh"]="""JMG VIDEOENCODER · 帮助
 
 音频
 • 视频的所有音轨：可以调整顺序（⬆ ⬇）、语言、标题、默认音轨，并去掉不需要的音轨（双击）。
-• 编码：Passthrough（不改动）、AC3、E-AC3、DTS、AAC、MP3（仅立体声：5.1 会缩混为立体声）、FLAC 和 Opus。「Aften Dolby Digital」（默认）用 Aften 编码 AC3，对动态范围大的影片效果更好；「AC3 · FFmpeg」用 FFmpeg。其设置在「⚙ Aften...」中，与其他格式相同（默认启用块切换和固定全带宽）：CBR 或 VBR、带宽、精度、滤波器、动态范围（DRC 和对白电平）以及供功放使用的码流信息（Dolby Surround EX、Dolby Headphone、A/D 转换器 Standard 或 HDCD、首选下混及其电平）。并非所有设备都能读取 VBR 的 AC3。
+• 编码：Passthrough（不改动）、AC3、E-AC3、DTS、AAC、MP3（仅立体声：5.1 会缩混为立体声）、FLAC 和 Opus。「Aften Dolby Digital」（默认）用 Aften 编码 AC3，对动态范围大的影片效果更好；「AC3 · FFmpeg」用 FFmpeg。其设置在「⚙ Aften...」中，与其他格式相同（默认启用块切换和固定全带宽）：CBR 或 VBR、带宽、精度、滤波器、动态范围（DRC 和对白电平）以及供功放使用的码流信息（Dolby Surround EX、Dolby Headphone、A/D 转换器 Standard 或 HDCD、首选下混及其电平）。并非所有设备都能读取 VBR 的 AC3。新功能：每条音轨的「Channels:」（Original、7.1、7.0、6.1、6.0、5.1、5.0、2.0 或 1.0，只显示适合该音轨且编码器能正确处理的）；7.1 音轨中侧环绕（SL、SR）有自己的音量。使用 AC3、E-AC3、DTS 或 TrueHD 时输出为 5.1，表格会显示（「7.1 → 5.1」）。
 • 「Dynamic processing」（来自 Jmg AudioProcesador，不含 Azid；取代原来的「Dynamic range / Compression」）：位于「Visual / Waves」（Audio 选项卡）中「Presence」的右侧，可在波形上看到效果。模式：0 = 关闭 · 1 Lift：提升轻声 · 2 Impact：让响亮的声音更突出 · 3 两者兼有。三个组，每组 0 到 15（0 = 无效果）：前置和环绕、中置、低音炮（若使用 Double Bass，低音炮最好设为 0）。「Limiter ceiling」：任何峰值都不会超过该电平；「No limit」在效果调得很大时可能削波。其「Auto」会测量影片的动态范围：不需要时保持关闭；否则按你选择的模式设置前置和环绕的强度（不会改变模式；中置是参考，不会改动）。传到 Jmg AudioProcesador 和传回时保持不变。其右侧是「Channel separation」（-15 到 +15）：增加或减少左右之间、前后之间的分离度，而不提高音量。其「Auto」会测量影片的分离度，并根据影片的激烈程度设置合适的值（动作片多一些，平静的影片少一些）；中置从不改动。「Presence」的「Auto」以中置为参考（不会提高人声：若中置偏低，就降低其他声道），每声道音量的「Auto」会把前置和环绕调到中置的电平（升高或降低，最多 6 dB），并让低音炮比其他声道稍低。建议倒数第二步调整 Channel separation，最后调整每声道音量。精细调整，步长为 1：Presence、Channel separation 和均衡器为 -15 到 +15；Dynamic processing 为 0 到 15；Double Bass 为 0 到 6。模式 3 中，弱音的提升是强音的一半（强音提升 6 dB 时，弱音提升 3 dB）。每组有自己的模式：前置和后置一组，中置一组；低音炮不处理（不被污染）。在它的「⚙」中，每个模式（1、2、3）各有一套设置。没有视频时不会打开。在你调高其中一个滑块之前，「⚙」不可用。默认情况下，Dynamic processing 的前置和环绕为模式 2，中置为模式 3，滑块为 0。
 • 各声道音量、数字平滑（80、90 年代电影高音过多）和三段均衡器（前置、中置和环绕）。
 • 建议的顺序：先调 Presence 和/或 Dynamic processing，再调其他效果，最后才调 Volume per channel：这样每个声道的音量是在其他所有效果的结果上调整的，控制更精细。
@@ -10501,7 +11449,7 @@ AYUDA["zh"]="""JMG VIDEOENCODER · 帮助
 
 高级选项
 • 视频 · 「More options」（Video 选项卡）：在窗口内打开，带「Back」按钮。上方是处理前后的画面；下方是滑块（点击后用 ← → 逐帧移动；按住 Shift 逐秒移动）、分段剪切（多个片段合并成一个视频）、图像（亮度、对比度、饱和度、色调、锐度和降噪）以及黑边（添加视频时自动检测）。图像中的「Auto」会测量影片并给出建议值（再按一次 = 全部归 0）；如果不满意，可以手动微调。
-• 「▶ Original」或「▶ With the settings」从滑块所在位置打开一个带声音的视频窗口：原始的或应用设置后的，使用第一条包含的音轨，多声道或立体声。
+• 「▶ Visualize」（More options）从滑块所在位置打开带声音的视频窗口：左边是处理前（原片），右边是处理后（应用画面设置），都是动态画面，各自保持比例，使用第一条包含的音轨，多声道或立体声。双击两张图片之一效果相同；⏹ 或窗口的 X 可关闭。
 • 音频 · 「Visual / Waves」（Audio 选项卡）：所选片段（前 5、10 或 30 分钟，或整个文件）处理前后每个声道的波形，与 Jmg AudioProcesador 相同。点击波形 = 从该处试听。第一次带着某条音轨进入时波形会自动生成，之后按「🔄 Generate visualization」才会生成；每个声道以填充方式显示，并标出 dBFS 峰值，「Zoom」可放大较弱的波形。「Detail」（x1-x1024）以更高分辨率显示波形；可用 Shift + 滚轮或下方的滚动条移动，播放时视图会跟随红线。两种缩放：↕「Zoom」（波形高度，x1-x16）和 ↔「Detail」（时间，x1-x1024）；选中想要的一种，鼠标滚轮即可放大或缩小。为了更快，它把「之后」分给处理器的各个核心（最多同时 8 段）；结果与一次计算相同。
 • 效果是叠加的：「After」包含该音轨的所有效果。这里还有 Presence（人声、环境、效果和低音炮）及其「Auto」。Undo 和 Redo 仍在底部。
 
@@ -10527,13 +11475,36 @@ AYUDA["zh"]="""JMG VIDEOENCODER · 帮助
 • DVD（VIDEO_TS 文件夹或 .iso 镜像）：音轨和字幕的语言读取自光盘的 .IFO 文件（.VOB 文件中没有）。
 • 「Visual / Waves」：Dynamic processing 有自己的「⚙」（阈值、启动、释放、拐点和限幅器），带「Default」；双击滑块 = 初始值，方向键 = 逐步调整。下方不再显示说明（波形更高），用滚轮缩放时声道名称也不再移动。鼠标悬停在按钮上时，只有文字变绿。
 • 「Visual / Waves」分辨率更高：细节提高四倍，「Detail」可达 x1024（也可用鼠标滚轮）。
-• «🔍 View large»（或双击两张图片之一）：以实际大小并排显示编码前后，便于查看细节。拖动可移动（两张同时移动）；鼠标滚轮缩放（x1-x4）；Esc 关闭。
 • 「Encode with」：「CPU」（处理器）。在「Visual / Waves」中调整效果会停止播放；按「🔄 Generate visualization」查看更改后的波形，按 ▶ 试听。图像「Auto」把色调保持为 0，取消后全部回到 0。悬浮说明几秒后会自动消失。
 • 充分利用处理器：每条重新编码的音轨都在自己的 FFmpeg 线程中处理（以前全部在一个线程里），多条音轨可同时处理。
 • 「Preview」（底部，紧接在处理按钮之后）：从编码当前所在位置开始，实时（带声音）并排显示原片（左）和按你的设置（编码器、质量、分辨率、画面）编码后的视频（右），大小相同。窗口可以最大化（双击 = 全屏）以查看细节；按 Esc 或再次点击「Preview」即可关闭。仅在编码视频时可用（音频步骤时不可用），显示正在编码的视频。设置较慢时，速度取决于处理器的编码速度。
 • 「Save preset」保存所选视频的全部设置：视频、音频（每条音轨及其编码器和效果）、字幕、封面和输出。「Load preset」按顺序逐条音轨应用到所选视频。每部影片特有的内容不会保存：分段剪切、黑边裁剪、延迟、分段同步和名称。「Load preset」和「Save preset」会打开共用文件夹并列出其中的预设：选择一个（保存时输入名称），然后按「OK」。在任何文本框（名称、标题、预设名称……）中，按鼠标右键可剪切、复制、粘贴和全选。
 • 预设由 Jmg AudioProcesador 和 Jmg VideoEncoder 共用（同一个文件夹）：每个程序应用自己的部分；音频设置可在两者之间通用，在 Jmg AudioProcesador 中视频和字幕设置不起作用。
 • 在两个程序之间传递文件时，已添加的文件到达后也会自动添加（带着它们的音频设置）。
+• 7.1：所有效果（Presence、Dynamic processing、EQ、平滑、声道分离、Double Bass）也作用于侧置声道 SL/SR，它们有自己的音量；5.1 音轨时这些滑块显示为灰色。Dynamic processing 的「Front/rear/side」：5.1 时作用于前置和后置，7.1 时也作用于侧置。在两个程序之间传递文件时，所选的输出声道（「Channels:」）也会一起传递（如果音轨和编码器支持）。
+• 3D → 2D（Video 选项卡，「Black bars」下方）：如果视频是单帧 3D（左右或上下，全分辨率或半分辨率），程序会显示出来，并可勾选「3D → 2D」：输出为普通视频，使用左眼画面全屏，文件标记为普通视频（3D 电视不会把它分开）。半分辨率（Half-SBS）时每只眼睛只有一半的水平细节。不勾选则保持 3D。需要重新编码视频。
+• 3-12：Video 选项卡，Picture：「Aspect ratio」。Auto 保持原片的比例；16:9、4:3、1.85:1、2.39:1、21:9 或 1:1 改变画面显示的形状，不裁剪也不加黑边，需要重新编码。「Visual / Waves」现在可用于 3D 视频（如 The Mummy 3D；以前会一直计算）。使用「3D → 2D」时的实时预览不再被拉伸：左边是原片的左眼画面。
+• 3-12（下午）：「Visual / Waves」顶部显示音轨时长，播放时显示当前位置。播放时在 Multichannel 和 Stereo 之间切换，会以新的输出从同一位置继续。头部没有时长的单独音轨（例如 DTS-HD MA 的 .dts）现在也能测出时长。窗口放大和缩小更慢、更平滑，所有控件在鼠标悬停时都有说明。
+• 3-12（晚上）：进入「More options」或「Visual / Waves」时，如果内容放不下，窗口会平滑地放大到所需大小（不超出屏幕）；点「Back」后恢复原来的大小和位置。
+• 4-12：音频和画面的「Auto」按钮更加稳妥：只校正测得差距的一部分，上限也更低（宁可不足，不要过头）；想要更多，可以手动调高。动态处理现在有四组：前置、后置/侧置、中置和低音炮。手动拉低的标签页会停在原处，直到切换标签页。「Visual / Waves」中的「peak … dBFS」标签不再被截断。GPU 编码支持 NVIDIA、AMD 和 Intel。
+• 4-12：「Combine videos」分步进行：1 片段，2 每段的开始和结束，3 输出。在「Output video」中选择编码（与视频 1 相同、H.265、H.264 或 AV1）或「Passthrough」：不重新编码，快速无损，适用于同一部电影或相同视频的片段（在最近的关键帧处剪切，输出为 MKV）。窗口更大，并有自己的进度条。
+• 4-12 下午：「Combine videos」合并时窗口保持不动（只有进度条和「Cancel」可用）；合并完成后按钮变灰，直到你更改某项。「动态处理」中后置和侧置声道有自己的模式，默认 2。移动面板分隔条后，它会停在你放的位置。
+• 4-12 晚上：「Combine videos」中「🌗 Fade between parts」（默认勾选）在每个剪切处用半秒淡入淡出黑场；「💬 Subtitles」选择要包含的字幕（默认全部）；「Match color and brightness」默认不勾选；DVD 720x576 16:9 片段保持正确比例；文件名为「Combined video」；不再有「✔ Set」：开始和结束随画面自动设置，手动输入后按回车。信息小窗口点「Close」立即关闭。
+• 4-12 晚上：「Combine videos」需要列表中至少有两个视频；只剪一个视频请用「More options」中的剪切。「Output video」还提供 ProRes 422 HQ 和 DNxHR HQ，视觉无损，便于继续编辑，音频为 PCM 24 位。「💬 Subtitles」位于「Audio of this part」旁边。
+• 4-12 晚上：「Combine videos」中「➕ Add all」一次加入列表中的所有视频，例如一部剧的各集；「➕ Add to the list」（勾选）决定合并后的视频是否加入列表；「🔍 Upscale to the largest resolution」（不勾选）把较小的片段放大到最大视频的尺寸；不勾选时按第一个视频的尺寸输出。合并时片段列表也无法操作。
+• 4-12 晚上：在「🔧 More options」中，「处理」和「重置」在返回前不可用。剪切时，「⏮ Start here」把起点设在预览位置，「End here ⏭」设置终点并自动加入片段，与「Combine videos」相同。回到主窗口后，「🔧 More options」旁会显示「✂ Trim: N parts · 时长」。
+• 4-12 晚上：在「🔧 More options」中有两个或更多片段时，「🌗 Fade between parts」（勾选，与「Combine videos」相同）会在片段连接处为画面和所有音轨的声音加上半秒淡出到黑场。仅在重新编码视频时有效：Passthrough 不处理画面，该选项会关闭。字幕跟随每个片段，被删去部分的字幕不会出现。处理时「⏸ 暂停」从一开始就可用。
+• 5-12：在同步中，「Compare with」列出所有其他音轨，默认是原始语言的音轨，所选的会保持不变。在「Combine videos」中，当片段来自同一部影片或相同视频时，默认输出为 Passthrough；否则为「Like video 1」。在「输出」标签页中，已更改项目的标题变为绿色。
+• 5-12 下午：在网络封面窗口中，鼠标滚轮现在可以滚动海报。
+• 6-12 下午：↑ 和 ↓ 跳到上方或下方的滑块，← → 改变数值；处理期间，被禁用的按钮不再显示说明。
+• 7-12：「Combine videos」有自己的「When done」（无操作、退出、关机或睡眠），合并时可更改；窗口打开期间，主窗口的那个处于关闭状态。从文件添加的文本字幕也会合并；如果视频的字幕是图像字幕（PGS / DVD），会提示。从 0:00:00 开始的片段显示为已标记。来自其他文件的音轨以其编码和码率命名（「EAC3 640 kbps」；无损只写编码）。预设列表中右键：复制名称、粘贴名称和删除预设；文本框中也有「Delete」。
+• 6-12 晚：画面「Hue」现在是像电视那样的色调：向左更绿，向右更红（以前是旋转所有颜色）。很敏感：通常 1 到 2 格就够。「Auto」根据肤色测量，最多建议 ±2。
+• 6-12 晚：「输出」选项卡：每个标题只因自己的选项变绿（以前有的会因下面一节而变绿）。
+• 7-12 检查：「合并视频」中「结束于此」会重新填写结束框；来自其他文件并重新压缩的音轨使用输出的名称；6.1 音轨转 AAC 时保留低音炮；没有效果时立体声对比试听也能用；「合并视频」支持 3D H.264 视频。
+• 7-12：合并窗口中，「完成后」在右侧（与主窗口一致），按钮在左侧。
+• 7-12：视频、音频和字幕选项卡：滑块宽了很多，数值框总是紧挨着它的滑块（同步的延迟也是）。「各声道音量」只显示缩写（FL、FR、FC...）：鼠标悬停时显示全名。
+• 7-12：标签后面不再带「:」（语言、编解码器、声道、分辨率...）：更简洁。
+• 7-12：「更多选项」：图像滑块也宽了很多。
 • 正在进行的操作（生成、试听、播放、预览）会显示为绿色。 暂停时，「Resume」（在 Jmg VideoEncoder 中为 ⏸）保持绿色。
 • 编码时，如果可以，视频由显卡解码（处理器留给编码器）；处理器编码器使用全部核心。
 • 「Visual / Waves」：第一次带着某条音轨进入时波形会自动生成，之后按「🔄 Generate visualization」才会生成（更改设置时，播放会停止并给出提示）。开始时「Zoom」为 x1。细节：「Detail」可达 x1024；从 x64 起，所见部分按全部采样读取（处理前取自文件，处理后带效果）。
@@ -10546,14 +11517,14 @@ AYUDA["zh"]="""JMG VIDEOENCODER · 帮助
 • 字幕 ·「Burn into the picture」：将所选字幕直接绘制到视频画面中；在任何设备上都能看到，但之后无法去除。只能选一条，且必须重新编码视频（若为 Passthrough，会改为 H.265）。文本字幕（SRT、ASS）绘制在最终画面上；图像字幕（PGS、DVD）绘制在原始画面上（去除黑边时，黑边中的内容会被裁掉）。
 • 「Edit/Log」记录发生的一切；「Show the FFmpeg command」显示当前视频的确切命令。
 • 程序启动时每天一次在 GitHub 上检查是否有新版本，并询问是否打开下载页面。它不会自行下载或安装任何东西。
-• 每 45 天，打开程序时会显示 5 秒钟的提示，提醒您可以支持本项目；它会自动关闭，如果点击了支持链接（在提示中或在「About」中），就不会再出现。
+• 这个程序花费了我们巨大的心血。我们一直在不断更新：添加新功能、修复错误，为您提供当今尽可能多的音频和视频工具。它就像商业软件，但完全免费。我们的承诺是让您的视频和音频达到最佳效果。如果您觉得这份努力值得回报，欢迎捐款。非常感谢。
 • 「⏸ Pause」（在 PROCESS 旁）暂停处理而不丢失任何内容，「▶ Resume」从中断处继续。处理过程中可以更改「When done」。开始处理时会打开第一个选项卡，且不能切换选项卡；底部只有「⏸ Pause」、「Cancel」、「When done」和「Preview」可用，其余内容在处理结束前都会变暗。进度条显示正在生成的文件名。文件名中标题里的「:」会变成「 - 」（Windows 不允许使用「:」）。
 • 蓝光：每条音轨和每个字幕的语言从光盘的播放列表中读取（.m2ts 文件本身不带语言信息）。
 • 程序工作时（处理、合并、抓取、提取、创建 ISO……），电脑不会进入睡眠；屏幕仍可以关闭。
 • 「➖ Delete subtitle」（「Subtitles」选项卡）删除所选字幕（视频自带的或添加的）：处理后的文件中不再包含它，原文件不受影响。
 • 「Combine videos」（在「Add to queue」旁边）把多个视频的片段合并成一个，大小与第一个相同；「Match color and brightness」会测量每个片段并按第一个调整。借助画面以及「Start here」/「End here」可以看着标记每个片段。会带上每个视频已勾选的音轨（或在「Audio of this part」中选择的音轨）和已勾选的文字字幕（图像字幕无法合并）。结果会加入视频列表，与处理完的分段视频一样。每个片段的视频在该窗口中选择（「Video:」和「➕ Add」）。键盘方向键 ← → 每按一次前进一帧，按住则越来越快。「Set」把输入的开始和结束应用到所选片段；「↺ Reset」清空片段列表；↶ ↷（或 Ctrl+Z / Ctrl+Y）撤销和重做。
 • 「🎵 AudioProcesador」（顶部「Create ISO」之后）：把列表中选中的文件（或全部）交给 Jmg AudioProcesador。如果它已打开，文件会加入它的列表；否则会用这些文件打开它。如果找不到，会请您手动查找一次。之后本程序会关闭（两个程序不会同时开着）。两个程序共有的每条音轨的音频设置（音量、Presence、均衡器、声道分离、动态范围、同步和格式）也会一起传过去。 没有文件时，只是切换到另一个程序。
-• 所有滑块都可以用键盘方向键移动（先点击滑块）。各选项卡会自动获得所需的高度。
+• 所有滑块都可以用键盘方向键移动（先点击滑块）。各选项卡会自动获得所需的高度。 ↑ 和 ↓ 不改变数值：它们会跳到上方或下方的滑块。
 
 FFMPEG 与许可证
 使用 FFmpeg（ffmpeg.org，BtbN 版本），许可证为 GNU GPL v3。
@@ -10582,7 +11553,7 @@ AYUDA["ja"]="""JMG VIDEOENCODER · ヘルプ
 
 音声
 • 動画のすべてのトラック：順番（⬆ ⬇）、言語、タイトル、既定のトラックを変更でき、不要なものを外せます（ダブルクリック）。
-• コーデック：Passthrough（そのまま）、AC3、E-AC3、DTS、AAC、MP3（ステレオのみ：5.1 はステレオにダウンミックス）、FLAC、Opus。「Aften Dolby Digital」（既定）は Aften で AC3 を作り、ダイナミックレンジの大きい映画で優れます。「AC3 · FFmpeg」は FFmpeg です。設定はほかの形式と同じく「⚙ Aften...」から（初期値はブロック切り替えと固定・全帯域）：CBR/VBR、帯域幅、精度、フィルター、ダイナミックレンジ（DRC と台詞レベル）、アンプ向けのビットストリーム情報（Dolby Surround EX、Dolby Headphone、A/D コンバーター Standard または HDCD、推奨ダウンミックスとそのレベル）。VBR の AC3 はすべての機器で再生できるわけではありません。
+• コーデック：Passthrough（そのまま）、AC3、E-AC3、DTS、AAC、MP3（ステレオのみ：5.1 はステレオにダウンミックス）、FLAC、Opus。「Aften Dolby Digital」（既定）は Aften で AC3 を作り、ダイナミックレンジの大きい映画で優れます。「AC3 · FFmpeg」は FFmpeg です。設定はほかの形式と同じく「⚙ Aften...」から（初期値はブロック切り替えと固定・全帯域）：CBR/VBR、帯域幅、精度、フィルター、ダイナミックレンジ（DRC と台詞レベル）、アンプ向けのビットストリーム情報（Dolby Surround EX、Dolby Headphone、A/D コンバーター Standard または HDCD、推奨ダウンミックスとそのレベル）。VBR の AC3 はすべての機器で再生できるわけではありません。新機能：各トラックの「Channels:」（Original、7.1、7.0、6.1、6.0、5.1、5.0、2.0、1.0。トラックに収まり、コーデックが正しく扱えるものだけ）。7.1 ではサイド（SL、SR）に専用の音量があります。AC3、E-AC3、DTS、TrueHD では 5.1 で出力され、表に表示されます（「7.1 → 5.1」）。
 • 「Dynamic processing」（Jmg AudioProcesador と同じもの。Azid なし。以前の「Dynamic range / Compression」に代わるもの）：「Visual / Waves」（Audio タブ）の「Presence」の右にあり、効果を波形で確認できます。モード：0 = オフ · 1 Lift：小さい音を持ち上げる · 2 Impact：大きい音を際立たせる · 3 両方。3 つのグループ、それぞれ 0〜15（0 = 効果なし）：フロントとサラウンド、センター、サブウーファー（Double Bass を使う場合、サブウーファーは 0 がおすすめ）。「Limiter ceiling」：どのピークもそのレベルを超えません。「No limit」は効果を大きくすると歪むことがあります。「Auto」は映画のダイナミックレンジを測定し、不要ならオフのまま、必要なら選んだモードのまま、フロントとサラウンドの強さを設定します（モードは変えません。センターは基準なので変更しません）。Jmg AudioProcesador へもそのまま渡り、そのまま戻ります。その右の「Channel separation」（-15〜+15）：音量を上げずに、左右と前後の分離を増減します。その「Auto」は映画の分離を測り、動きの多さに合わせて設定します（アクションは多め、静かな映画は少なめ）。センターは変更しません。「Presence」の「Auto」はセンターを基準にし（声は上げません。センターが小さい場合は他を下げます）、チャンネル別音量の「Auto」はフロントとサラウンドをセンターと同じレベルにし（上げ下げは最大 6 dB）、サブウーファーはほかより少し下にします。Channel separation は最後から 2 番目、チャンネル別音量は最後に調整することをおすすめします。細かい調整（1 刻み）：Presence、Channel separation、イコライザーは -15〜+15、Dynamic processing は 0〜15、Double Bass は 0〜6。モード 3 では、小さな音の上がり幅は大きな音の半分です（大きな音が 6 dB 上がると、小さな音は 3 dB）。グループごとにモードがあります。フロントとリアで 1 つ、センターで 1 つ。サブウーファーは処理しません（汚さないため）。その「⚙」では、モードごと（1、2、3）に設定があります。動画がないと開きません。「⚙」は、スライダーのどれかを上げるまで使えません。既定では、Dynamic processing はフロントとサラウンドがモード 2、センターがモード 3 で、スライダーは 0 です。
 • チャンネルごとの音量、デジタルスムージング（80〜90 年代の映画の高音過多）、3 バンドイコライザー（フロント、センター、サラウンド）。
 • おすすめの順番：まず Presence や Dynamic processing、次にその他のエフェクト、最後に必ず Volume per channel。こうすると各チャンネルの音量を他のすべての効果をかけた結果に合わせて、より細かく調整できます。
@@ -10606,7 +11577,7 @@ AYUDA["ja"]="""JMG VIDEOENCODER · ヘルプ
 
 詳細オプション
 • 動画 · 「More options」（Video タブ）：ウィンドウ内に開き、「Back」で戻ります。上に処理前と処理後のフレーム、下にバー（クリックして ← → で 1 フレームずつ、Shift で 1 秒ずつ）、区間カット（複数の区間は 1 本の動画につながります）、画像（明るさ、コントラスト、彩度、色相、シャープネス、ノイズ除去）、黒帯（動画を追加したときに自動で探します）があります。画像の「Auto」は映画を測定して値を提案します（もう一度押す = すべて 0 に戻る）。仕上がりが気に入らなければ手で調整してください。
-• 「▶ Original」または「▶ With the settings」はバーの位置から音声付きの動画ウィンドウを開きます：元のもの、または設定を適用したもの。最初に含まれる音声トラックを使い、マルチチャンネルまたはステレオで再生します。
+• 「▶ Visualize」（More options）はバーの位置から音声付きの動画ウィンドウを開きます。左が処理前（元の映像）、右が処理後（画像設定を適用）で、どちらも動画で、それぞれの比率のまま、最初に含めた音声トラックをマルチチャンネルまたはステレオで再生します。2 つの画像のどちらかをダブルクリックしても同じです。⏹ またはウィンドウの X で閉じます。
 • 音声 · 「Visual / Waves」（Audio タブ）：選んだ区間（最初の 5・10・30 分、またはファイル全体）の各チャンネルの波形を、処理前と処理後で表示します。Jmg AudioProcesador と同じです。波形をクリック = そこから試聴。トラックで初めて入ったときは波形が自動で作成され、その後は「🔄 Generate visualization」を押したときに作成されます。各チャンネルは塗りつぶしで表示され、ピーク (dBFS) も示します。「Zoom」で小さな波形を拡大できます。「Detail」（x1-x1024）で波形をより細かく表示します。Shift + ホイールまたは下のバーで移動でき、再生中は表示が赤い線を追います。ズームは 2 種類：↕「Zoom」（波形の高さ、x1-x16）と ↔「Detail」（時間、x1-x1024）。使いたい方を選ぶと、マウスホイールで拡大・縮小できます。速くするため、「後」をプロセッサーのコアに分けます（最大8区間を同時に）。結果は1回で計算した場合と同じです。
 • 効果は積み重なります：「After」にはトラックのすべての効果が入ります。ここには Presence（声、環境音、効果音、サブウーファー）とその「Auto」もあります。Undo と Redo は下にあります。
 
@@ -10632,13 +11603,36 @@ AYUDA["ja"]="""JMG VIDEOENCODER · ヘルプ
 • DVD（VIDEO_TS フォルダーまたは .iso イメージ）：音声トラックと字幕の言語は、ディスクの .IFO ファイルから読み取ります（.VOB には含まれていません）。
 • 「Visual / Waves」：Dynamic processing に「⚙」（しきい値、アタック、リリース、ニー、リミッター）と「Default」があります。スライダーのダブルクリック = 初期値、矢印 = 1 段ずつ。下の説明はなくなり（波形が高くなります）、ホイールでズームしてもチャンネル名が動かなくなりました。ボタンにマウスを重ねると、文字だけが緑になります。
 • 「Visual / Waves」の解像度アップ：細かさ 4 倍、「Detail」は x1024 まで（マウスホイールでも）。
-• «🔍 View large»（または 2 つの画像のどちらかをダブルクリック）：前後を実寸で横に並べて表示し、細部を確認できます。ドラッグで移動（両方が一緒に動きます）、マウスホイールでズーム（x1-x4）、Esc で閉じます。
 • 「Encode with」：「CPU」（プロセッサー）。「Visual / Waves」でエフェクトに触れると再生が止まります。「🔄 Generate visualization」で変更後の波形を表示し、▶ で試聴できます。画像の「Auto」は色合いを 0 のままにし、解除するとすべて 0 に戻ります。ツールチップは数秒で自動的に消えます。
 • プロセッサーをフル活用：再エンコードする音声トラックはそれぞれ専用の FFmpeg スレッドで処理されます（以前は 1 つにまとめていました）。複数のトラックを同時に処理できます。
 • 「Preview」（下部、処理ボタンのすぐ後）：エンコードが進んでいる位置から、左に元の映像、右に設定（コーデック・画質・解像度・画像）でエンコードした映像を同じ大きさで、音声付きのリアルタイムで表示します。ウィンドウは最大化でき（ダブルクリック = 全画面）、細部を確認できます。Esc か「Preview」をもう一度クリックすると閉じます。ビデオのエンコード中のみ使え（オーディオの段階では使えません）、エンコード中のビデオを表示します。重い設定ではプロセッサーのエンコード速度に合わせて再生されます。
 • 「Save preset」は選んだビデオのすべての設定（ビデオ、オーディオ（各トラックのコーデックとエフェクト）、字幕、カバー、出力）を保存します。「Load preset」は選んだビデオにトラックごと順番に適用します。各映画固有のもの（区間カット、黒帯のクロップ、ディレイ、区間ごとの同期、名前）は保存されません。「Load preset」と「Save preset」は共通フォルダーとそのプリセットを開きます。1 つ選び（保存するときは名前を入力し）、「OK」を押します。どのテキストボックス（名前、タイトル、プリセット名など）でも、右クリックで切り取り・コピー・貼り付け・すべて選択ができます。
 • プリセットは Jmg AudioProcesador と Jmg VideoEncoder で共通です（同じフォルダー）。各プログラムは自分の部分を適用し、オーディオは両方で使えます。Jmg AudioProcesador ではビデオと字幕の設定は影響しません。
 • ファイルをもう一方のプログラムに渡すと、追加済みのものは追加された状態で届きます（オーディオ設定も一緒に）。
+• 7.1：すべてのエフェクト（Presence、Dynamic processing、EQ、スムージング、セパレーション、Double Bass）はサイドチャンネル SL/SR にも効き、SL/SR には専用の音量があります。5.1 のトラックではそれらのスライダーはグレー表示です。Dynamic processing の「Front/rear/side」：5.1 ではフロントとリア、7.1 ではサイドにも効きます。ファイルをもう一方のプログラムに渡すと、選んだ出力チャンネル（「Channels:」）も一緒に渡ります（トラックとコーデックが対応している場合）。
+• 3D → 2D（Video タブ、「Black bars」の下）：映像が 1 フレームに収められた 3D（サイドバイサイドまたはトップアンドボトム、フル解像度またはハーフ解像度）の場合はそう表示され、「3D → 2D」にチェックできます。左目の映像を全画面にした通常の映像になり、ファイルも通常として記録されます（3D テレビで分割されません）。ハーフ解像度（Half-SBS）では片目あたり水平方向の精細さが半分です。チェックしなければ 3D のままです。映像の再エンコードが必要です。
+• 3-12：Video タブの Picture に「Aspect ratio」を追加。Auto は元の比率のまま。16:9、4:3、1.85:1、2.39:1、21:9、1:1 は切り取りや黒帯の追加なしに表示される形を変え、再エンコードが必要です。「Visual / Waves」が 3D 映像（The Mummy 3D など。以前は計算が終わりませんでした）でも動作します。「3D → 2D」のリアルタイムプレビューが横に引き伸ばされなくなりました。左は元の映像の左目です。
+• 3-12（午後）：「Visual / Waves」の上部にトラックの長さと、再生中は現在位置を表示します。再生中に Multichannel と Stereo を切り替えると、同じ位置から新しい出力で続きます。ヘッダーに長さのない単体トラック（例：DTS-HD MA の .dts）も測れるようになりました。ウィンドウの拡大・縮小がよりゆっくり滑らかになり、すべての項目にマウスを重ねると説明が出ます。
+• 3-12（夜）：「More options」や「Visual / Waves」に入ったとき、内容が収まらなければウィンドウが必要なだけ滑らかに広がります（画面からははみ出しません）。「Back」で元の大きさと位置に戻ります。
+• 4-12：音声と映像の「Auto」ボタンはより控えめになりました。測定した差の一部だけを補正し、上限も低くしています（やり過ぎるより控えめに）。もっと欲しい場合は手動で上げてください。ダイナミック処理はフロント、リア/サイド、センター、サブウーファーの 4 グループになりました。手で下げたタブはタブを切り替えるまでその位置にとどまります。「Visual / Waves」の「peak … dBFS」ラベルが切れなくなりました。GPU エンコードは NVIDIA、AMD、Intel に対応します。
+• 4-12：「Combine videos」は段階的に：1 区間、2 それぞれの開始と終了、3 出力。「Output video」でコーデック（ビデオ 1 と同じ、H.265、H.264、AV1）または「Passthrough」を選びます。Passthrough は再エンコードなしで速く無劣化、同じ映画または同じ形式の動画の区間向けです（最も近いキーフレームで切り、MKV で出力）。ウィンドウが大きくなり、専用の進行バーがあります。
+• 4-12 午後：「Combine videos」では結合中ウィンドウが止まり（進行バーと「Cancel」だけ）、結合後は何かを変えるまでボタンが無効になります。「ダイナミック処理」ではリアとサイドに専用のモードがあり、既定は 2。パネルの区切りを動かすと、その位置にとどまります。
+• 4-12 夜：「Combine videos」で「🌗 Fade between parts」（オン）は各カットを半秒で黒にフェードします。「💬 Subtitles」で入れる字幕を選びます（既定はすべて）。「Match color and brightness」は最初オフ。DVD 720x576 16:9 の区間も正しい比率になります。ファイル名は「Combined video」。「✔ Set」はなくなり、開始と終了は映像で自動的に、入力した場合は Enter で設定されます。情報の小さなウィンドウは「Close」ですぐ閉じます。
+• 4-12 夜：「Combine videos」にはリストに 2 本以上の動画が必要です。1 本だけを切るには「More options」のカットを使います。「Output video」には ProRes 422 HQ と DNxHR HQ もあり、編集を続けるための見た目に劣化のない形式で、音声は PCM 24 ビットです。「💬 Subtitles」は「Audio of this part」の横にあります。
+• 4-12 夜：「Combine videos」で「➕ Add all」はリストのすべての動画を一度に入れます（シリーズの各話など）。「➕ Add to the list」（オン）は結合した動画をリストに入れるかどうか。「🔍 Upscale to the largest resolution」（オフ）は小さい区間を一番大きい動画のサイズに拡大します。オフのときは最初の動画のサイズです。結合中は区間のリストも操作できません。
+• 4-12 夜：「🔧 More options」の中では、戻るまで「処理」と「リセット」は無効です。カットでは「⏮ Start here」がプレビュー位置を開始点にし、「End here ⏭」が終了点を決めて区間を自動で追加します（「Combine videos」と同じ）。メインウィンドウに戻ると、「🔧 More options」の横に「✂ Trim: N parts · 長さ」が表示されます。
+• 4-12 夜：「🔧 More options」で区間が 2 つ以上あるとき、「🌗 Fade between parts」（オン、「Combine videos」と同じ）はつなぎ目に、映像と全トラックの音声に 0.5 秒の黒へのフェードを入れます。映像を再エンコードするときのみ有効で、Passthrough では映像に触れずチェックはオフになります。字幕は各区間に従い、取り除いた部分の字幕は出ません。処理中は「⏸ 一時停止」が最初から使えます。
+• 5-12：同期の「Compare with」には他のすべてのトラックが表示され、既定は元の言語のトラックで、選んだものはそのまま残ります。「Combine videos」では、区間が同じ映画または同一の動画のとき既定の出力は Passthrough、それ以外は「Like video 1」です。「出力」タブでは、変更した項目のタイトルが緑になります。
+• 5-12 午後：ネットのカバー画像ウィンドウで、マウスホイールでポスターをスクロールできるようになりました。
+• 6-12 午後：↑ と ↓ で上または下のスライダーへ移動し、← → で値を変えます。処理中は、無効になったボタンの説明は表示されません。
+• 7-12：「Combine videos」に専用の「When done」（何もしない・終了・PC をシャットダウン・スリープ）。結合中も変更可。このウィンドウが開いている間、メインウィンドウの方はオフ。ファイルから追加したテキスト字幕も結合。動画の字幕が画像（PGS / DVD）ならそう表示。0:00:00 から始まる部分もマーク表示。別ファイルの音声トラックはコーデックとビットレートの名前に（「EAC3 640 kbps」、ロスレスはコーデックのみ）。プリセットの一覧で右クリック：名前をコピー・名前を貼り付け・プリセットを削除。テキスト欄には「Delete」も。
+• 6-12 夜：画像の「Hue」はテレビのような色合いに：左で緑寄り、右で赤寄り（以前は全色を回転）。敏感なので 1〜2 段で十分なことが多い。「Auto」は肌で測り、最大 ±2 を提案。
+• 6-12 夜：「出力」タブ：各見出しは自分のオプションでのみ緑に（以前は下の項目のせいで緑になるものがありました）。
+• 7-12 見直し：「動画を結合」で「ここで終了」が終了欄を再び埋めます；別ファイルの再圧縮トラックは出力の名前に；6.1 トラックの AAC はサブウーファーを保持；効果なしでもステレオ比較試聴が可能；「動画を結合」は 3D H.264 動画に対応。
+• 7-12：結合ウィンドウでは「終了時」をメインウィンドウと同じく右側に、ボタンは左側に。
+• 7-12：ビデオ・オーディオ・字幕タブ：スライダーがかなり幅広になり、値の欄は常にスライダーのすぐ横に（同期のディレイも）。「チャンネル別音量」は略号（FL、FR、FC...）だけ：マウスを重ねると正式名が出ます。
+• 7-12：ラベルの後ろの「:」をなくしました（言語、コーデック、チャンネル、解像度...）：すっきり。
+• 7-12：「その他のオプション」：画像のスライダーもかなり幅広に。
 • 実行中のもの（生成、試聴、再生、プレビュー）は緑色で表示されます。 一時停止中は「Resume」（Jmg VideoEncoder では ⏸）が緑色のままです。
 • エンコード時、可能ならビデオはグラフィックカードでデコードされます（プロセッサーはコーデックに専念）。プロセッサーのコーデックは全コアを使います。
 • 「Visual / Waves」：トラックで初めて入ったときは波形が自動で作成され、その後は「🔄 Generate visualization」を押したときに作成されます（何かを変えると再生が止まり、お知らせが出ます）。「Zoom」は x1 から始まります。細かさ：「Detail」は x1024 まで。x64 からは表示中の部分を全サンプルで読み込み（処理前はファイルから、処理後はエフェクト付きで）。
@@ -10651,14 +11645,14 @@ AYUDA["ja"]="""JMG VIDEOENCODER · ヘルプ
 • 字幕 ·「Burn into the picture」：選んだ字幕を映像に焼き込みます。どの機器でも表示されますが、後から消すことはできません。1 つだけで、映像の再エンコードが必要です（Passthrough の場合は H.265 になります）。テキスト字幕（SRT、ASS）は最終的な画面に、画像字幕（PGS、DVD）は元の画面に描画されます（黒帯を除去すると、帯の中の部分は切れます）。
 • 「Edit/Log」にはすべての記録が残ります。「Show the FFmpeg command」で、現在の動画の正確なコマンドが見られます。
 • 起動時に 1 日 1 回、GitHub で新しいバージョンがあるか確認し、ダウンロードページを開くか尋ねます。自動でダウンロードやインストールはしません。
-• 45 日ごとに、プログラムを開くとプロジェクトを支援できることを知らせるメッセージが 5 秒間表示されます。自動で閉じ、支援リンク（そこか「About」内）をクリックすると二度と表示されません。
+• このプログラムには多大な労力を注いでいます。新しい機能の追加や不具合の修正のために常に更新し、現在利用できる限りの音声・映像ツールをお届けしています。市販のソフトのようでありながら無料です。私たちの約束は、あなたの映像と音声をできる限り良く仕上げることです。この努力に報いる価値があると思われたら、ぜひ寄付をお願いします。ありがとうございます。
 • 「⏸ Pause」（PROCESS の隣）は何も失わずに処理を一時停止し、「▶ Resume」で中断したところから続けます。「When done」は処理中でも変更できます。処理を始めると最初のタブが開き、タブは切り替えられません。下部で使えるのは「⏸ Pause」「Cancel」「When done」「Preview」だけで、それ以外は処理が終わるまで薄く表示されます。進行状況バーには、作成中のファイル名が表示されます。ファイル名では、タイトルの「:」は「 - 」になります（Windows では使えないため）。
 • Blu-ray：各音声トラックと字幕の言語はディスクのプレイリストから読み取ります（.m2ts ファイルには含まれていません）。
 • 作業中（処理、結合、リッピング、抽出、ISO 作成など）は PC がスリープしません。画面はオフになることがあります。
 • 「➖ Delete subtitle」（「Subtitles」タブ）は選択した字幕（動画内のものでも追加したものでも）を取り除きます。処理後のファイルには含まれず、元のファイルは変更されません。
 • 「Combine videos」（「Add to queue」の隣）は複数の動画の区間を 1 本にまとめます。サイズは最初の動画に合わせます。「Match color and brightness」は各区間を測定して最初の区間に合わせます。画像と「Start here」/「End here」で、見ながら各区間を指定できます。各動画のチェックした音声トラック（または「Audio of this part」で選んだもの）とチェックしたテキスト字幕が入ります（画像字幕は結合できません）。結果は、区間指定した動画の処理後と同じく、動画リストに追加されます。各区間の動画はこのウィンドウ内で選びます（「Video:」と「➕ Add」）。キーボードの ← → は 1 回押すごとに 1 フレーム進み、押し続けるとどんどん速くなります。「Set」は入力した開始と終了を選んだ区間に適用し、「↺ Reset」は区間リストを空にし、↶ ↷（または Ctrl+Z / Ctrl+Y）で元に戻す・やり直しができます。
 • 「🎵 AudioProcesador」（上部、「Create ISO」の後ろ）：リストで選んだファイル（またはすべて）を Jmg AudioProcesador に渡します。開いていればそのリストに入り、開いていなければそのファイルで起動します。見つからない場合は一度だけ場所を尋ねます。その後、このプログラムは閉じます（両方が同時に開いたままにはなりません）。両方のプログラムに共通する各トラックの音声設定（音量、Presence、イコライザー、チャンネル分離、ダイナミックレンジ、同期、形式）も一緒に渡されます。 ファイルがないときは、もう一方のプログラムに切り替えるだけです。
-• すべてのスライダーはキーボードの矢印キーで動かせます（先にスライダーをクリック）。各タブは必要な高さに自動で合わせます。
+• すべてのスライダーはキーボードの矢印キーで動かせます（先にスライダーをクリック）。各タブは必要な高さに自動で合わせます。 ↑ と ↓ は値を変えず、上または下のスライダーに移動します。
 
 FFMPEG とライセンス
 FFmpeg（ffmpeg.org、BtbN ビルド）を GNU GPL v3 ライセンスで使用しています。
@@ -10687,7 +11681,7 @@ VIDEO
 
 AUDIO
 • Все дорожки видео: можно менять порядок (⬆ ⬇), язык, название, дорожку по умолчанию и убирать ненужные (двойной щелчок).
-• Кодеки: Passthrough (без изменений), AC3, E-AC3, DTS, AAC, MP3 (только стерео: 5.1 сводится), FLAC и Opus. «Aften Dolby Digital» (по умолчанию, в списке кодеков) делает AC3 через Aften, что даёт лучший динамический диапазон в фильмах, где его много; «AC3 · FFmpeg» — через FFmpeg. Его настройки — через «⚙ Aften...», как у других форматов (по умолчанию block switching и фиксированная полная полоса): CBR или VBR, полоса, точность, фильтры, динамический диапазон (DRC и уровень диалогов) и служебная информация для ресивера (Dolby Surround EX, Dolby Headphone, преобразователь Standard или HDCD, предпочитаемый даунмикс и его уровни). Не каждое устройство читает AC3 с VBR.
+• Кодеки: Passthrough (без изменений), AC3, E-AC3, DTS, AAC, MP3 (только стерео: 5.1 сводится), FLAC и Opus. «Aften Dolby Digital» (по умолчанию, в списке кодеков) делает AC3 через Aften, что даёт лучший динамический диапазон в фильмах, где его много; «AC3 · FFmpeg» — через FFmpeg. Его настройки — через «⚙ Aften...», как у других форматов (по умолчанию block switching и фиксированная полная полоса): CBR или VBR, полоса, точность, фильтры, динамический диапазон (DRC и уровень диалогов) и служебная информация для ресивера (Dolby Surround EX, Dolby Headphone, преобразователь Standard или HDCD, предпочитаемый даунмикс и его уровни). Не каждое устройство читает AC3 с VBR. НОВОЕ: «Channels:» у каждой дорожки (Original, 7.1, 7.0, 6.1, 6.0, 5.1, 5.0, 2.0 или 1.0 — только подходящие дорожке и кодеку); в дорожке 7.1 у боковых (SL, SR) своя громкость. В AC3, E-AC3, DTS или TrueHD выход будет 5.1, и таблица это показывает («7.1 → 5.1»).
 • «Dynamic processing» (как в Jmg AudioProcesador, без Azid; заменяет прежний «Dynamic range / Compression»): находится в «Visual / Waves» (вкладка Audio), справа от «Presence», где эффект виден на волнах. Режим: 0 = выкл. · 1 Lift: поднимает тихие звуки · 2 Impact: громкие звуки выделяются · 3 и то и другое. Три группы, каждая от 0 до 15 (0 = без эффекта): фронтальные и тыловые, центр и сабвуфер (сабвуфер лучше оставить на 0, если используете Double Bass). «Limiter ceiling»: ни один пик не превысит этот уровень; «No limit» может перегружать, если сильно поднять эффект. Его «Auto» измеряет динамический диапазон фильма: если не нужно, оставляет выключенным; иначе задаёт силу для фронтальных и тыловых в выбранном вами режиме (режим не меняет; центр — эталон и не меняется). Передаётся в Jmg AudioProcesador и возвращается без изменений. Справа от него «Channel separation» (от -15 до +15): больше или меньше разделения между левым и правым и между передом и тылом, без повышения громкости. Его «Auto» измеряет разделение фильма и ставит подходящее в зависимости от его динамичности (больше в боевиках, меньше в спокойных фильмах); центр никогда не трогается. «Auto» у Presence берёт центр за эталон (не поднимает голос: если центр тихий, опускает остальные), а у громкости по каналам выводит фронтальные и тыловые на уровень центра (вверх или вниз, не более чем на 6 dB), а сабвуфер — немного ниже остальных. Рекомендуется делать Channel separation предпоследней настройкой, а громкость по каналам — последней. Тонкие настройки с шагом 1: Presence, Channel separation и эквалайзер от -15 до +15; Dynamic processing от 0 до 15; Double Bass от 0 до 6. В режиме 3 тихие звуки поднимаются вдвое меньше громких (если громкие поднимаются на 6 дБ, тихие — на 3 дБ). У каждой группы свой режим: фронт и тыл — один, центр — другой; сабвуфер не обрабатывается (чтобы его не загрязнять). В его «⚙» — свои настройки для каждого режима (1, 2 и 3). Без видео он не открывается. «⚙» неактивна, пока вы не поднимете один из ползунков. По умолчанию Dynamic processing работает в режиме 2 для фронтальных и тыловых и в режиме 3 для центрального, ползунки на 0.
 • Громкость по каналам, цифровое сглаживание (лишние верха фильмов 80-х и 90-х) и 3-полосный эквалайзер (фронты, центр и тылы).
 • Рекомендуемый порядок: сначала Presence и/или Dynamic processing, затем остальные эффекты и всегда в конце Volume per channel: так громкость каждого канала настраивается по результату всего остального — точнее и удобнее.
@@ -10711,7 +11705,7 @@ SUBTITLES
 
 ДОПОЛНИТЕЛЬНЫЕ НАСТРОЙКИ
 • Видео · «More options» (вкладка Video): открывается внутри окна, с «Back». Вверху кадр до и после; ниже полоса (щелчок и стрелки ← → = кадр за кадром; с Shift — посекундно), обрезка по частям (несколько частей склеиваются в одно видео), изображение (яркость, контраст, насыщенность, оттенок, резкость и шумоподавление) и чёрные полосы (ищутся сами, когда видео добавляется). «Auto» в Picture измеряет фильм и предлагает значения (ещё нажатие = всё обратно на 0); если результат не нравится, подправьте вручную.
-• «▶ Original» или «▶ With the settings» открывает окно видео со звуком с места на полосе: оригинал или с настройками, с первой включённой звуковой дорожкой, многоканально или в стерео.
+• «▶ Visualize» (More options) открывает окно видео со звуком с точки на полосе: слева «до» (оригинал), справа «после» (с настройками изображения), в движении и каждое в своих пропорциях, с первой включённой звуковой дорожкой, многоканально или в стерео. Двойной щелчок по одной из двух картинок делает то же самое; ⏹ или крестик окна закрывает его.
 • Звук · «Visual / Waves» (вкладка Audio): волны каждого канала до и после, на выбранном отрезке (первые 5, 10 или 30 минут или весь файл), как в Jmg AudioProcesador. Щелчок по волнам = слушать оттуда. При первом входе с дорожкой волны строятся сами; потом — по кнопке «🔄 Generate visualization»; каждый канал рисуется заполненным, с пиком в dBFS, а «Zoom» увеличивает тихие волны. «Detail» (x1-x1024) показывает волны подробнее; двигайтесь Shift + колесом или нижней полосой, а при воспроизведении вид следует за красной линией. Два масштаба: ↕ «Zoom» (высота волн, x1-x16) и ↔ «Detail» (время, x1-x1024); отметьте нужный, и колесо мыши увеличивает или уменьшает его. Чтобы было быстрее, «после» делится между ядрами процессора (до 8 частей одновременно); результат тот же, что за один проход.
 • Эффекты складываются: «After» несёт все эффекты дорожки. Presence (голос, атмосфера, эффекты и сабвуфер) со своим «Auto» тоже там. Отмена и повтор по-прежнему внизу.
 
@@ -10737,13 +11731,36 @@ OUTPUT
 • DVD (папка VIDEO_TS или образ .iso): язык аудиодорожек и субтитров читается из файла .IFO диска (в .VOB его нет).
 • «Visual / Waves»: у Dynamic processing есть своя «⚙» (порог, атака, восстановление, колено и лимитер) с «Default»; двойной щелчок по ползунку = начальное значение, стрелки = по шагу. Описания под ним больше нет (волнам больше высоты), а при масштабировании колесом названия каналов больше не сдвигаются. При наведении на кнопку зеленеют только её буквы.
 • «Visual / Waves» с более высоким разрешением: в четыре раза больше деталей, «Detail» до x1024 (и колесом мыши).
-• «🔍 View large» (или двойной щелчок по одной из двух картинок): «до» и «после» в реальном размере рядом, чтобы рассмотреть детали. Перетаскивайте, чтобы двигаться (обе двигаются вместе); колесо мыши — масштаб (x1-x4); Esc закрывает.
 • «Encode with»: «CPU» (процессор). В «Visual / Waves» изменение эффекта останавливает воспроизведение; нажмите «🔄 Generate visualization», чтобы увидеть волны с изменением, и ▶, чтобы послушать. «Auto» изображения оставляет оттенок на 0, а при отключении всё возвращается к 0. Всплывающие подсказки исчезают сами через несколько секунд.
 • Вся мощность процессора: каждая перекодируемая звуковая дорожка идёт в своём потоке FFmpeg (раньше все в одном), поэтому несколько дорожек обрабатываются одновременно.
 • «Preview» (внизу, сразу после кнопки обработки): показывает в реальном времени, со звуком, оригинал слева и видео, закодированное с вашими настройками (кодек, качество, разрешение, изображение), справа, одного размера, начиная с места, до которого дошло кодирование. Окно можно развернуть (двойной щелчок = полный экран), чтобы рассмотреть детали; Esc или повторный щелчок по «Preview» закрывает его. Работает только во время кодирования видео (не на шагах со звуком) и показывает кодируемое видео. С медленными настройками оно идёт так быстро, как кодирует процессор.
 • «Save preset» сохраняет все настройки выбранного видео: видео, звук (каждую дорожку с её кодеком и эффектами), субтитры, обложку и вывод. «Load preset» применяет их к выбранному видео, дорожку за дорожкой по порядку. То, что относится к конкретному фильму, не сохраняется: обрезка по отрезкам, обрезка чёрных полос, задержки, синхронизация по отрезкам и имя. «Load preset» и «Save preset» открывают общую папку с её пресетами: выберите один (или введите имя при сохранении) и нажмите «OK». В любом текстовом поле (имена, названия, имя пресета...) правая кнопка мыши даёт Вырезать, Копировать, Вставить и Выделить всё.
 • Пресеты общие для Jmg AudioProcesador и Jmg VideoEncoder (одна папка): каждая программа применяет свою часть; звук переходит из одной в другую, а в Jmg AudioProcesador видео и субтитры не влияют.
 • При передаче файлов из одной программы в другую добавленные файлы приходят уже добавленными (со своими настройками звука).
+• 7.1: все эффекты (Presence, Dynamic processing, EQ, сглаживание, разделение, Double Bass) действуют и на боковые каналы SL/SR, у которых своя громкость; для дорожки 5.1 эти ползунки неактивны. «Front/rear/side» в Dynamic processing: в 5.1 — фронтальные и тыловые, в 7.1 — также боковые. При передаче файлов из одной программы в другую передаются и выбранные выходные каналы («Channels:»), если дорожка и кодек их допускают.
+• 3D → 2D (вкладка Video, под «Black bars»): если видео 3D в одном кадре (бок о бок или сверху вниз, в полном или половинном разрешении), программа это показывает и позволяет отметить «3D → 2D»: получается обычное видео с изображением левого глаза на весь экран, и файл помечается как обычный (3D-телевизоры не делят его). При половинном разрешении (Half-SBS) у каждого глаза половина горизонтальной детализации. Без отметки остаётся 3D. Требуется перекодирование видео.
+• 3-12: вкладка Video, Picture: «Aspect ratio». Auto оставляет соотношение оригинала; 16:9, 4:3, 1,85:1, 2,39:1, 21:9 или 1:1 меняют форму, в которой показывается изображение, без обрезки и без добавления полос, и требуют перекодирования. «Visual / Waves» теперь работает с 3D-видео (например, The Mummy 3D; раньше расчёт не заканчивался). Предпросмотр в реальном времени с «3D → 2D» больше не растянут: слева — левый глаз оригинала.
+• 3-12 (днём): в «Visual / Waves» вверху — длительность дорожки и, во время воспроизведения, текущее место. Переключение между Multichannel и Stereo во время воспроизведения продолжается с того же места с новым выходом. Отдельная дорожка без длительности в заголовке (например, .dts DTS-HD MA) теперь измеряется. Окна увеличиваются и уменьшаются медленнее и плавнее, и у всех элементов есть подсказка при наведении мыши.
+• 3-12 (вечером): при входе в «More options» или «Visual / Waves», если содержимое не помещается, окно плавно увеличивается сколько нужно (не выходя за экран); по «Back» возвращаются прежние размер и место.
+• 4-12: кнопки «Auto» для звука и изображения стали осторожнее: исправляют только часть измеренного и с меньшими пределами (лучше недотянуть, чем переборщить); если нужно больше, поднимите вручную. Динамическая обработка теперь имеет четыре группы: фронт, тыл/боковые, центр и сабвуфер. Опущенные вручную вкладки остаются на месте до смены вкладки. В «Visual / Waves» надпись «peak … dBFS» больше не обрезается. Кодирование на GPU работает с NVIDIA, AMD и Intel.
+• 4-12: «Combine videos» по шагам: 1 фрагменты, 2 начало и конец каждого, 3 вывод. В «Output video» выбирается кодек (как у видео 1, H.265, H.264 или AV1) или «Passthrough»: без перекодирования, быстро и без потерь, для фрагментов одного фильма или одинаковых видео (режет по ближайшему ключевому кадру, выход в MKV). Окно стало больше и имеет свою полосу прогресса.
+• 4-12 после обеда: в «Combine videos» во время объединения окно неподвижно (только индикатор и «Cancel»); после объединения кнопка выключена, пока вы что-нибудь не измените. В «Динамической обработке» у тыловых и боковых каналов свой режим, по умолчанию 2. Если передвинуть разделитель панели, он остаётся там, где вы его оставили.
+• 4-12 вечер: в «Combine videos» «🌗 Fade between parts» (отмечено) за полсекунды уводит каждый стык в чёрное; «💬 Subtitles» выбирает субтитры (по умолчанию все); «Match color and brightness» не отмечено; фрагмент DVD 720x576 16:9 сохраняет пропорции; файл называется «Combined video»; кнопки «✔ Set» больше нет: начало и конец ставятся сами по изображению, а введённые вручную — по Enter. Маленькие информационные окна сразу закрываются кнопкой «Close».
+• 4-12 вечер: для «Combine videos» нужно минимум два видео в списке; чтобы нарезать одно, есть нарезка в «More options». В «Output video» есть также ProRes 422 HQ и DNxHR HQ — без видимых потерь для дальнейшего монтажа, со звуком PCM 24 бит. «💬 Subtitles» находится рядом с «Audio of this part».
+• 4-12 вечер: в «Combine videos» «➕ Add all» сразу добавляет все видео из списка, например серии сериала; «➕ Add to the list» (отмечено) решает, попадёт ли объединённое видео в список; «🔍 Upscale to the largest resolution» (не отмечено) увеличивает маленькие фрагменты до размера самого большого видео; без отметки — до размера первого. Во время объединения список фрагментов тоже нельзя трогать.
+• 4-12 вечер: внутри «🔧 More options» «Обработать» и «Сбросить» неактивны до возврата. При нарезке «⏮ Start here» ставит начало в точку предпросмотра, а «End here ⏭» ставит конец и сам добавляет фрагмент, как в «Combine videos». В главном окне рядом с «🔧 More options» видно «✂ Trim: N parts · длительность».
+• 4-12 вечер: в «🔧 More options» при двух и более фрагментах «🌗 Fade between parts» (отмечено, как в «Combine videos») добавляет полсекунды затемнения в чёрный, в изображении и в звуке всех дорожек, в местах соединения. Только при перекодировании видео: в Passthrough изображение не трогается и флажок выключен. Субтитры следуют за каждым фрагментом, а из удалённого куска не выводятся. При обработке «⏸ Пауза» активна с первого момента.
+• 5-12: в синхронизации «Compare with» предлагает все остальные дорожки, по умолчанию — на языке оригинала, и выбранная сохраняется. В «Combine videos» по умолчанию вывод Passthrough, если фрагменты из одного фильма или одинаковых видео; иначе «Like video 1». На вкладке «Вывод» заголовок изменённого становится зелёным.
+• 5-12 вечер: в окне обложек из интернета колесо мыши теперь прокручивает постеры.
+• 6-12 вечер: ↑ и ↓ переходят к ползунку выше или ниже, а ← → меняют значение; во время обработки отключённые кнопки больше не показывают описание.
+• 7-12: у «Combine videos» свой «When done» (ничего, выход, выключить или усыпить ПК), его можно менять во время объединения; пока окно открыто, в главном окне он выключен. Текстовые субтитры, добавленные из файла, тоже объединяются; если у видео субтитры-картинки (PGS / DVD), об этом сообщается. Фрагмент с 0:00:00 отображается отмеченным. Аудиодорожка из другого файла называется по кодеку и битрейту («EAC3 640 kbps»; без потерь — только кодек). В пресетах правый клик по списку: копировать имя, вставить имя и удалить пресет; в текстовых полях также «Delete».
+• 6-12 вечер: «Hue» изображения теперь оттенок, как в телевизоре: влево — зеленее, вправо — краснее (раньше поворачивал все цвета). Чувствительно: обычно хватает 1–2 шагов. «Auto» измеряет его по коже и предлагает не больше ±2.
+• 6-12 вечер: вкладка «Вывод»: каждый заголовок зеленеет только из-за своих параметров (некоторые зеленели из-за раздела ниже).
+• 7-12, проверка: в «Объединить видео» «Конец здесь» снова заполняет поле Конец; перекодированная дорожка из другого файла называется по результату; AAC с дорожкой 6.1 сохраняет сабвуфер; сравнительное прослушивание в стерео работает и без эффектов; «Объединить видео» принимает 3D-видео H.264.
+• 7-12: в окнах объединения «По завершении» справа, как в главном окне, а кнопки слева.
+• 7-12: вкладки «Видео», «Аудио» и «Субтитры»: ползунки заметно шире, а поле значения всегда рядом со своим ползунком (и задержка синхронизации тоже). В «Громкости по каналам» только сокращения (FL, FR, FC...): полное название появляется при наведении.
+• 7-12: у подписей больше нет «:» в конце (Язык, Кодек, Каналы, Разрешение...): аккуратнее.
+• 7-12: «Дополнительно»: ползунки изображения тоже заметно шире.
 • То, что сейчас работает (создание, прослушивание, воспроизведение, предпросмотр), выделяется зелёным. На паузе «Resume» (в Jmg VideoEncoder — ⏸) остаётся зелёным.
 • При кодировании видео по возможности декодируется видеокартой (процессор остаётся свободным для кодека); процессорные кодеки используют все ядра.
 • «Visual / Waves»: при первом входе с дорожкой волны строятся сами; потом — по кнопке «🔄 Generate visualization» (если что-то изменить, воспроизведение останавливается и появляется подсказка). Начинаются с «Zoom» x1. Детализация: «Detail» до x1024, а начиная с x64 видимая часть читается со всеми сэмплами (до — из файла, после — с эффектами).
@@ -10756,14 +11773,14 @@ OUTPUT
 • Субтитры · «Burn into the picture»: выбранные субтитры впечатываются в видео; они видны на любом устройстве, но убрать их уже нельзя. Только одни, и видео нужно перекодировать (если оно было в Passthrough, станет H.265). Текстовые (SRT, ASS) рисуются на итоговом изображении; графические (PGS, DVD) — на оригинале (с «Black bars» → «Remove them» то, что было на полосах, обрезается).
 • «Edit/Log» хранит всё, что происходит; «Show the FFmpeg command» показывает точную команду активного видео.
 • При запуске, раз в день, программа проверяет на GitHub, нет ли новой версии, и спрашивает, открыть ли страницу загрузки. Сама она ничего не скачивает и не устанавливает.
-• Раз в 45 дней при открытии программы на 5 секунд появляется сообщение о том, что проект можно поддержать; оно закрывается само, а если нажать ссылку поддержки (там или в «About»), больше не появляется.
+• Эта программа стоит нам огромных усилий. Мы постоянно её обновляем: добавляем новые функции и исправляем ошибки, чтобы дать вам как можно больше современных инструментов для аудио и видео. Это как коммерческая программа, только бесплатная. Наша цель — чтобы ваши видео и звук были как можно лучше. Если вы считаете, что эти усилия заслуживают награды, не стесняйтесь сделать пожертвование. Большое спасибо.
 • «⏸ Pause» (рядом с PROCESS) останавливает обработку, ничего не теряя, а «▶ Resume» продолжает с того же места. «When done» можно менять во время обработки. При запуске обработки открывается первая вкладка, и переключать вкладки нельзя; внизу работают только «⏸ Pause», «Cancel», «When done» и «Preview», а всё остальное приглушено до конца обработки. Полоса прогресса показывает имя создаваемого файла. В имени файла «:» из названия заменяется на « - » (Windows его не допускает).
 • Blu-ray: язык каждой звуковой дорожки и каждых субтитров читается из списка воспроизведения диска (в файлах .m2ts его нет).
 • Пока программа работает (обработка, объединение, рип, извлечение, создание ISO...), ПК не уходит в спящий режим; экран при этом может гаснуть.
 • «➖ Delete subtitle» (вкладка Subtitles) убирает выбранные субтитры, из видео или добавленные: их не будет в обработанном файле, а оригинал не трогается.
 • «Combine videos» (рядом с «Add to queue») склеивает части нескольких видео в одно, с размером первого; «Match color and brightness» измеряет каждую часть и подгоняет её к первой. По изображению и кнопками «Start here» / «End here» каждая часть отмечается не вслепую. Переносит отмеченные звуковые дорожки каждого видео (или выбранную в «Audio of this part») и его отмеченные текстовые субтитры (графические склеить нельзя). Результат попадает в список видео, как видео с частями, когда готов. Видео каждой части выбирается в самом окне («Video:» и «➕ Add»). Стрелки ← → двигают на один кадр за нажатие, а при удержании — всё быстрее. «Set» применяет введённые начало и конец к выбранной части; «↺ Reset» очищает список частей; ↶ ↷ (или Ctrl+Z / Ctrl+Y) отменяют и повторяют.
 • «🎵 AudioProcesador» (вверху, после «Create ISO»): отправляет выбранные в списке файлы (или все) в Jmg AudioProcesador. Если он открыт, они попадают в его список; если нет — он открывается с ними. Если его не найти, программа один раз попросит указать, где он. После этого эта программа закрывается (обе сразу открытыми не остаются). Общие для обеих программ настройки звука каждой дорожки (громкости, Presence, эквалайзер, разделение каналов, динамический диапазон, синхронизация и формат) передаются тоже. Без файлов просто переключает на другую программу.
-• Любой ползунок двигается стрелками клавиатуры (сначала щёлкните по ползунку). Вкладки сами принимают нужную высоту.
+• Любой ползунок двигается стрелками клавиатуры (сначала щёлкните по ползунку). Вкладки сами принимают нужную высоту. ↑ и ↓ не меняют значение: они переходят к ползунку выше или ниже.
 
 FFMPEG И ЛИЦЕНЗИЯ
 Использует FFmpeg (ffmpeg.org, сборка BtbN) по лицензии GNU GPL v3.
@@ -10792,7 +11809,7 @@ VIDEO (वीडियो)
 
 AUDIO (ऑडियो)
 • वीडियो के सभी ट्रैक: आप क्रम (⬆ ⬇), भाषा, शीर्षक, डिफ़ॉल्ट ट्रैक बदल सकते हैं और अनचाहे हटा सकते हैं (डबल-क्लिक)।
-• कोडेक: Passthrough (बिना छुए), AC3, E-AC3, DTS, AAC, MP3 (सिर्फ़ स्टीरियो: 5.1 को डाउनमिक्स किया जाता है), FLAC और Opus। «Aften Dolby Digital» (डिफ़ॉल्ट, कोडेक सूची में) AC3 को Aften से बनाता है, जो ज़्यादा डायनामिक रेंज वाली फ़िल्मों में बेहतर रेंज देता है; «AC3 · FFmpeg», FFmpeg से। इसकी सेटिंग्स दूसरे फ़ॉर्मैटों की तरह «⚙ Aften...» से (डिफ़ॉल्ट: block switching और स्थिर पूरी बैंडविड्थ): CBR या VBR, बैंडविड्थ, सटीकता, फ़िल्टर, डायनामिक रेंज (DRC और संवाद स्तर) और एम्प्लीफ़ायर के लिए जानकारी (Dolby Surround EX, Dolby Headphone, Standard या HDCD A/D कनवर्टर, पसंदीदा डाउनमिक्स और उसके स्तर)। हर डिवाइस VBR वाला AC3 नहीं पढ़ता।
+• कोडेक: Passthrough (बिना छुए), AC3, E-AC3, DTS, AAC, MP3 (सिर्फ़ स्टीरियो: 5.1 को डाउनमिक्स किया जाता है), FLAC और Opus। «Aften Dolby Digital» (डिफ़ॉल्ट, कोडेक सूची में) AC3 को Aften से बनाता है, जो ज़्यादा डायनामिक रेंज वाली फ़िल्मों में बेहतर रेंज देता है; «AC3 · FFmpeg», FFmpeg से। इसकी सेटिंग्स दूसरे फ़ॉर्मैटों की तरह «⚙ Aften...» से (डिफ़ॉल्ट: block switching और स्थिर पूरी बैंडविड्थ): CBR या VBR, बैंडविड्थ, सटीकता, फ़िल्टर, डायनामिक रेंज (DRC और संवाद स्तर) और एम्प्लीफ़ायर के लिए जानकारी (Dolby Surround EX, Dolby Headphone, Standard या HDCD A/D कनवर्टर, पसंदीदा डाउनमिक्स और उसके स्तर)। हर डिवाइस VBR वाला AC3 नहीं पढ़ता। नया: हर ट्रैक का «Channels:» (Original, 7.1, 7.0, 6.1, 6.0, 5.1, 5.0, 2.0 या 1.0, सिर्फ़ वे जो ट्रैक में आते हैं और कोडेक ठीक से करता है); 7.1 ट्रैक में साइड (SL, SR) की अपनी आवाज़ है। AC3, E-AC3, DTS या TrueHD में आउटपुट 5.1 होता है और तालिका यह बताती है («7.1 → 5.1»)।
 • «Dynamic processing» (Jmg AudioProcesador वाला, Azid के बिना; यह पुराने «Dynamic range / Compression» की जगह लेता है): यह «Visual / Waves» (Audio टैब) में «Presence» के दाईं ओर है, जहाँ इसका असर वेव में दिखता है। मोड: 0 = बंद · 1 Lift: धीमी आवाज़ें ऊपर · 2 Impact: तेज़ आवाज़ें उभरती हैं · 3 दोनों। तीन समूह, हर एक 0 से 15 (0 = कोई असर नहीं): फ़्रंट और सराउंड, सेंटर और सबवूफ़र (Double Bass इस्तेमाल करें तो सबवूफ़र 0 पर रखें)। «Limiter ceiling»: कोई भी पीक इस स्तर से ऊपर नहीं जाती; «No limit» पर असर बहुत बढ़ाने से आवाज़ फट सकती है। इसका «Auto» फ़िल्म की डायनामिक रेंज मापता है: ज़रूरत न हो तो बंद रहता है; वरना आपके चुने हुए मोड में फ़्रंट और सराउंड की मात्रा तय करता है (मोड नहीं बदलता; सेंटर संदर्भ है और नहीं बदलता)। यह Jmg AudioProcesador में वैसा ही जाता है और वैसा ही लौटता है। इसके दाईं ओर «Channel separation» (-15 से +15): वॉल्यूम बढ़ाए बिना बाएँ-दाएँ और आगे-पीछे के बीच अलगाव कम-ज़्यादा करता है। इसका «Auto» फ़िल्म का अलगाव मापकर उसकी हलचल के हिसाब से सही मात्रा लगाता है (एक्शन में ज़्यादा, शांत फ़िल्मों में कम); सेंटर कभी नहीं बदलता। Presence का «Auto» सेंटर को संदर्भ मानता है (आवाज़ नहीं बढ़ाता: सेंटर धीमा हो तो बाकी को घटाता है) और हर चैनल के वॉल्यूम वाला फ़्रंट और सराउंड को सेंटर के स्तर पर लाता है (ऊपर या नीचे, ज़्यादा से ज़्यादा 6 dB) और सबवूफ़र को बाकी से थोड़ा नीचे रखता है। सलाह है कि Channel separation को आख़िर से दूसरी सेटिंग और हर चैनल के वॉल्यूम को आख़िरी सेटिंग बनाएँ। बारीक सेटिंग, 1-1 करके: Presence, Channel separation और इक्वलाइज़र -15 से +15; Dynamic processing 0 से 15; Double Bass 0 से 6। मोड 3 में धीमी आवाज़ें तेज़ आवाज़ों से आधी बढ़ती हैं (तेज़ 6 dB बढ़ें तो धीमी 3 dB)। हर ग्रुप का अपना मोड है: फ़्रंट और रियर का एक, सेंटर का दूसरा; सबवूफ़र को नहीं छुआ जाता (ताकि वह दूषित न हो)। इसके «⚙» में हर मोड (1, 2 और 3) की अपनी सेटिंग्स हैं। वीडियो के बिना यह नहीं खुलता। «⚙» तब तक निष्क्रिय रहता है जब तक आप कोई स्लाइडर ऊपर न करें। डिफ़ॉल्ट रूप से Dynamic processing फ़्रंट और सराउंड के लिए मोड 2 और सेंटर के लिए मोड 3 में होता है, स्लाइडर 0 पर।
 • हर चैनल का वॉल्यूम, डिजिटल स्मूदिंग (80 और 90 के दशक की फ़िल्मों का ज़्यादा ट्रेबल) और 3-बैंड इक्वलाइज़र (फ़्रंट, सेंटर और सराउंड)।
 • सुझाया गया क्रम: पहले Presence और/या Dynamic processing, फिर बाकी इफ़ेक्ट, और हमेशा आख़िर में Volume per channel: इस तरह हर चैनल का वॉल्यूम बाकी सबके नतीजे पर सेट होता है, ज़्यादा बारीकी से।
@@ -10816,7 +11833,7 @@ SUBTITLES (सबटाइटल)
 
 एडवांस्ड विकल्प
 • वीडियो · «More options» (Video टैब): विंडो के अंदर ही खुलता है, «Back» के साथ। ऊपर पहले और बाद का फ़्रेम; नीचे पट्टी (क्लिक और ← → तीर = फ़्रेम-दर-फ़्रेम; Shift के साथ, सेकंड-दर-सेकंड), टुकड़ों में ट्रिमिंग (कई टुकड़े एक वीडियो में जुड़ जाते हैं), तस्वीर (चमक, कंट्रास्ट, सैचुरेशन, रंगत, शार्पनेस और नॉइज़ हटाना) और काली पट्टियाँ (वीडियो जोड़ते ही अपने-आप ढूँढी जाती हैं)। Picture में «Auto» फ़िल्म को मापकर मान सुझाता है (फिर दबाएँ = सब वापस 0 पर); अगर नतीजा पसंद न आए, तो हाथ से सुधारें।
-• «▶ Original» या «▶ With the settings» पट्टी के बिंदु से आवाज़ के साथ वीडियो विंडो खोलता है: मूल या सेटिंग्स के साथ, पहले शामिल ऑडियो ट्रैक के साथ, मल्टीचैनल या स्टीरियो में।
+• «▶ Visualize» (More options) पट्टी के बिंदु से आवाज़ के साथ एक वीडियो विंडो खोलता है: बाईं ओर पहले (मूल) और दाईं ओर बाद में (तस्वीर की सेटिंग्स के साथ), चलती तस्वीर में और हर एक अपने अनुपात में, पहली शामिल ऑडियो ट्रैक के साथ, मल्टीचैनल या स्टीरियो में। दोनों तस्वीरों में से किसी पर डबल-क्लिक करने से भी यही होता है; ⏹ या विंडो का X इसे बंद करता है।
 • ऑडियो · «Visual / Waves» (Audio टैब): हर चैनल की पहले और बाद की तरंगें, आपके चुने हिस्से के लिए (पहले 5, 10 या 30 मिनट या पूरी फ़ाइल), Jmg AudioProcesador की तरह। तरंगों पर क्लिक = वहीं से सुनें। किसी ट्रैक के साथ पहली बार आने पर तरंगें अपने-आप बनती हैं; उसके बाद «🔄 Generate visualization» दबाने पर; हर चैनल भरा हुआ बनता है, dBFS में अपने पीक के साथ, और «Zoom» धीमी तरंगों को बड़ा करता है। «Detail» (x1-x1024) तरंगों को ज़्यादा बारीकी से दिखाता है; Shift + पहिये या नीचे की पट्टी से चलें, और चलते समय दृश्य लाल रेखा के साथ चलता है। दो ज़ूम: ↕ «Zoom» (तरंगों की ऊँचाई, x1-x16) और ↔ «Detail» (समय, x1-x1024); जो चाहिए उसे चुनें और माउस का पहिया उसे बढ़ाता या घटाता है। तेज़ी के लिए यह «बाद» को प्रोसेसर के कोर में बाँट देता है (एक साथ 8 टुकड़ों तक); नतीजा एक ही बार में करने जैसा ही होता है।
 • इफ़ेक्ट जुड़ते जाते हैं: «After» में ट्रैक के सभी इफ़ेक्ट होते हैं। Presence (आवाज़, माहौल, इफ़ेक्ट और सबवूफ़र) अपने «Auto» के साथ भी वहीं है। Undo और Redo अब भी नीचे हैं।
 
@@ -10842,13 +11859,36 @@ OUTPUT
 • DVD (VIDEO_TS फ़ोल्डर या .iso इमेज): ऑडियो ट्रैक और सबटाइटल की भाषा डिस्क की .IFO फ़ाइल से पढ़ी जाती है (.VOB फ़ाइलों में यह नहीं होती)।
 • «Visual / Waves»: Dynamic processing का अपना «⚙» है (थ्रेशोल्ड, अटैक, रिलीज़, नी और लिमिटर), «Default» के साथ; स्लाइडर पर डबल-क्लिक = शुरुआती मान, तीर = एक-एक कदम। नीचे का विवरण अब नहीं है (वेव के लिए ज़्यादा ऊँचाई), और व्हील से ज़ूम करने पर चैनलों के नाम अब नहीं खिसकते। बटन पर माउस ले जाने पर सिर्फ़ उसके अक्षर हरे होते हैं।
 • ज़्यादा रिज़ॉल्यूशन वाला «Visual / Waves»: चार गुना ज़्यादा बारीकी और «Detail» x1024 तक (माउस व्हील से भी)।
-• «🔍 View large» (या दोनों तस्वीरों में से किसी पर डबल-क्लिक): पहले और बाद की तस्वीर असली आकार में, साथ-साथ, ताकि बारीकियाँ दिखें। खींचकर घूमें (दोनों साथ चलती हैं); माउस व्हील से ज़ूम (x1-x4); Esc से बंद।
 • «Encode with»: «CPU» (प्रोसेसर)। «Visual / Waves» में कोई इफ़ेक्ट छूने पर आवाज़ रुक जाती है; बदलाव के साथ तरंगें देखने के लिए «🔄 Generate visualization» और सुनने के लिए ▶ दबाएँ। इमेज का «Auto» ह्यू को 0 पर छोड़ता है और हटाने पर सब 0 पर लौट आता है। टूलटिप कुछ सेकंड बाद अपने-आप हट जाते हैं।
 • प्रोसेसर की पूरी ताक़त: दोबारा एन्कोड होने वाला हर ऑडियो ट्रैक FFmpeg के अपने थ्रेड में चलता है (पहले सब एक में), इसलिए कई ट्रैक एक साथ प्रोसेस होते हैं।
 • «Preview» (नीचे, प्रोसेस बटन के ठीक बाद): एन्कोडिंग जहाँ तक पहुँची है वहाँ से, रियल टाइम में, आवाज़ के साथ, बाईं ओर मूल और दाईं ओर आपकी सेटिंग (कोडेक, क्वालिटी, रिज़ॉल्यूशन, इमेज) से एन्कोड किया वीडियो एक ही आकार में दिखाता है। बारीकियाँ देखने के लिए उसकी विंडो बड़ी की जा सकती है (डबल-क्लिक = फ़ुल स्क्रीन); Esc या «Preview» पर फिर क्लिक करने से वह बंद होती है। सिर्फ़ वीडियो एन्कोड होते समय चालू होता है (ऑडियो वाले चरणों में नहीं) और एन्कोड हो रहा वीडियो दिखाता है। धीमी सेटिंग में यह उतनी ही तेज़ी से चलता है जितनी तेज़ी से प्रोसेसर एन्कोड करे।
 • «Save preset» चुने गए वीडियो की सभी सेटिंग्स सहेजता है: वीडियो, ऑडियो (हर ट्रैक, उसके कोडेक और इफ़ेक्ट्स के साथ), सबटाइटल, कवर और आउटपुट। «Load preset» उन्हें चुने गए वीडियो पर क्रम से ट्रैक-दर-ट्रैक लगाता है। हर फ़िल्म की अपनी चीज़ें सहेजी नहीं जातीं: हिस्सों में कटिंग, काली पट्टियों की क्रॉपिंग, डिले, हिस्सों में सिंक और नाम। «Load preset» और «Save preset» साझा फ़ोल्डर को उसके प्रीसेट के साथ खोलते हैं: एक चुनें (सहेजते समय नाम लिखें) और «OK» दबाएँ। किसी भी टेक्स्ट बॉक्स (नाम, शीर्षक, प्रीसेट का नाम...) में माउस का दायाँ बटन काटें, कॉपी करें, चिपकाएँ और सब चुनें देता है।
 • प्रीसेट Jmg AudioProcesador और Jmg VideoEncoder में साझा हैं (एक ही फ़ोल्डर): हर प्रोग्राम अपना हिस्सा लगाता है; ऑडियो एक से दूसरे में जाता है, और Jmg AudioProcesador में वीडियो और सबटाइटल का असर नहीं होता।
 • एक प्रोग्राम से दूसरे में फ़ाइलें भेजने पर, जो जोड़ी गई थीं वे जुड़ी हुई ही पहुँचती हैं (अपनी ऑडियो सेटिंग्स के साथ)।
+• 7.1: सभी इफ़ेक्ट (Presence, Dynamic processing, EQ, स्मूदिंग, सेपरेशन, Double Bass) साइड चैनल SL/SR पर भी काम करते हैं, जिनका अपना वॉल्यूम है; 5.1 ट्रैक में ये स्लाइडर धूसर दिखते हैं। Dynamic processing का «Front/rear/side»: 5.1 में फ़्रंट और रियर, 7.1 में साइड भी। एक प्रोग्राम से दूसरे में फ़ाइलें भेजने पर चुने गए आउटपुट चैनल («Channels:») भी साथ जाते हैं, अगर ट्रैक और कोडेक उन्हें मानते हैं।
+• 3D → 2D (Video टैब, «Black bars» के नीचे): अगर वीडियो एक ही फ़्रेम में 3D है (साइड-बाय-साइड या ऊपर-नीचे, पूरा या आधा रिज़ॉल्यूशन), तो यह बताता है और «3D → 2D» चुनने देता है: बाएँ आँख की तस्वीर पूरी स्क्रीन पर, सामान्य वीडियो निकलता है और फ़ाइल सामान्य के रूप में चिह्नित होती है (3D टीवी उसे नहीं बाँटते)। आधे रिज़ॉल्यूशन (Half-SBS) में हर आँख के पास आधा क्षैतिज डिटेल होता है। न चुनें तो 3D ही रहता है। वीडियो दोबारा एन्कोड करना पड़ता है।
+• 3-12: Video टैब, Picture: «Aspect ratio»। Auto मूल का अनुपात रखता है; 16:9, 4:3, 1.85:1, 2.39:1, 21:9 या 1:1 तस्वीर दिखने का आकार बदलते हैं, बिना काटे या पट्टियाँ जोड़े, और दोबारा एन्कोड करना पड़ता है। «Visual / Waves» अब 3D वीडियो (जैसे The Mummy 3D; पहले गणना चलती ही रहती थी) के साथ काम करता है। «3D → 2D» के साथ रियल-टाइम प्रीव्यू अब खिंचा हुआ नहीं दिखता: बाईं ओर मूल की बाईं आँख।
+• 3-12 (दोपहर): «Visual / Waves» में ऊपर ट्रैक की अवधि और, चलते समय, वह कहाँ तक पहुँचा है। चलते समय Multichannel और Stereo के बीच बदलने पर नए आउटपुट के साथ उसी जगह से आगे चलता है। हेडर में अवधि के बिना अलग ट्रैक (जैसे DTS-HD MA की .dts) अब मापा जाता है। विंडो अब धीरे और अधिक सहज रूप से बड़ी-छोटी होती हैं, और हर चीज़ पर माउस ले जाने पर उसका विवरण दिखता है।
+• 3-12 (शाम): «More options» या «Visual / Waves» में जाने पर, अगर सामग्री नहीं समाती, तो विंडो ज़रूरत भर धीरे से बड़ी होती है (स्क्रीन से बाहर नहीं जाती); «Back» पर अपने पुराने आकार और जगह पर लौटती है।
+• 4-12: ऑडियो और तस्वीर के «Auto» बटन अब ज़्यादा सावधान हैं: मापे गए अंतर का सिर्फ़ एक हिस्सा ठीक करते हैं, कम सीमाओं के साथ (ज़्यादा करने से कम करना बेहतर); ज़्यादा चाहिए तो हाथ से बढ़ाएँ। डायनामिक प्रोसेसिंग में अब चार समूह हैं: फ्रंट, रियर/साइड, सेंटर और सबवूफ़र। हाथ से नीचे किए गए टैब टैब बदलने तक वहीं रहते हैं। «Visual / Waves» में «peak … dBFS» लेबल अब नहीं कटता। GPU एन्कोडिंग NVIDIA, AMD और Intel के साथ काम करती है।
+• 4-12: «Combine videos» अब कदम-दर-कदम: 1 हिस्से, 2 हर हिस्से की शुरुआत और अंत, 3 आउटपुट। «Output video» में कोडेक चुनें (वीडियो 1 जैसा, H.265, H.264 या AV1) या «Passthrough»: बिना दोबारा एन्कोड किए, तेज़ और बिना नुकसान, एक ही फ़िल्म या एक जैसे वीडियो के हिस्सों के लिए (सबसे पास के कीफ़्रेम पर कटता है और MKV में निकलता है)। विंडो बड़ी है और उसकी अपनी प्रोग्रेस बार है।
+• 4-12 दोपहर: «Combine videos» में जोड़ते समय विंडो स्थिर रहती है (सिर्फ़ प्रगति पट्टी और «Cancel»); जोड़ने के बाद बटन तब तक बंद रहता है जब तक आप कुछ न बदलें। «डायनेमिक प्रोसेसिंग» में पीछे और साइड चैनलों का अपना मोड है, डिफ़ॉल्ट 2। पैनल की पट्टी हिलाने पर वह वहीं रहती है।
+• 4-12 रात: «Combine videos» में «🌗 Fade between parts» (चुना हुआ) हर कट को आधे सेकंड में काले में फ़ेड करता है; «💬 Subtitles» से चुनें कौन से सबटाइटल जाएँ (डिफ़ॉल्ट सभी); «Match color and brightness» पहले से नहीं चुना; DVD 720x576 16:9 हिस्सा सही अनुपात में आता है; फ़ाइल का नाम «Combined video» है; अब «✔ Set» नहीं है: शुरुआत और अंत तस्वीर से खुद लगते हैं, और लिखने पर Enter से। छोटी सूचना विंडो «Close» से तुरंत बंद होती हैं।
+• 4-12 रात: «Combine videos» के लिए सूची में कम से कम दो वीडियो चाहिए; एक ही वीडियो काटने के लिए «More options» के कट हैं। «Output video» में ProRes 422 HQ और DNxHR HQ भी हैं, आगे एडिटिंग के लिए बिना दिखने वाले नुकसान के, ऑडियो PCM 24 बिट में। «💬 Subtitles» अब «Audio of this part» के पास है।
+• 4-12 रात: «Combine videos» में «➕ Add all» सूची के सभी वीडियो एक साथ जोड़ता है, जैसे किसी सीरीज़ के एपिसोड; «➕ Add to the list» (चुना हुआ) तय करता है कि जोड़ा गया वीडियो सूची में जाए या नहीं; «🔍 Upscale to the largest resolution» (नहीं चुना) छोटे हिस्सों को सबसे बड़े वीडियो के आकार तक बढ़ाता है; न चुनने पर वे पहले वीडियो के आकार में आते हैं। जोड़ते समय हिस्सों की सूची भी नहीं छुई जा सकती।
+• 4-12 रात: «🔧 More options» के अंदर लौटने तक «प्रोसेस» और «रीसेट» निष्क्रिय रहते हैं। काटते समय «⏮ Start here» प्रीव्यू के बिंदु पर शुरुआत रखता है और «End here ⏭» अंत रखकर हिस्सा खुद जोड़ देता है, जैसे «Combine videos» में। मुख्य विंडो में लौटने पर «🔧 More options» के पास «✂ Trim: N parts · अवधि» दिखता है।
+• 4-12 रात: «🔧 More options» में दो या अधिक हिस्सों पर «🌗 Fade between parts» (चुना हुआ, जैसे «Combine videos» में) जोड़ वाली जगह पर तस्वीर और सभी ट्रैकों की आवाज़ में आधे सेकंड का काले में फ़ेड लगाता है। केवल वीडियो दोबारा एन्कोड करने पर: Passthrough में तस्वीर नहीं छुई जाती और बॉक्स बंद हो जाता है। सबटाइटल हर हिस्से के साथ चलते हैं और हटाए गए टुकड़े का सबटाइटल नहीं आता। प्रोसेस करते समय «⏸ पॉज़» पहले पल से सक्रिय है।
+• 5-12: सिंक्रनाइज़ेशन में «Compare with» बाकी सभी ट्रैक दिखाता है, डिफ़ॉल्ट रूप से मूल भाषा वाला, और चुना गया ट्रैक बना रहता है। «Combine videos» में, जब हिस्से एक ही फ़िल्म या एक जैसे वीडियो के हों तो डिफ़ॉल्ट आउटपुट Passthrough है; नहीं तो «Like video 1»। आउटपुट टैब में बदली गई चीज़ का शीर्षक हरा हो जाता है।
+• 5-12 दोपहर: इंटरनेट से कवर वाली विंडो में अब माउस व्हील से पोस्टर स्क्रॉल होते हैं।
+• 6-12 दोपहर: ↑ और ↓ ऊपर या नीचे वाले स्लाइडर पर जाते हैं, और ← → उसका मान बदलते हैं; प्रोसेसिंग के दौरान बंद बटन अब अपना विवरण नहीं दिखाते।
+• 7-12: «Combine videos» का अपना «When done» (कुछ नहीं, बाहर निकलें, PC बंद करें या स्लीप), जो जोड़ते समय बदला जा सकता है; विंडो खुली रहने तक मुख्य विंडो वाला बंद रहता है। फ़ाइल से जोड़े गए टेक्स्ट सबटाइटल भी जुड़ते हैं; अगर वीडियो के सबटाइटल इमेज (PGS / DVD) हैं तो यह बताया जाता है। 0:00:00 से शुरू होने वाला हिस्सा चिह्नित दिखता है। दूसरी फ़ाइल का ऑडियो ट्रैक अपने कोडेक और बिटरेट के नाम से आता है («EAC3 640 kbps»; लॉसलेस में सिर्फ़ कोडेक)। प्रीसेट सूची में राइट-क्लिक: नाम कॉपी, नाम पेस्ट और प्रीसेट हटाएँ; टेक्स्ट बॉक्स में «Delete» भी।
+• 6-12 रात: चित्र का «Hue» अब टीवी जैसा टिंट है: बाएँ ज़्यादा हरा, दाएँ ज़्यादा लाल (पहले सारे रंग घुमाता था)। यह संवेदनशील है: अक्सर 1 या 2 कदम काफ़ी हैं। «Auto» इसे त्वचा पर मापता है और अधिकतम ±2 सुझाता है।
+• 6-12 रात: आउटपुट टैब: हर शीर्षक सिर्फ़ अपने विकल्पों से हरा होता है (कुछ नीचे वाले भाग की वजह से हरे हो जाते थे)।
+• 7-12, समीक्षा: «वीडियो जोड़ें» में «यहाँ अंत» फिर से अंत वाला खाना भरता है; दूसरी फ़ाइल का दोबारा संपीड़ित ट्रैक आउटपुट के नाम से आता है; 6.1 ट्रैक के साथ AAC सबवूफ़र रखता है; स्टीरियो तुलना-श्रवण बिना इफ़ेक्ट के भी चलता है; «वीडियो जोड़ें» 3D H.264 वीडियो स्वीकार करता है।
+• 7-12: जोड़ने वाली विंडो में «समाप्त होने पर» दाईं ओर है, मुख्य विंडो की तरह, और बटन बाईं ओर।
+• 7-12: वीडियो, ऑडियो और सबटाइटल टैब: स्लाइडर काफ़ी चौड़े हो गए हैं और मान वाला खाना हमेशा अपने स्लाइडर के पास है (सिंक्रोनाइज़ेशन का डिले भी)। «हर चैनल का वॉल्यूम» में सिर्फ़ संक्षेप (FL, FR, FC...): पूरा नाम माउस ले जाने पर दिखता है।
+• 7-12: लेबलों के बाद अब «:» नहीं है (भाषा, कोडेक, चैनल, रेज़ोल्यूशन...): ज़्यादा साफ़।
+• 7-12: «और विकल्प»: इमेज के स्लाइडर भी काफ़ी चौड़े हो गए हैं।
 • जो चल रहा है (बनाना, सुनना, चलाना, प्रीव्यू) वह हरे रंग में दिखता है। रुकने पर «Resume» (Jmg VideoEncoder में ⏸) हरा रहता है।
 • एन्कोड करते समय, हो सके तो वीडियो ग्राफ़िक्स कार्ड से डिकोड होता है (प्रोसेसर कोडेक के लिए खाली रहता है); प्रोसेसर वाले कोडेक सभी कोर इस्तेमाल करते हैं।
 • «Visual / Waves»: किसी ट्रैक के साथ पहली बार आने पर तरंगें अपने-आप बनती हैं; उसके बाद «🔄 Generate visualization» दबाने पर बनती हैं (कुछ बदलने पर आवाज़ रुक जाती है और सूचना दिखती है)। ये «Zoom» x1 से शुरू होती हैं। बारीकी: «Detail» x1024 तक जाता है, और x64 से जो दिखता है वह सभी सैंपल के साथ पढ़ा जाता है (पहले वाला फ़ाइल से, बाद वाला इफ़ेक्ट के साथ)।
@@ -10861,14 +11901,14 @@ OUTPUT
 • सबटाइटल · «Burn into the picture»: चुना हुआ सबटाइटल वीडियो में छाप दिया जाता है; यह किसी भी डिवाइस पर दिखता है, पर फिर हटाया नहीं जा सकता। सिर्फ़ एक, और वीडियो को फिर से एन्कोड करना होगा (अगर वह Passthrough में था, तो H.265 बन जाता है)। टेक्स्ट वाले (SRT, ASS) अंतिम तस्वीर पर बनते हैं; इमेज वाले (PGS, DVD), मूल पर («Black bars» → «Remove them» के साथ, पट्टियों पर जो हो वह कट जाता है)।
 • «Edit/Log» जो कुछ होता है सब रखता है; «Show the FFmpeg command» सक्रिय वीडियो का सटीक कमांड दिखाता है।
 • शुरू होने पर, दिन में एक बार, प्रोग्राम GitHub पर देखता है कि कोई नया संस्करण है या नहीं और पूछता है कि क्या आप डाउनलोड पेज खोलना चाहते हैं। यह अपने-आप कुछ डाउनलोड या इंस्टॉल नहीं करता।
-• हर 45 दिन में, प्रोग्राम खुलने पर, 5 सेकंड के लिए एक संदेश दिखता है जो याद दिलाता है कि आप प्रोजेक्ट का समर्थन कर सकते हैं; यह अपने-आप बंद हो जाता है और, अगर आप समर्थन वाले लिंक पर क्लिक करें (वहाँ या «About» में), तो फिर नहीं आता।
+• यह प्रोग्राम बनाने में हमें बहुत बड़ी मेहनत लग रही है। हम इसे लगातार अपडेट करते हैं: नई सुविधाएँ जोड़ते हैं और गड़बड़ियाँ ठीक करते हैं, ताकि आपको आज उपलब्ध ज़्यादा से ज़्यादा ऑडियो और वीडियो टूल मिलें। यह एक व्यावसायिक प्रोग्राम जैसा है, लेकिन मुफ़्त। हमारा वादा है कि आपके वीडियो और ऑडियो जितने अच्छे हो सकें, उतने बनें। अगर आपको लगता है कि यह मेहनत इनाम की हकदार है, तो दान करने में संकोच न करें। बहुत-बहुत धन्यवाद।
 • «⏸ Pause» (PROCESS के पास) बिना कुछ खोए प्रोसेस रोकता है और «▶ Resume» वहीं से आगे बढ़ाता है जहाँ वह था। «When done» प्रोसेस के दौरान बदला जा सकता है। प्रोसेस शुरू होने पर पहला टैब खुलता है और टैब नहीं बदला जा सकता; नीचे सिर्फ़ «⏸ Pause», «Cancel», «When done» और «Preview» काम करते हैं, और बाकी सब प्रोसेस खत्म होने तक धुंधला दिखता है। प्रोग्रेस बार बन रही फ़ाइल का नाम दिखाता है। फ़ाइल नाम में शीर्षक का «:» « - » बन जाता है (Windows इसकी अनुमति नहीं देता)।
 • Blu-ray: हर ऑडियो ट्रैक और हर सबटाइटल की भाषा डिस्क की प्लेलिस्ट से पढ़ी जाती है (.m2ts फ़ाइलों में यह नहीं होती)।
 • जब प्रोग्राम काम कर रहा हो (प्रोसेस, जोड़ना, रिप, निकालना, ISO बनाना...), तब पीसी स्लीप मोड में नहीं जाता; स्क्रीन फिर भी बंद हो सकती है।
 • «➖ Delete subtitle» (Subtitles टैब) चुना हुआ सबटाइटल हटाता है, वीडियो वाला या जोड़ा हुआ: वह प्रोसेस की गई फ़ाइल में नहीं होता और मूल को नहीं छुआ जाता।
 • «Combine videos» («Add to queue» के पास) कई वीडियो के टुकड़ों को एक में जोड़ता है, पहले वाले के आकार के साथ; «Match color and brightness» हर टुकड़े को मापकर उसे पहले वाले जैसा करता है। तस्वीर और «Start here» / «End here» से हर टुकड़ा बिना अंदाज़े के चिह्नित होता है। यह हर वीडियो के चिह्नित ऑडियो ट्रैक (या «Audio of this part» में चुना गया) और उसके चिह्नित टेक्स्ट सबटाइटल ले जाता है (इमेज वाले जोड़े नहीं जा सकते)। तैयार होने पर नतीजा वीडियो सूची में जाता है, टुकड़ों वाले वीडियो की तरह। हर टुकड़े का वीडियो उसी विंडो में चुना जाता है («Video:» और «➕ Add»)। ← → तीर हर दबाव पर एक फ़्रेम चलाते हैं और, दबाए रखने पर, और तेज़। «Set» लिखी हुई शुरुआत और अंत चुने हुए टुकड़े पर लागू करता है; «↺ Reset» टुकड़ों की सूची ख़ाली करता है; ↶ ↷ (या Ctrl+Z / Ctrl+Y) वापस करते और दोहराते हैं।
 • «🎵 AudioProcesador» (ऊपर, «Create ISO» के बाद): सूची की चुनी हुई फ़ाइलें (या सभी) Jmg AudioProcesador को भेजता है। अगर वह खुला है, तो वे उसकी सूची में जाती हैं; अगर नहीं, तो वह उनके साथ खुलता है। अगर वह न मिले, तो एक बार उसे ढूँढने को कहता है। फिर यह प्रोग्राम बंद हो जाता है (दोनों एक साथ खुले नहीं रहते)। दोनों प्रोग्रामों में मौजूद हर ट्रैक की ऑडियो सेटिंग्स (वॉल्यूम, Presence, इक्वलाइज़र, चैनल सेपरेशन, डायनामिक रेंज, सिंक और फ़ॉर्मेट) भी साथ जाती हैं। फ़ाइलें न हों तो बस दूसरे प्रोग्राम पर चला जाता है।
-• हर स्लाइडर कीबोर्ड के तीरों से चलता है (पहले स्लाइडर पर क्लिक करें)। टैब अपने-आप ज़रूरी ऊँचाई ले लेते हैं।
+• हर स्लाइडर कीबोर्ड के तीरों से चलता है (पहले स्लाइडर पर क्लिक करें)। टैब अपने-आप ज़रूरी ऊँचाई ले लेते हैं। ↑ और ↓ मान नहीं बदलते: वे ऊपर या नीचे वाले स्लाइडर पर जाते हैं।
 
 FFMPEG और लाइसेंस
 GNU GPL v3 लाइसेंस के तहत FFmpeg (ffmpeg.org, BtbN बिल्ड) का उपयोग करता है।
