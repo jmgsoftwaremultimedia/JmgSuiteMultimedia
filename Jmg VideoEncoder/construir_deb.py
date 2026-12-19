@@ -123,6 +123,11 @@ def main():
             "usr/share/doc", "usr/share/doc/" + PKG, "usr/share/icons", "usr/share/icons/hicolor",
             "usr/share/man", "usr/share/man/man1", APP[1:] + "/bin"]
     archivos = [(APP[1:] + "/main.pyw", prog, 0o644),
+                (APP[1:] + "/bin/voz.rnnn", leer(os.path.join("bin", "voz.rnnn")), 0o644),   # (Julián, 10-12, 3.ª) el modelo de voz («NC»)
+                (APP[1:] + "/bin/voz_sh.rnnn", leer(os.path.join("bin", "voz_sh.rnnn")), 0o644),   # (Julián, 13-12) los modelos del desplegable de «NC»
+                (APP[1:] + "/bin/voz_bd.rnnn", leer(os.path.join("bin", "voz_bd.rnnn")), 0o644),
+                (APP[1:] + "/bin/voz_mp.rnnn", leer(os.path.join("bin", "voz_mp.rnnn")), 0o644),
+                (APP[1:] + "/bin/voz_cb.rnnn", leer(os.path.join("bin", "voz_cb.rnnn")), 0o644),
                 (APP[1:] + "/VideoEncoder.png", pngs[256], 0o644),
                 ("usr/bin/" + PKG, lanzador, 0o755),
                 ("usr/share/applications/%s.desktop" % PKG, escritorio, 0o644),

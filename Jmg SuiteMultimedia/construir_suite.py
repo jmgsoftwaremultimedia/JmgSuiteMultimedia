@@ -50,6 +50,10 @@ def main():
     for f in ("ffmpeg.exe", "ffprobe.exe", "ffplay.exe", "LICENSE.txt", "aften.exe", "aften_LICENSE.txt"): shutil.copy2(os.path.join(AP, "bin", f), b)
     vb = os.path.join(JS, "Jmg AudioProcesador", "bin"); os.makedirs(vb, exist_ok=True)
     shutil.copy2(os.path.join(AP, "bin", "voz.rnnn"), vb)   # el modelo de voz de «Central solo voz» se queda con el AudioProcesador
+    vbe = os.path.join(JS, "Jmg VideoEncoder", "bin"); os.makedirs(vbe, exist_ok=True)   # (Julián, 10-12, 3.ª) VE también lo usa («NC», Voces): «falta bin/voz.rnnn»
+    shutil.copy2(os.path.join(AP, "bin", "voz.rnnn"), vbe)
+    for f in ("voz_sh.rnnn", "voz_bd.rnnn", "voz_mp.rnnn", "voz_cb.rnnn"):   # (Julián, 8-12) los otros modelos de «Voces» (selector de modelo en «Combinar pistas»)
+        if os.path.isfile(os.path.join(AP, "bin", f)): shutil.copy2(os.path.join(AP, "bin", f), vb); shutil.copy2(os.path.join(AP, "bin", f), vbe)   # (Julián, 13-12) también VE: el modelo de «NC»
     shutil.copy2(os.path.join(AP, "bin", "LICENSE.txt"), os.path.join(JS, "LICENSE.txt"))
     # (JMG, 20-11) el instalador en español: un resumen en español delante del texto oficial (en inglés) de la GPL v3
     open(os.path.join(BUILD, "LICENCIA_es.txt"), "w", encoding="utf-8-sig").write(open(os.path.join(AQUI, "licencia_resumen_es.txt"), encoding="utf-8").read() + open(os.path.join(AP, "bin", "LICENSE.txt"), encoding="utf-8").read())

@@ -126,6 +126,10 @@ def main():
     archivos = [(APP[1:] + "/main.pyw", prog, 0o644),
                 (APP[1:] + "/AudioProcesador.png", pngs[256], 0o644),   # el programa lo usa como icono de la ventana
                 (APP[1:] + "/bin/voz.rnnn", leer(os.path.join("bin", "voz.rnnn")), 0o644),   # modelo de voz de «Central solo voz» (arnndn)
+                (APP[1:] + "/bin/voz_sh.rnnn", leer(os.path.join("bin", "voz_sh.rnnn")), 0o644),   # (Julián, 8-12) otro modelo de «Voces»
+                (APP[1:] + "/bin/voz_bd.rnnn", leer(os.path.join("bin", "voz_bd.rnnn")), 0o644),   # (Julián, 8-12) otro modelo de «Voces»
+                (APP[1:] + "/bin/voz_mp.rnnn", leer(os.path.join("bin", "voz_mp.rnnn")), 0o644),   # (Julián, 8-12) otro modelo de «Voces»
+                (APP[1:] + "/bin/voz_cb.rnnn", leer(os.path.join("bin", "voz_cb.rnnn")), 0o644),   # (Julián, 8-12) otro modelo de «Voces»
                 ("usr/bin/" + PKG, lanzador, 0o755),
                 ("usr/share/applications/%s.desktop" % PKG, escritorio, 0o644),
                 ("usr/share/pixmaps/%s.png" % PKG, pngs[256], 0o644),

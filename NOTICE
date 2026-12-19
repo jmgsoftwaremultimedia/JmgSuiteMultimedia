@@ -1,0 +1,40 @@
+Jmg SuiteMultimedia (Jmg AudioProcesador Multicanal, Jmg VideoEncoder)
+Copyright (C) JMG (Jmg Software)
+
+ESPAÑOL
+
+Este programa es software libre bajo la licencia GNU GPL v3 (archivo LICENSE).
+Términos adicionales según la sección 7 de la GPL v3:
+
+1. Nombres y logo (sección 7e). La licencia NO da permiso para usar los nombres
+   «Jmg», «Jmg Software», «Jmg SuiteMultimedia», «Jmg AudioProcesador» y
+   «Jmg VideoEncoder» ni el logo de Jmg Software en versiones modificadas.
+   Una versión modificada debe llevar otro nombre y otro logo.
+
+2. Versiones modificadas (sección 5a). Quien modifique el programa debe decir
+   de forma clara, en el programa y en su descarga, que es una versión cambiada,
+   quién la ha cambiado y cuándo.
+
+Descargas oficiales: solo GitHub
+(https://github.com/jmgsoftwaremultimedia/JmgSuiteMultimedia/releases) y Uptodown
+(https://jmg-suitemultimedia.en.uptodown.com/windows). Cada versión publica las
+huellas SHA256 de sus archivos (SHA256SUMS.txt) para comprobar que son los originales.
+
+ENGLISH
+
+This program is free software under the GNU GPL v3 license (LICENSE file).
+Additional terms under section 7 of the GPL v3:
+
+1. Names and logo (section 7e). The license does NOT grant permission to use the
+   names "Jmg", "Jmg Software", "Jmg SuiteMultimedia", "Jmg AudioProcesador" and
+   "Jmg VideoEncoder" or the Jmg Software logo in modified versions. A modified
+   version must use a different name and a different logo.
+
+2. Modified versions (section 5a). Anyone who modifies the program must state
+   clearly, in the program and where it is downloaded, that it is a changed
+   version, who changed it and when.
+
+Official downloads: only GitHub
+(https://github.com/jmgsoftwaremultimedia/JmgSuiteMultimedia/releases) and Uptodown
+(https://jmg-suitemultimedia.en.uptodown.com/windows). Each release publishes the
+SHA256 fingerprints of its files (SHA256SUMS.txt) so you can check they are the originals.

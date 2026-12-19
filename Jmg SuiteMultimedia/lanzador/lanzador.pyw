@@ -6,35 +6,39 @@ abre los main.pyw de «Jmg AudioProcesador Multicanal» y «Jmg VideoEncoder». 
 import os, re, sys, subprocess, shutil
 import tkinter as tk
 from imagenes import LOGO, ICO_AP, ICO_VE
+try:
+    from imagenes import ICO_PLAY, ICO_ERR   # (Julián, 10-12) iconos azules
+except Exception:
+    ICO_PLAY = ICO_ERR = None
 
 F_ = "#232323"; TARJ = "#2b2b2b"; BORDE = "#3c3c3c"; VERDE = "#34a853"; TXT = "#e0e0e0"; GRIS = "#969696"; DESC = "#c8c8c8"
 TEXTOS = {
  "es": ("Elige un programa", "Abrir", "No instalado",
-        "Procesa, convierte y ajusta las pistas de audio de tus películas: volumen, voces, graves, sincronía, Dolby Digital, DTS, FLAC… Para el 5.1 y el estéreo.",
+        "Procesa, convierte y ajusta las pistas de audio de tus películas: volumen, voces, graves, sincronía, Dolby Digital, DTS, FLAC… Para el 7.1, el 5.1 y el estéreo.",
         "Convierte y comprime vídeos (H.264, H.265, AV1…) con el procesador o la tarjeta gráfica, conservando audios y subtítulos. También DVD y Blu-ray."),
  "en": ("Choose a program", "Open", "Not installed",
-        "Processes, converts and adjusts the audio tracks of your movies: volume, voices, bass, sync, Dolby Digital, DTS, FLAC… For 5.1 and stereo.",
+        "Processes, converts and adjusts the audio tracks of your movies: volume, voices, bass, sync, Dolby Digital, DTS, FLAC… For 7.1, 5.1 and stereo.",
         "Converts and compresses videos (H.264, H.265, AV1…) with the processor or the graphics card, keeping audio tracks and subtitles. Also DVD and Blu-ray."),
  "fr": ("Choisissez un programme", "Ouvrir", "Non installé",
-        "Traite, convertit et ajuste les pistes audio de vos films : volume, voix, basses, synchro, Dolby Digital, DTS, FLAC… Pour le 5.1 et la stéréo.",
+        "Traite, convertit et ajuste les pistes audio de vos films : volume, voix, basses, synchro, Dolby Digital, DTS, FLAC… Pour le 7.1, le 5.1 et la stéréo.",
         "Convertit et compresse les vidéos (H.264, H.265, AV1…) avec le processeur ou la carte graphique, en gardant pistes audio et sous-titres. DVD et Blu-ray aussi."),
  "de": ("Programm wählen", "Öffnen", "Nicht installiert",
-        "Bearbeitet, konvertiert und optimiert die Tonspuren Ihrer Filme: Lautstärke, Stimmen, Bass, Synchronität, Dolby Digital, DTS, FLAC… Für 5.1 und Stereo.",
+        "Bearbeitet, konvertiert und optimiert die Tonspuren Ihrer Filme: Lautstärke, Stimmen, Bass, Synchronität, Dolby Digital, DTS, FLAC… Für 7.1, 5.1 und Stereo.",
         "Konvertiert und komprimiert Videos (H.264, H.265, AV1…) mit dem Prozessor oder der Grafikkarte und behält Tonspuren und Untertitel. Auch DVD und Blu-ray."),
  "pt": ("Escolha um programa", "Abrir", "Não instalado",
-        "Processa, converte e ajusta as faixas de áudio dos seus filmes: volume, vozes, graves, sincronia, Dolby Digital, DTS, FLAC… Para 5.1 e estéreo.",
+        "Processa, converte e ajusta as faixas de áudio dos seus filmes: volume, vozes, graves, sincronia, Dolby Digital, DTS, FLAC… Para 7.1, 5.1 e estéreo.",
         "Converte e comprime vídeos (H.264, H.265, AV1…) com o processador ou a placa gráfica, mantendo faixas de áudio e legendas. Também DVD e Blu-ray."),
  "ru": ("Выберите программу", "Открыть", "Не установлена",
-        "Обрабатывает, конвертирует и настраивает звуковые дорожки ваших фильмов: громкость, голоса, бас, синхронизация, Dolby Digital, DTS, FLAC… Для 5.1 и стерео.",
+        "Обрабатывает, конвертирует и настраивает звуковые дорожки ваших фильмов: громкость, голоса, бас, синхронизация, Dolby Digital, DTS, FLAC… Для 7.1, 5.1 и стерео.",
         "Конвертирует и сжимает видео (H.264, H.265, AV1…) процессором или видеокартой, сохраняя звуковые дорожки и субтитры. Также DVD и Blu-ray."),
  "hi": ("एक प्रोग्राम चुनें", "खोलें", "इंस्टॉल नहीं है",
-        "आपकी फ़िल्मों के ऑडियो ट्रैक को प्रोसेस, कन्वर्ट और एडजस्ट करता है: वॉल्यूम, आवाज़ें, बेस, सिंक, Dolby Digital, DTS, FLAC… 5.1 और स्टीरियो के लिए।",
+        "आपकी फ़िल्मों के ऑडियो ट्रैक को प्रोसेस, कन्वर्ट और एडजस्ट करता है: वॉल्यूम, आवाज़ें, बेस, सिंक, Dolby Digital, DTS, FLAC… 7.1, 5.1 और स्टीरियो के लिए।",
         "प्रोसेसर या ग्राफ़िक्स कार्ड से वीडियो (H.264, H.265, AV1…) कन्वर्ट और कंप्रेस करता है, ऑडियो ट्रैक और सबटाइटल बनाए रखते हुए। DVD और Blu-ray भी।"),
  "zh": ("选择一个程序", "打开", "未安装",
-        "处理、转换和调整电影的音轨：音量、人声、低音、同步、Dolby Digital、DTS、FLAC…… 适用于 5.1 和立体声。",
+        "处理、转换和调整电影的音轨：音量、人声、低音、同步、Dolby Digital、DTS、FLAC…… 适用于 7.1、5.1 和立体声。",
         "使用处理器或显卡转换和压缩视频（H.264、H.265、AV1……），保留音轨和字幕。也支持 DVD 和蓝光。"),
  "ja": ("プログラムを選んでください", "開く", "インストールされていません",
-        "映画の音声トラックを処理・変換・調整します：音量、声、低音、同期、Dolby Digital、DTS、FLAC… 5.1 とステレオに対応。",
+        "映画の音声トラックを処理・変換・調整します：音量、声、低音、同期、Dolby Digital、DTS、FLAC… 7.1、5.1 とステレオに対応。",
         "プロセッサーまたはグラフィックカードで動画（H.264、H.265、AV1…）を変換・圧縮し、音声トラックと字幕はそのまま残します。DVD と Blu-ray にも対応。"),
 }
 FUENTES = {"zh": "Microsoft YaHei UI", "ja": "Yu Gothic UI", "hi": "Nirmala UI"}
@@ -110,6 +114,12 @@ def main():
     except Exception:
         pass
     imgs = {k: tk.PhotoImage(data=v) for k, v in (("logo", LOGO), ("ap", ICO_AP), ("ve", ICO_VE))}
+    try: esc = float(root.tk.call("tk", "scaling")) / (96.0 / 72.0)
+    except Exception: esc = 1.0
+    def _ico(D, base):   # (Julián, 10-12) los iconos azules de AP y VE, al tamaño de la pantalla
+        try: return tk.PhotoImage(data=D[min(D, key=lambda s: abs(s - base * esc))]) if D else None
+        except Exception: return None
+    imgs["play"] = _ico(ICO_PLAY, 16); imgs["err"] = _ico(ICO_ERR, 32)
     marco = tk.Frame(root, bg=F_, highlightthickness=1, highlightbackground="#2e7d32"); marco.pack(fill="both", expand=True)
     tk.Label(marco, image=imgs["logo"], bg=F_, bd=0).pack(pady=(22, 6))
     tk.Label(marco, text=tit, font=(fam, 13, "bold"), fg=TXT, bg=F_).pack(pady=(4, 14))
@@ -123,16 +133,21 @@ def main():
         tk.Label(t, text=nombre, font=(fam, 13, "bold"), fg=TXT if ok else GRIS, bg=TARJ).pack()
         tk.Label(t, text=("v" + ver) if ver else "", font=(fam, 9), fg=GRIS, bg=TARJ).pack()
         tk.Label(t, text=desc, font=(fam, 9), fg=DESC if ok else GRIS, bg=TARJ, wraplength=290, justify="center").pack(padx=14, pady=(6, 8))
-        bt = tk.Label(t, text=("▶  " + abrir) if ok else falta, font=(fam, 10, "bold"), fg=VERDE if ok else GRIS, bg=TARJ)
+        bt = tk.Label(t, text=("▶  " + abrir) if ok else falta, font=(fam, 10, "bold"), fg=VERDE if ok else GRIS, bg=TARJ)   # (Julián, 10-12, 3.ª) «Abrir» sin icono, como antes
         bt.pack(side="bottom", pady=(0, 14))
+        def aviso_oscuro(tit, msg):
+            w = tk.Toplevel(root); w.title(tit); w.configure(bg=F_); w.transient(root); w.resizable(False, False)
+            (tk.Label(w, image=imgs["err"], bg=F_) if imgs["err"] else tk.Label(w, text="✖", font=(fam, 18, "bold"), fg="#e06060", bg=F_)).pack(side="left", anchor="n", padx=(18, 12), pady=16)
+            tk.Label(w, text=msg, font=(fam, 10), fg=TXT, bg=F_, wraplength=420, justify="left").pack(side="left", padx=(0, 18), pady=16)
+            tk.Button(w, text="OK", command=w.destroy, bg=TARJ, fg=TXT, activebackground=BORDE, activeforeground=TXT, relief="flat", padx=18).pack(side="bottom", pady=(0, 12))
+            w.grab_set(); w.wait_window()
         def ir(e=None):
             if not ok: return
             try:
                 subprocess.Popen(orden, cwd=os.path.dirname(orden[-1]), close_fds=True)
             except Exception as ex:
                 try:
-                    from tkinter import messagebox
-                    messagebox.showerror("Jmg SuiteMultimedia", str(ex)); return
+                    aviso_oscuro("Jmg SuiteMultimedia", str(ex)); return   # (Julián, 10-12) con el tema, no el aviso claro de Windows
                 except Exception:
                     return
             root.after(300, root.destroy)

@@ -2,7 +2,7 @@
 ; Lo compila construir_suite.py (construir_suite.bat). Antes hay que construir los programas (lo hace ese mismo script).
 
 #define MyAppName "Jmg SuiteMultimedia"
-#define MyAppVersion "1.2.4"
+#define MyAppVersion "1.2.5"
 #define AP "Jmg AudioProcesador"
 #define VE "Jmg VideoEncoder"
 #define MyAppId "4E7B1C2D-9A3F-4B6E-8D1C-5F2A7E9B3C61"
@@ -27,7 +27,11 @@ OutputDir=salida
 OutputBaseFilename=JmgSuiteMultimedia_{#MyAppVersion}_setup
 Compression=lzma2/max
 SolidCompression=yes
-WizardStyle=modern
+; (Julián, 9-12, 2.ª) instalación y desinstalación en modo oscuro (Inno Setup 7)
+WizardStyle=modern dark
+; (Julián, 8-12) nuestro logo en vez del paquete y el disco: arriba a la derecha y a la izquierda de la bienvenida y del final (100 % a 250 %)
+WizardSmallImageFile=instalador\instalador_peq_100.bmp,instalador\instalador_peq_125.bmp,instalador\instalador_peq_150.bmp,instalador\instalador_peq_175.bmp,instalador\instalador_peq_200.bmp,instalador\instalador_peq_225.bmp,instalador\instalador_peq_250.bmp
+WizardImageFile=instalador\instalador_gr_100.bmp,instalador\instalador_gr_125.bmp,instalador\instalador_gr_150.bmp,instalador\instalador_gr_175.bmp,instalador\instalador_gr_200.bmp,instalador\instalador_gr_225.bmp,instalador\instalador_gr_250.bmp
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -92,11 +96,15 @@ Type: files; Name: "{autodesktop}\{#AP} 5.1.lnk"
 Type: files; Name: "{autodesktop}\{#VE}.lnk"
 
 [Files]
+; (Julián, 18-12 noche) (cambios_402_iss) el logo de la cabecera, para ExtractTemporaryFile: lo primero del paquete (rápido con la compresión sólida)
+Source: "instalador\instalador_peq_*.bmp"; Flags: dontcopy
 ; FFmpeg una sola vez, para los dos (bin común)
 Source: "dist\Jmg Software\bin\*"; DestDir: "{app}\bin"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "dist\Jmg Software\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dist\Jmg Software\LEEME.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "JmgSuite.ico"; DestDir: "{app}"; Flags: ignoreversion
+; (Julián, 10-12, 3.ª) logo en la desinstalación: el logo pequeño, para las ventanas del desinstalador
+Source: "instalador\instalador_peq_*.bmp"; DestDir: "{app}\instalador"; Flags: ignoreversion
 Source: "dist\Jmg Software\{#MyAppName}\*"; DestDir: "{app}\{#MyAppName}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "dist\Jmg Software\{#AP}\*"; DestDir: "{app}\{#AP}"; Components: ap; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "dist\Jmg Software\{#VE}\*"; DestDir: "{app}\{#VE}"; Components: ve; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -291,6 +299,31 @@ begin
     Exec(RemoveQuotes(S), '/VERYSILENT /NORESTART /SUPPRESSMSGBOXES', '', SW_HIDE, ewWaitUntilTerminated, R);
 end;
 
+procedure InitializeWizard();
+var I, N: TBitmapImage; D, R, W, H, E: Integer;
+begin
+  { (Julián, 11-12) el logo de arriba a la derecha, un poco más a la izquierda (estaba pegado al borde) }
+  D := ScaleX(14);
+  I := WizardForm.WizardSmallBitmapImage;
+  I.Left := I.Left - D;
+  { (Julián, 18-12 tarde) el logo, un 10 % más grande: el borde derecho donde estaba y centrado en la cabecera }
+  R := I.Left + I.Width; W := ScaleX(88); H := ScaleY(88);   { (cambios_404_iss) como el de «¿Qué programas quieres desinstalar?» (Julián: «el bueno») }
+  { (cambios_402_iss) Inno Setup 7 no estira su imagen: otra encima, del BMP de la escala siguiente, estirada al 110 %; la de Inno, oculta }
+  E := ScaleX(175);   { (cambios_404_iss) el BMP de 175 % o más: nítido a 88 px }
+  if E >= 238 then E := 250 else if E >= 213 then E := 225 else if E >= 188 then E := 200 else E := 175;
+  try
+    ExtractTemporaryFile('instalador_peq_' + IntToStr(E) + '.bmp');
+    N := TBitmapImage.Create(WizardForm); N.Parent := I.Parent; N.Stretch := True;
+    N.Width := W; N.Height := H; N.Left := R - W; N.Top := (WizardForm.MainPanel.Height - H) div 2;
+    N.Bitmap.LoadFromFile(ExpandConstant('{tmp}\instalador_peq_') + IntToStr(E) + '.bmp');
+    I.Visible := False;
+    D := D + (W - I.Width);
+  except
+  end;
+  WizardForm.PageNameLabel.Width := WizardForm.PageNameLabel.Width - D;
+  WizardForm.PageDescriptionLabel.Width := WizardForm.PageDescriptionLabel.Width - D;
+end;
+
 function InitializeSetup(): Boolean;
 begin
   QuitarSuelto('{8F3C2A51-6B7D-4E2A-9C1E-5A4D3B2F1E60}', 'Jmg AudioProcesador 5.1');
@@ -349,8 +382,44 @@ begin
   Result := True;
 end;
 
+{ (Julián, 10-12, 3.ª) logo en la desinstalación: la imagen pequeña del logo para la escala de la pantalla (100 % a 250 %) }
+function LogoPeqEsc(Pct: Integer): String;
+var E: Integer;
+begin
+  E := ScaleX(Pct);
+  if E >= 238 then E := 250 else if E >= 213 then E := 225 else if E >= 188 then E := 200
+  else if E >= 163 then E := 175 else if E >= 138 then E := 150 else if E >= 113 then E := 125 else E := 100;
+  Result := ExpandConstant('{app}\instalador\instalador_peq_') + IntToStr(E) + '.bmp';
+end;
+
+function LogoPeq(): String;
+begin
+  Result := LogoPeqEsc(100);
+end;
+
+procedure InitializeUninstallProgressForm();
+var I, N: TBitmapImage; R, W, H: Integer;
+begin
+  if FileExists(LogoPeq()) then
+    try
+      I := UninstallProgressForm.WizardSmallBitmapImage;
+      R := I.Left + I.Width; I.Stretch := True; W := ScaleX(88); H := ScaleY(88);   { (cambios_404_iss) como el bueno, 88 px }   { (cambios_402_iss) el 110 % del recuadro real }
+      { (cambios_402c) como en la instalación: otra imagen encima (Inno 7 no estira la suya), un 10 % más grande; la de Inno, oculta }
+      N := TBitmapImage.Create(UninstallProgressForm); N.Parent := I.Parent; N.Stretch := True;
+      N.Width := W; N.Height := H; N.Left := R - W - ScaleX(14); N.Top := (UninstallProgressForm.MainPanel.Height - H) div 2;   { (Julián, 11-12) como en la instalación }
+      N.Bitmap.LoadFromFile(LogoPeqEsc(175));
+      I.Visible := False;   { (cambios_402_iss) el BMP de la escala siguiente: nítido al estirarlo }
+      { (cambios_406_iss) los textos de la cabecera acaban antes del logo, como en la instalación }
+      if UninstallProgressForm.PageNameLabel.Left + UninstallProgressForm.PageNameLabel.Width > N.Left - ScaleX(6) then
+        UninstallProgressForm.PageNameLabel.Width := N.Left - ScaleX(6) - UninstallProgressForm.PageNameLabel.Left;
+      if UninstallProgressForm.PageDescriptionLabel.Left + UninstallProgressForm.PageDescriptionLabel.Width > N.Left - ScaleX(6) then
+        UninstallProgressForm.PageDescriptionLabel.Width := N.Left - ScaleX(6) - UninstallProgressForm.PageDescriptionLabel.Left;
+    except
+    end;
+end;
+
 function InitializeUninstall(): Boolean;
-var F: TSetupForm; L, N: TNewStaticText; CA, CV: TNewCheckBox; BOk, BCan: TNewButton; Q: String;
+var F: TSetupForm; L, N: TNewStaticText; CA, CV: TNewCheckBox; BOk, BCan: TNewButton; Q: String; Img: TBitmapImage;
 begin
   Result := True;
   if not (FileExists(ExpandConstant('{app}\{#AP}\{#AP}.exe')) and FileExists(ExpandConstant('{app}\{#VE}\{#VE}.exe'))) then exit;
@@ -362,8 +431,14 @@ begin
     try
       F.Caption := CustomMessage('DesTit');
       L := TNewStaticText.Create(F); L.Parent := F; L.Left := ScaleX(18); L.Top := ScaleY(16); L.Caption := CustomMessage('DesQue'); L.Font.Style := [fsBold];
-      CA := TNewCheckBox.Create(F); CA.Parent := F; CA.Left := ScaleX(18); CA.Top := ScaleY(46); CA.Width := ScaleX(400); CA.Height := ScaleY(20); CA.Caption := '{#AP} 5.1'; CA.Checked := True;
-      CV := TNewCheckBox.Create(F); CV.Parent := F; CV.Left := ScaleX(18); CV.Top := ScaleY(72); CV.Width := ScaleX(400); CV.Height := ScaleY(20); CV.Caption := '{#VE}'; CV.Checked := True;
+      if FileExists(LogoPeq()) then
+      begin
+        Img := TBitmapImage.Create(F); Img.Parent := F; Img.Width := ScaleX(88); Img.Height := ScaleY(88); Img.Stretch := True;
+        Img.Left := F.ClientWidth - ScaleX(88) - ScaleX(24); Img.Top := ScaleY(2);   { (Julián, 11-12) un poco más a la izquierda }
+        try Img.Bitmap.LoadFromFile(LogoPeqEsc(175)); except end;   { (cambios_402_iss) 88 px: el BMP más grande, nítido }
+      end;
+      CA := TNewCheckBox.Create(F); CA.Parent := F; CA.Left := ScaleX(18); CA.Top := ScaleY(46); CA.Width := ScaleX(330); CA.Height := ScaleY(20); CA.Caption := '{#AP} 5.1'; CA.Checked := True;
+      CV := TNewCheckBox.Create(F); CV.Parent := F; CV.Left := ScaleX(18); CV.Top := ScaleY(72); CV.Width := ScaleX(330); CV.Height := ScaleY(20); CV.Caption := '{#VE}'; CV.Checked := True;
       N := TNewStaticText.Create(F); N.Parent := F; N.Left := ScaleX(18); N.Top := ScaleY(104); N.Width := ScaleX(404); N.WordWrap := True; N.Caption := CustomMessage('DesNota');
       BOk := TNewButton.Create(F); BOk.Parent := F; BOk.Caption := CustomMessage('DesBoton'); BOk.Width := ScaleX(110); BOk.Height := ScaleY(26);
       BOk.Left := F.ClientWidth - ScaleX(244); BOk.Top := F.ClientHeight - ScaleY(42); BOk.ModalResult := mrOk; BOk.Default := True;

@@ -6,8 +6,8 @@
 
 Dos programas gratuitos y de código abierto (GNU GPL v3) en una sola instalación, para Windows y Linux, para mejorar el **audio multicanal 5.1 y 7.1** y el **vídeo** de tus películas y series. Usan FFmpeg y **nunca modifican tus archivos originales**.
 
-- **Jmg AudioProcesador Multicanal 1.6.4**: procesa, convierte, sincroniza y combina pistas de audio de 1.0 a 7.1: volumen, voces, graves, ecualización, dinámica, doblajes, Dolby Digital (AC3), E-AC3, DTS, TrueHD, FLAC, Opus...
-- **Jmg VideoEncoder 1.5.4**: comprime y convierte vídeos a H.264, H.265 / HEVC, H.266 / VVC, AV1 y VP9 con el procesador o la tarjeta gráfica (NVIDIA, AMD, Intel), conservando todas las pistas de audio y los subtítulos. También DVD y Blu-ray.
+- **Jmg AudioProcesador Multicanal 1.6.5**: procesa, convierte, sincroniza y combina pistas de audio de 1.0 a 7.1: volumen, voces, graves, ecualización, dinámica, doblajes, Dolby Digital (AC3), E-AC3, DTS, TrueHD, FLAC, Opus...
+- **Jmg VideoEncoder 1.5.5**: comprime y convierte vídeos a H.264, H.265 / HEVC, H.266 / VVC, AV1 y VP9 con el procesador o la tarjeta gráfica (NVIDIA, AMD, Intel), conservando todas las pistas de audio y los subtítulos. También DVD y Blu-ray.
 
 Probado de verdad: con películas reales y escuchado en un receptor AV de cine en casa, en 7.1, 5.1, estéreo y mono.
 
@@ -25,11 +25,13 @@ También doblado en: [Español](https://youtu.be/Qg61nox0Ox4) · [English](https
 
 | Archivo | Para |
 |---|---|
-| `JmgSuiteMultimedia_1.2.4_setup.exe` | Windows 10 / 11 (64 bits): instalador. Puedes elegir los dos programas (recomendado) o solo uno |
-| `JmgSuiteMultimedia_1.2.4_portable.zip` | Windows sin instalar: descomprime y abre `Jmg SuiteMultimedia\Jmg SuiteMultimedia.exe` |
-| `jmg-audioprocesador_1.6.4_all.deb` · `jmg-videoencoder_1.5.4_all.deb` | Linux (Debian, Ubuntu...): `sudo apt install ./jmg-videoencoder_1.5.4_all.deb` |
+| `JmgSuiteMultimedia_1.2.5_setup.exe` | Windows 10 / 11 (64 bits): instalador. Puedes elegir los dos programas (recomendado) o solo uno |
+| `JmgSuiteMultimedia_1.2.5_portable.zip` | Windows sin instalar: descomprime y abre `Jmg SuiteMultimedia\Jmg SuiteMultimedia.exe` |
+| `jmg-audioprocesador_1.6.5_all.deb` · `jmg-videoencoder_1.5.5_all.deb` | Linux (Debian, Ubuntu...): `sudo apt install ./jmg-videoencoder_1.5.5_all.deb` |
 
 En Windows, FFmpeg va incluido (una sola vez para los dos programas): no hace falta instalar nada más. Los programas avisan cuando sale una versión nueva.
+
+> **Descargas oficiales: solo aquí, en GitHub ([jmgsoftwaremultimedia](https://github.com/jmgsoftwaremultimedia/JmgSuiteMultimedia/releases/latest)), y en [Uptodown](https://jmg-suitemultimedia.en.uptodown.com/windows).** No lo descargues de otros sitios: una copia cambiada por otra persona puede traer virus. En la página de cada versión están las huellas SHA256 de sus archivos (y el `SHA256SUMS.txt`) para comprobar que son los nuestros.
 
 > Algunos antivirus desconfían de los programas nuevos sin firma digital. Si te avisa, es un falso positivo: el código fuente está aquí.
 
@@ -91,7 +93,7 @@ Cada programa es un solo archivo, `main.pyw` (Python 3 con tkinter). Para hacer 
 
 ## Licencia
 
-Software libre bajo la licencia **GNU GPL v3** ([LICENSE](LICENSE)). Usa [FFmpeg](https://ffmpeg.org) (compilación de BtbN, GPL v3), [Aften](https://aften.sourceforge.net) (el codificador AC3, GNU LGPL 2.1) y un modelo de [rnnoise-models](https://github.com/GregorR/rnnoise-models). Los datos de las películas vienen de [TMDB](https://www.themoviedb.org); los programas usan su API, pero no están avalados ni certificados por TMDB. «Jmg AudioProcesador», «Jmg VideoEncoder», «Jmg SuiteMultimedia» y el logo Jmg Software son de su autor: las versiones modificadas deben usar otro nombre.
+Software libre bajo la licencia **GNU GPL v3** ([LICENSE](LICENSE)). Usa [FFmpeg](https://ffmpeg.org) (compilación de BtbN, GPL v3), [Aften](https://aften.sourceforge.net) (el codificador AC3, GNU LGPL 2.1) y un modelo de [rnnoise-models](https://github.com/GregorR/rnnoise-models). Los datos de las películas vienen de [TMDB](https://www.themoviedb.org); los programas usan su API, pero no están avalados ni certificados por TMDB. «Jmg AudioProcesador», «Jmg VideoEncoder», «Jmg SuiteMultimedia» y el logo Jmg Software son de su autor: las versiones modificadas deben usar otro nombre. Quien modifique el programa debe decir claramente que lo ha cambiado. Lo explica el archivo [NOTICE](NOTICE) (GPL v3, secciones 7e y 5a).
 
 ## Contacto y apoyo
 
@@ -107,8 +109,8 @@ Desarrollado por JMG (Jmg Software) con la ayuda de Claude, la inteligencia arti
 
 Two free, open-source programs (GNU GPL v3) in a single installation, for Windows and Linux, to improve the **5.1 and 7.1 multichannel audio** and the **video** of your movies and series. They use FFmpeg and **never modify your original files**.
 
-- **Jmg AudioProcesador Multicanal 1.6.4**: processes, converts, syncs and combines audio tracks from 1.0 to 7.1: volume, dialogue, bass, EQ, dynamics, dubbing, Dolby Digital (AC3), E-AC3, DTS, TrueHD, FLAC, Opus...
-- **Jmg VideoEncoder 1.5.4**: compresses and converts videos to H.264, H.265 / HEVC, H.266 / VVC, AV1 and VP9 on the CPU or the graphics card (NVIDIA, AMD, Intel), keeping every audio track and subtitle. Also DVD and Blu-ray.
+- **Jmg AudioProcesador Multicanal 1.6.5**: processes, converts, syncs and combines audio tracks from 1.0 to 7.1: volume, dialogue, bass, EQ, dynamics, dubbing, Dolby Digital (AC3), E-AC3, DTS, TrueHD, FLAC, Opus...
+- **Jmg VideoEncoder 1.5.5**: compresses and converts videos to H.264, H.265 / HEVC, H.266 / VVC, AV1 and VP9 on the CPU or the graphics card (NVIDIA, AMD, Intel), keeping every audio track and subtitle. Also DVD and Blu-ray.
 
 Really tested: with real movies, listened to on a home-theater AV receiver, in 7.1, 5.1, stereo and mono.
 
@@ -116,7 +118,9 @@ Really tested: with real movies, listened to on a home-theater AV receiver, in 7
 
 ### Download
 
-👉 **[Latest version](https://github.com/jmgsoftwaremultimedia/JmgSuiteMultimedia/releases/latest)**: `JmgSuiteMultimedia_1.2.4_setup.exe` (Windows 10 / 11 installer: both programs or just one), `JmgSuiteMultimedia_1.2.4_portable.zip` (Windows, no install) or the `.deb` packages (Linux: `sudo apt install ./jmg-videoencoder_1.5.4_all.deb`). FFmpeg is included on Windows. The programs tell you when a new version is out.
+👉 **[Latest version](https://github.com/jmgsoftwaremultimedia/JmgSuiteMultimedia/releases/latest)**: `JmgSuiteMultimedia_1.2.5_setup.exe` (Windows 10 / 11 installer: both programs or just one), `JmgSuiteMultimedia_1.2.5_portable.zip` (Windows, no install) or the `.deb` packages (Linux: `sudo apt install ./jmg-videoencoder_1.5.5_all.deb`). FFmpeg is included on Windows. The programs tell you when a new version is out.
+
+> **Official downloads: only here on GitHub ([jmgsoftwaremultimedia](https://github.com/jmgsoftwaremultimedia/JmgSuiteMultimedia/releases/latest)) and on [Uptodown](https://jmg-suitemultimedia.en.uptodown.com/windows).** Do not download it from other sites: a copy changed by someone else may contain viruses. Each release page lists the SHA256 fingerprints of its files (and a `SHA256SUMS.txt`) so you can check they are ours.
 
 > Some antivirus programs distrust new unsigned software. If yours complains, it is a false positive: the source code is here.
 
@@ -162,7 +166,7 @@ Each program is a single file, `main.pyw` (Python 3 with tkinter). Install Pytho
 
 ### License
 
-Free software under the **GNU GPL v3** ([LICENSE](LICENSE)). Uses FFmpeg (BtbN build, GPL v3), Aften (AC3 encoder, GNU LGPL 2.1) and an rnnoise-models model. Movie data from TMDB; the programs use the TMDB API but are not endorsed or certified by TMDB. «Jmg AudioProcesador», «Jmg VideoEncoder», «Jmg SuiteMultimedia» and the Jmg Software logo belong to their author: modified versions must use another name.
+Free software under the **GNU GPL v3** ([LICENSE](LICENSE)). Uses FFmpeg (BtbN build, GPL v3), Aften (AC3 encoder, GNU LGPL 2.1) and an rnnoise-models model. Movie data from TMDB; the programs use the TMDB API but are not endorsed or certified by TMDB. «Jmg AudioProcesador», «Jmg VideoEncoder», «Jmg SuiteMultimedia» and the Jmg Software logo belong to their author: modified versions must use another name. Anyone who modifies the program must clearly say that it has been changed. See the [NOTICE](NOTICE) file (GPL v3, sections 7e and 5a).
 
 Contact: jmgsoftwaremultimedia@gmail.com · Support: [paypal.com/paypalme/JmgSoftware](https://www.paypal.com/paypalme/JmgSoftware)
 
